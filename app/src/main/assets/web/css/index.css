@@ -206,6 +206,12 @@ video {
   padding: 10px 0;
 }
 
+.sub-field {
+  padding-left: 16px;
+  border-left: 2px solid #e8f0fe;
+  margin-left: 4px;
+}
+
 .pdT6 {
   padding-top: 6px;
 }

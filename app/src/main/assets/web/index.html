@@ -93,6 +93,8 @@
                 <div
                   v-for="(item,index) in setData[tabs_index]"
                   :key="item.name+index"
+                  v-show="isFieldVisible(tabs_index, item)"
+                  :class="{'sub-field': !!item.parentCode}"
                 >
                   <div
                     class="flex-space-between pdTB10"
@@ -293,6 +295,8 @@
                 <div
                   v-for="(item,index) in setData[tabs_index]"
                   :key="item.name+index"
+                  v-show="isFieldVisible(tabs_index, item)"
+                  :class="{'sub-field': !!item.parentCode}"
                 >
                   <div
                     class="flex-space-between pdTB10"
@@ -871,6 +875,15 @@
             item.configValue = "";
           }
 
+          function isFieldVisible(tabIndex, item) {
+            if (!item || !item.parentCode) {
+              return true;
+            }
+            const list = setData.value[tabIndex] || [];
+            const parent = list.find((f) => f.code === item.parentCode);
+            return !!(parent && parent.configValue === "true");
+          }
+
           function handleData() {
             if (!setData.value) return;
             tabs.value.forEach((item, index) => {
@@ -949,6 +962,7 @@
             handleSubmitBtn,
             handleCancelBtn,
             clearValue,
+            isFieldVisible,
             changeCollapse,
             theme,
           };

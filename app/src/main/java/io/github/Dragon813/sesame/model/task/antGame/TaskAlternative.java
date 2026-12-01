@@ -14,6 +14,7 @@ import io.github.Dragon813.sesame.hook.ApplicationHook;
 import io.github.Dragon813.sesame.model.normal.base.BaseModel;
 import io.github.Dragon813.sesame.model.task.antGame.MiniGameTaskTable;
 import io.github.Dragon813.sesame.model.task.antGame.MiniGameVendorReporter;
+import io.github.Dragon813.sesame.model.task.antMember.GameCenterMiniGameReporter;
 import io.github.Dragon813.sesame.mtop.bridge.MtopCaller;
 import io.github.Dragon813.sesame.util.Log;
 import io.github.Dragon813.sesame.util.MessageUtil;
@@ -252,6 +253,8 @@ public final class TaskAlternative {
         private Runnable beforeGameLink;
         /** 跳过厂商侧登录+行为上报（MiniGameVendorReporter.report），仅保留平台侧链接模拟+领奖+补量。 */
         private boolean skipVendorReport;
+        /** 厂商上报频道覆盖；为空时从跳转链接解析（金豆等特殊任务体系可指定）。 */
+        private String channel = "";
 
         /**
          * @param listTitle 任务列表类（如 {@code AntFarmDoFarmTaskList}）
@@ -337,6 +340,12 @@ public final class TaskAlternative {
         /** 跳过厂商侧登录+行为上报；保留平台侧链接模拟、领奖、补量。黑名单任务适用。 */
         public GameTask skipVendorReport(boolean value) {
             this.skipVendorReport = value;
+            return this;
+        }
+
+        /** 覆盖厂商上报频道；为空时从跳转链接解析（金豆等特殊任务体系可指定）。 */
+        public GameTask channel(String value) {
+            this.channel = value == null ? "" : value;
             return this;
         }
 
@@ -505,6 +514,80 @@ public final class TaskAlternative {
     }
 
     /**
+     * 游戏/第三方跳转任务执行后的统一回查领奖。
+     *
+     * <p>厂商上报 → 服务端记账 → 任务状态更新是异步的，执行完当轮通常还是 TODO。
+     * 各任务列表在把任务交给 {@link #handleGameTask} 后，用本方法按轮次重新拉取列表：
+     * 只处理 {@code delegatedKeys} 里本轮执行过的任务，已可领取就调用 {@code claimIfReady} 领取；
+     * 已领取（RECEIVED）、已从列表消失或领取成功的任务移出集合，下一次运行不再重复。
+     *
+     * @param fetch         重新拉取任务列表，返回任务项数组；返回 null 表示拉取失败、停止回查
+     * @param keyOf         从任务项取唯一键，需与执行时收集的键一致（通常是 taskType/taskId）
+     * @param claimIfReady  可领取时执行领取并返回 true；已领取（RECEIVED）也返回 true 表示处理完；
+     *                      仍不可领取返回 false，下一轮再查
+     * @param delegatedKeys 本轮交给 TaskAlternative 执行过的任务键集合
+     * @param rounds        最多回查轮数
+     * @param intervalMs    每轮间隔毫秒
+     */
+    public static void pollDelegatedRewards(java.util.function.Supplier<JSONArray> fetch,
+                                            java.util.function.Function<JSONObject, String> keyOf,
+                                            java.util.function.Predicate<JSONObject> claimIfReady,
+                                            java.util.Set<String> delegatedKeys,
+                                            int rounds, long intervalMs) {
+        if (delegatedKeys == null || delegatedKeys.isEmpty()) {
+            return;
+        }
+        // 空键会误匹配列表里同样取不到键的任务，直接丢弃
+        delegatedKeys.remove(null);
+        delegatedKeys.remove("");
+        for (int round = 1; round <= rounds && !delegatedKeys.isEmpty(); round++) {
+            TimeUtil.sleep(intervalMs);
+            JSONArray tasks;
+            try {
+                tasks = fetch.get();
+            } catch (Throwable t) {
+                Log.i("游戏任务🔄回查异常: " + t.getMessage());
+                return;
+            }
+            if (tasks == null) {
+                return;
+            }
+            java.util.Iterator<String> it = delegatedKeys.iterator();
+            while (it.hasNext()) {
+                String key = it.next();
+                JSONObject found = null;
+                for (int i = 0; i < tasks.length(); i++) {
+                    JSONObject item = tasks.optJSONObject(i);
+                    if (item == null) {
+                        continue;
+                    }
+                    String itemKey;
+                    try {
+                        itemKey = keyOf.apply(item);
+                    } catch (Throwable t) {
+                        continue;
+                    }
+                    if (key.equals(itemKey)) {
+                        found = item;
+                        break;
+                    }
+                }
+                if (found == null) {
+                    it.remove();
+                    continue;
+                }
+                try {
+                    if (claimIfReady.test(found)) {
+                        it.remove();
+                    }
+                } catch (Throwable t) {
+                    Log.i("游戏任务🔄回查领奖异常: " + t.getMessage());
+                }
+            }
+        }
+    }
+
+    /**
      * 跳转链接模拟完成。
      *
      * <p>链接带 {@code appId} 时走游戏中心「无 UI 进入游戏」：
@@ -542,7 +625,8 @@ public final class TaskAlternative {
             if (chInfo.isEmpty()) {
                 chInfo = DEFAULT_CH_INFO;
             }
-            String channel = channelOf(task.targetUrl);
+            String linkChannel = channelOf(task.targetUrl);
+            String vendorChannel = task.channel.isEmpty() ? linkChannel : task.channel;
             String sceneId = urlParam(task.targetUrl, "scene");
             if (sceneId.isEmpty()) {
                 sceneId = task.sceneCode;
@@ -554,8 +638,8 @@ public final class TaskAlternative {
             JSONObject query = new JSONObject();
             query.put("appId", appId);
             query.put("chInfo", chInfo);
-            if (!channel.isEmpty()) {
-                query.put("channel", channel);
+            if (!linkChannel.isEmpty()) {
+                query.put("channel", linkChannel);
             }
             if (!taskId.isEmpty()) {
                 query.put("taskId", taskId);
@@ -584,13 +668,21 @@ public final class TaskAlternative {
             panelCheck.put("THIRD_PARTY_GAME_ADD_DESKTOP", true);
             query.put("panelLaunchableCheckMap", panelCheck);
             String componentResp = requestString("com.alipay.gamecenteruprod.biz.rpc.queryGameComponent", "[" + query + "]");
-            List<LadderAction> ladderActions = ladderActionsOf(componentResp, appId);
+            List<LadderAction> ladderActions = ladderActionsOf(componentResp, appId, task);
             //2/3. 进入游戏 + 首帧事件（报文结构与客户端一致）
             String[] submit = submitEnterAndFirstFrame(appId, chInfo, sceneId);
             TimeUtil.sleep(500);
             //4. 厂商侧登录+行为上报：游戏中心只记录「进入游戏」，游戏内进度必须由厂商服务器接收
             //    skipVendorReport=true（黑名单任务）时跳过，仅保留平台侧链接模拟+领奖+补量
             boolean vendorSupported = !task.skipVendorReport && MiniGameVendorReporter.supports(appId);
+            GameCenterMiniGameReporter.Spec gcSpec = null;
+            if (!task.skipVendorReport && !vendorSupported) {
+                // 通用厂商表没登记时，回落到游戏中心的厂家表（dianwanshidai / jingyou / igame58 等）
+                gcSpec = GameCenterMiniGameReporter.specOf(appId);
+                if (gcSpec == null || gcSpec.action == null || gcSpec.action.isEmpty()) {
+                    gcSpec = null;
+                }
+            }
             boolean vendorOk = false;
             if (vendorSupported) {
                 if (ladderActions == null) {
@@ -658,9 +750,32 @@ public final class TaskAlternative {
                     // 一轮内把该游戏所有未完成阶梯按各自差值报满：
                     // 同动作码的累计任务共用一次上报（取最大差值），不同动作码分别上报
                     for (LadderAction ladderAction : ladderActions) {
-                        vendorOk |= MiniGameVendorReporter.report(appId, task.name(), channel,
+                        vendorOk |= MiniGameVendorReporter.report(appId, task.name(), vendorChannel,
                                 ladderAction.code, ladderAction.times, task.listTitle);
                     }
+                }
+            } else if (gcSpec != null) {
+                // 游戏中心厂家表只认单一动作码：按阶梯差值/剩余档位取需要上报的次数
+                int times = 0;
+                if (ladderActions == null) {
+                    times = task.pendingRounds();
+                } else {
+                    for (LadderAction action : ladderActions) {
+                        times = Math.max(times, action.times);
+                    }
+                }
+                if (ladderActions != null && ladderActions.isEmpty()) {
+                    Log.record("游戏任务⏭️跳过[" + task.name() + "]任务列表["
+                            + MessageUtil.getTaskListName(task.listTitle) + "]#阶梯任务已完成，无待推进进度");
+                } else {
+                    times = Math.max(1, Math.min(MAX_TIMES_PER_ACTION, times));
+                    Log.record("游戏任务🔗开始完成[" + task.name() + "]任务列表["
+                            + MessageUtil.getTaskListName(task.listTitle) + "]#回落游戏中心厂商表 "
+                            + gcSpec.title + " action=" + gcSpec.action + " ×" + times);
+                    GameCenterMiniGameReporter.setChannelOverride(vendorChannel);
+                    int okGc = GameCenterMiniGameReporter.report(gcSpec, times);
+                    GameCenterMiniGameReporter.setChannelOverride(null);
+                    vendorOk = okGc > 0;
                 }
             }
             Log.i("游戏任务🔗链接模拟[" + task.name() + "]来源["
@@ -671,7 +786,9 @@ public final class TaskAlternative {
                     + " | 厂商上报: " + (vendorSupported
                             ? "已执行(vendor=" + MiniGameVendorReporter.vendorName(appId)
                                     + ")，结果=" + (vendorOk ? "成功" : "失败")
-                            : "无适配(sdk=" + MiniGameVendorReporter.sdkName(appId) + "，未实现协议)"));
+                            : (gcSpec != null
+                                    ? "回落游戏中心厂商表(" + gcSpec.title + ")，结果=" + (vendorOk ? "成功" : "失败")
+                                    : "无适配(sdk=" + MiniGameVendorReporter.sdkName(appId) + "，未实现协议)")));
             MessageUtil.logByTaskList(task.listTitle, "游戏任务🔗链接模拟[" + task.name() + "]");
             //5. 组件任务固定奖励：阶梯任务 / 走格子任务
             receiveComponentPrizes(componentResp, appId, chInfo, task.listTitle);
@@ -1443,7 +1560,20 @@ public final class TaskAlternative {
         return claimed;
     }
 
-    private static List<LadderAction> ladderActionsOf(String componentResp, String appId) {
+    /**
+     * 解析组件下发的阶梯任务，只保留属于当前平台任务的阶梯项。
+     *
+     * <p>{@code mainTaskList} 是「游戏自身」的活动阶梯（如击杀15个BOSS、闯关30次），
+     * 不一定等于当前平台任务的要求。「【限时】玩游戏得2次机会（闯3关）」这类平台任务
+     * 若把游戏的全部阶梯一次性推满，会重复上报几十次且奖励归属错误。
+     * 因此只有平台任务本身能对应到某个阶梯时才使用阶梯数据：
+     * <ul>
+     *   <li>平台任务 taskType/bizKey 命中阶梯动作码或 taskId；</li>
+     *   <li>平台任务标题命中阶梯任务名。</li>
+     * </ul>
+     * 一个都没命中返回 null，交给标题/剩余档位兜底；命中但都已完成返回空列表。
+     */
+    private static List<LadderAction> ladderActionsOf(String componentResp, String appId, GameTask task) {
         try {
             if (componentResp == null || componentResp.isEmpty()) {
                 return null;
@@ -1455,19 +1585,25 @@ public final class TaskAlternative {
                 return null;
             }
             Map<String, Integer> timesByAction = new LinkedHashMap<>();
+            boolean matched = false;
             for (int i = 0; i < list.length(); i++) {
                 JSONObject item = list.optJSONObject(i);
                 if (item == null || !appId.equals(item.optString("appId"))) {
                     continue;
                 }
-                String status = item.optString("taskStatus");
-                if ("FINISHED".equals(status) || "RECEIVED".equals(status)
-                        || "COMPLETED".equals(status)) {
-                    continue;
-                }
                 String taskId = item.optString("taskId");
                 int hash = taskId.indexOf('#');
                 if (hash <= 0) {
+                    continue;
+                }
+                String code = taskId.substring(0, hash);
+                if (!ladderBelongsToTask(task, item, code)) {
+                    continue;
+                }
+                matched = true;
+                String status = item.optString("taskStatus");
+                if ("FINISHED".equals(status) || "RECEIVED".equals(status)
+                        || "COMPLETED".equals(status)) {
                     continue;
                 }
                 JSONObject progress = item.optJSONObject("taskProgressVO");
@@ -1479,11 +1615,15 @@ public final class TaskAlternative {
                 int times = Math.max(1, Math.min(MAX_TIMES_PER_ACTION, total - current));
                 Log.i("游戏任务▶️阶梯动作码[" + appId + "]#" + taskId + " 状态=" + status
                         + " 进度=" + current + "/" + total + " 需上报=" + times);
-                String code = taskId.substring(0, hash);
                 Integer old = timesByAction.get(code);
                 if (old == null || times > old) {
                     timesByAction.put(code, times);
                 }
+            }
+            if (!matched) {
+                // 阶梯任务与当前平台任务无关（如平台只要求“闯3关”，游戏却下发击杀/闯关/遗迹之塔三条阶梯），
+                // 返回 null 让调用方按标题要求/剩余档位兜底，避免一次性推满几十次。
+                return null;
             }
             List<LadderAction> actions = new ArrayList<>();
             for (Map.Entry<String, Integer> entry : timesByAction.entrySet()) {
@@ -1493,6 +1633,23 @@ public final class TaskAlternative {
         } catch (Throwable ignored) {
             return null;
         }
+    }
+
+    /** 阶梯项是否属于当前平台任务（见 {@link #ladderActionsOf}）。 */
+    private static boolean ladderBelongsToTask(GameTask task, JSONObject item, String code) {
+        String bizKey = task.bizKey == null ? "" : task.bizKey.trim();
+        String taskId = item.optString("taskId");
+        if (!bizKey.isEmpty() && (bizKey.equals(code) || bizKey.equals(taskId)
+                || taskId.startsWith(bizKey + "#"))) {
+            return true;
+        }
+        // 平台任务标题命中阶梯任务名（如平台任务就叫“击杀15个BOSS”）；太短的名字容易误匹配，跳过。
+        String ladderName = item.optString("taskName").trim();
+        if (ladderName.length() < 4) {
+            return false;
+        }
+        String name = task.name();
+        return name.contains(ladderName) || ladderName.contains(name);
     }
 
     /** 从跳转链接里取 channel：游戏中心链接把它编码在 query 参数里（query=channel%3Dxxx），需要解一层。 */

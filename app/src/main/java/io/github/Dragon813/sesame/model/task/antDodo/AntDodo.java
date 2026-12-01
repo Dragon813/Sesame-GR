@@ -555,6 +555,7 @@ public class AntDodo extends ModelTask {
 
     private void taskList() {
         try {
+            java.util.Set<String> delegatedKeys = new java.util.LinkedHashSet<>();
             JSONObject jo = new JSONObject(AntDodoRpcCall.taskList());
             if (!MessageUtil.checkResultCode(TAG, jo)) {
                 return;
@@ -605,7 +606,7 @@ public class AntDodo extends ModelTask {
                                     taskBaseInfo.optString("taskMode"),
                                     taskBaseInfo.optString("taskPlayType", taskBaseInfo.optString("taskProdPlayType")),
                                     rightsTimes, rightsTimesLimit, cnt, taskRemain,
-                                    bizInfo.optString("taskDesc"))) {
+                                    bizInfo.optString("taskDesc"), delegatedKeys)) {
                                 break;
                             }
                             receiveTaskAward(sceneCode, taskType, taskTitle);
@@ -613,19 +614,82 @@ public class AntDodo extends ModelTask {
                     }
                 }
             }
+            //执行结束后按轮次回查：游戏/第三方跳转任务落账是异步的，已结算的立即补领
+            TaskAlternative.pollDelegatedRewards(this::queryTaskInfos,
+                    item -> {
+                        JSONObject base = item.optJSONObject("taskBaseInfo");
+                        return base == null ? "" : base.optString("sceneCode") + "|" + base.optString("taskType");
+                    },
+                    item -> {
+                        JSONObject base = item.optJSONObject("taskBaseInfo");
+                        if (base == null) {
+                            return false;
+                        }
+                        String status = base.optString("taskStatus");
+                        if ("RECEIVED".equals(status) || "COMPLETED".equals(status)) {
+                            return true;
+                        }
+                        JSONObject taskRights = item.optJSONObject("taskRights");
+                        int rightsTimes = taskRights == null ? 0 : taskRights.optInt("rightsTimes", 0);
+                        int rightsTimesLimit = taskRights == null ? 1 : taskRights.optInt("rightsTimesLimit", 1);
+                        if ("FINISHED".equals(status) || "TO_RECEIVE".equals(status)
+                                || rightsTimes >= rightsTimesLimit) {
+                            return receiveTaskAward(base.optString("sceneCode"),
+                                    base.optString("taskType"), bizTitle(base));
+                        }
+                        return false;
+                    },
+                    delegatedKeys, 3, 1500);
         } catch (Throwable t) {
             Log.i(TAG, "taskList err:");
             Log.printStackTrace(TAG, t);
         }
     }
 
+    private JSONArray queryTaskInfos() {
+        try {
+            JSONObject jo = new JSONObject(AntDodoRpcCall.taskList());
+            if (!MessageUtil.checkResultCode(TAG, jo)) {
+                return null;
+            }
+            JSONObject data = jo.optJSONObject("data");
+            JSONArray taskGroupInfoList = data == null ? null : data.optJSONArray("taskGroupInfoList");
+            if (taskGroupInfoList == null) {
+                return null;
+            }
+            JSONArray taskInfos = new JSONArray();
+            for (int i = 0; i < taskGroupInfoList.length(); i++) {
+                JSONArray taskInfoList = taskGroupInfoList.getJSONObject(i).optJSONArray("taskInfoList");
+                if (taskInfoList == null) {
+                    continue;
+                }
+                for (int j = 0; j < taskInfoList.length(); j++) {
+                    taskInfos.put(taskInfoList.optJSONObject(j));
+                }
+            }
+            return taskInfos;
+        } catch (Throwable t) {
+            Log.i(TAG, "queryTaskInfos err:");
+            Log.printStackTrace(TAG, t);
+        }
+        return null;
+    }
+
+    private static String bizTitle(JSONObject taskBaseInfo) {
+        try {
+            return new JSONObject(taskBaseInfo.optString("bizInfo")).optString("taskTitle", "");
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
     private Boolean finishTask(String sceneCode, String taskType, String taskTitle, String targetUrl,
             String taskMode, String taskPlayType, int rightsTimes, int rightsTimesLimit, int progressIndex,
-            int taskRemain, String taskDesc) {
+            int taskRemain, String taskDesc, Set<String> delegatedKeys) {
         try {
             //第1步：黑名单任务跳过（游戏/跳转第三方任务由 TaskAlternative 执行一次后跳过）
             if (AntDodoTaskList.getValue().contains(taskTitle)) {
-                TaskAlternative.handleGameTask(new TaskAlternative.GameTask("AntDodoTaskList",
+                if (TaskAlternative.handleGameTask(new TaskAlternative.GameTask("AntDodoTaskList",
                         taskTitle, taskDesc, targetUrl, "TODO")
                         .bizKey(taskType)
                         .rights(rightsTimes, rightsTimesLimit)
@@ -634,7 +698,9 @@ public class AntDodo extends ModelTask {
                         .taskMode(taskMode)
                         .taskSceneCode(sceneCode)
                         .scene(sceneCode, "af-biodiversity")
-                        .version(AntDodoRpcCall.VERSION));
+                        .version(AntDodoRpcCall.VERSION))) {
+                    delegatedKeys.add(sceneCode + "|" + taskType);
+                }
                 return false;
             }
             JSONObject jo = new JSONObject(AntDodoRpcCall.finishTask(sceneCode, taskType));
@@ -656,17 +722,19 @@ public class AntDodo extends ModelTask {
         return false;
     }
 
-    private void receiveTaskAward(String sceneCode, String taskType, String taskTitle) {
+    private boolean receiveTaskAward(String sceneCode, String taskType, String taskTitle) {
         try {
             JSONObject jo = new JSONObject(AntDodoRpcCall.receiveTaskAward(sceneCode, taskType));
             MessageUtil.checkResultCodeAndMarkTaskBlackList("AntDodoTaskList", taskTitle, jo);
             if (MessageUtil.checkSuccess(TAG, jo)) {
                 Log.forest("神奇物种🦕领取[" + taskTitle + "]奖励");
+                return true;
             }
         } catch (Throwable t) {
             Log.i(TAG, "receiveTaskAward err:");
             Log.printStackTrace(TAG, t);
         }
+        return false;
     }
 
     private void propList() {

@@ -140,6 +140,29 @@ public class ProtectEcology extends ModelTask {
         }
     }
 
+    /**
+     * 本次执行是否已出现账号受限（好友浇水、收取好友/PK能量、合种浇水任一命中）。
+     */
+    private static boolean isForestRestricted() {
+        return TaskCommon.isForestRestricted();
+    }
+
+    /**
+     * 好友浇水、收取好友/PK能量、合种浇水任一返回受限文案时调用；由 TaskCommon 统一记录。
+     */
+    private static void checkForestRestrict(String resultDesc) {
+        TaskCommon.checkForestRestrict(resultDesc);
+    }
+
+    /**
+     * 合种浇水命中受限时输出一次跳过日志；本次执行只输出一次。
+     */
+    private static void recordCooperateWaterSkip() {
+        if (TaskCommon.markForestRestrictSkip("cooperateWater")) {
+            Log.record("蚂蚁森林🚫" + TaskCommon.forestRestrictShortTip() + "，跳过合种浇水");
+        }
+    }
+
     public static void initForest() {
         try {
             JSONArray treeItems = queryTreeItemsForExchange("AVAILABLE", "project");
@@ -206,14 +229,24 @@ public class ProtectEcology extends ModelTask {
     }
 
     private static void cooperateWater() {
+        if (isForestRestricted()) {
+            recordCooperateWaterSkip();
+            return;
+        }
         try {
             JSONObject jo = new JSONObject(CooperateRpcCall.queryUserCooperatePlantList());
             if (!MessageUtil.checkResultCode(TAG, jo)) {
+                checkForestRestrict(jo.optString("resultDesc"));
+                recordCooperateWaterSkip();
                 return;
             }
             String userId = UserIdMap.getCurrentUid();
             JSONArray cooperatePlants = jo.getJSONArray("cooperatePlants");
             for (int i = 0; i < cooperatePlants.length(); i++) {
+                if (isForestRestricted()) {
+                    recordCooperateWaterSkip();
+                    break;
+                }
                 jo = cooperatePlants.getJSONObject(i);
                 String cooperationId = jo.getString("cooperationId");
                 //合种图标: cooperateTemplate.iconUrl
@@ -233,8 +266,14 @@ public class ProtectEcology extends ModelTask {
 
     private static void queryCooperatePlant(String userId, String cooperationId) {
         try {
+            if (isForestRestricted()) {
+                recordCooperateWaterSkip();
+                return;
+            }
             JSONObject jo = new JSONObject(CooperateRpcCall.queryCooperatePlant(cooperationId));
             if (!MessageUtil.checkResultCode(TAG, jo)) {
+                checkForestRestrict(jo.optString("resultDesc"));
+                recordCooperateWaterSkip();
                 return;
             }
             int userCurrentEnergy = jo.getInt("userCurrentEnergy");
@@ -262,6 +301,8 @@ public class ProtectEcology extends ModelTask {
                 Toast.show("合种浇水🚿[" + name + "]#" + jo.getString("barrageText"));
                 return true;
             }
+            checkForestRestrict(jo.optString("resultDesc"));
+            recordCooperateWaterSkip();
         } catch (Throwable t) {
             Log.i(TAG, "cooperateWater err:");
             Log.printStackTrace(TAG, t);

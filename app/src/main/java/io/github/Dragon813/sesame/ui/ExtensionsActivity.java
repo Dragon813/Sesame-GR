@@ -155,6 +155,7 @@ public class ExtensionsActivity extends BaseActivity {
 
     private void sendItemsBroadcast(String type, String method, String data) {
         Intent intent = new Intent("com.eg.android.AlipayGphone.sesame.rpctest");
+        intent.setPackage("com.eg.android.AlipayGphone");
         intent.putExtra("type", type);
         intent.putExtra("method", method);
         intent.putExtra("data", data);

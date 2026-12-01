@@ -125,6 +125,35 @@ public class AntOrchardRpcCall {
         return ApplicationHook.requestString("com.alipay.antiepdrawprod.batchDrawantorchard", "[{\"activityId\":\"" + activityId + "\",\"requestType\":\"RPC\",\"sceneCode\":\"ANTORCHARD_DRAW_TIMES\",\"source\":\"antorchard\",\"times\":" + blance + ",\"userId\":\"" + userId + "\"}]");
     }
 
+    /* 助农活动（云南昭通苹果等）：果树状态 lazyIndex 取 supportAgriInfo 标识，claimSupportAgriReward 领奖 */
+    public static final String SUPPORT_AGRI_VERSION = "20261022.01";
+
+    /**
+     * 果树状态 lazyIndex（助农入口参数）：响应根级带 supportAgriInfo，
+     * 活动不存在时该字段整个缺失（对比 11-30 日志确认），可据此判断活动是否存在。
+     * 参数严格照搬抓包（source/version 与通用 lazyIndex 不同）。
+     */
+    public static String orchardLazyIndexForSupportAgri() {
+        return ApplicationHook.requestString("com.alipay.antorchard.orchardLazyIndex", "[{\"appMode\":\"normal\",\"canAddHome\":true,\"currentPlantScene\":\"main\",\"diversionSource\":\"DEFAULT\",\"hasWaitExchange\":false,\"requestType\":\"NORMAL\",\"sceneCode\":\"ORCHARD\",\"source\":\"ch_appcenter__chsub_commonapp\",\"version\":\"" + SUPPORT_AGRI_VERSION + "\"}]");
+    }
+
+    public static String claimSupportAgriReward(String periodId, String stageId) {
+        return ApplicationHook.requestString("com.alipay.antorchard.claimSupportAgriReward", "[{\"periodId\":\"" + periodId + "\",\"requestType\":\"NORMAL\",\"sceneCode\":\"ORCHARD\",\"source\":\"ch_appcenter__chsub_commonapp\",\"stageId\":\"" + stageId + "\",\"version\":\"" + SUPPORT_AGRI_VERSION + "\"}]");
+    }
+
+    /* 助农刮卡：sceneCode=ORCHARD_GOODS_DRAW（与现有 ANTORCHARD_DRAW_TIMES 抽抽乐不同，activityId 从活动返回动态读取） */
+    public static String enterDrawActivityGoodsDraw(String activityId) {
+        return ApplicationHook.requestString("com.alipay.antiepdrawprod.enterDrawActivityantorchard", "[{\"activityId\":\"" + activityId + "\",\"requestType\":\"NORMAL\",\"sceneCode\":\"ORCHARD_GOODS_DRAW\",\"source\":\"antorchard\",\"version\":\"" + SUPPORT_AGRI_VERSION + "\"}]");
+    }
+
+    public static String drawGoodsDraw(String activityId) {
+        return ApplicationHook.requestString("com.alipay.antiepdrawprod.drawantorchard", "[{\"activityId\":\"" + activityId + "\",\"requestType\":\"NORMAL\",\"sceneCode\":\"ORCHARD_GOODS_DRAW\",\"source\":\"antorchard\",\"version\":\"" + SUPPORT_AGRI_VERSION + "\"}]");
+    }
+
+    public static String batchDrawGoodsDraw(String activityId, int times) {
+        return ApplicationHook.requestString("com.alipay.antiepdrawprod.batchDrawantorchard", "[{\"activityId\":\"" + activityId + "\",\"requestType\":\"NORMAL\",\"sceneCode\":\"ORCHARD_GOODS_DRAW\",\"source\":\"antorchard\",\"times\":" + times + ",\"version\":\"" + SUPPORT_AGRI_VERSION + "\"}]");
+    }
+
     public static String orchardSeedList() {
         return ApplicationHook.requestString("com.alipay.antfarm.orchardSeedList", "[{\"from\":\"SEED_LIST\",\"page\":0,\"pvuuid\":\"" + System.currentTimeMillis() + "\",\"requestType\":\"NORMAL\",\"sceneCode\":\"ORCHARD\",\"source\":\"ch_appcollect__chsub_my-recentlyUsed\",\"version\":\"" + VERSION + "\"}]");
     }

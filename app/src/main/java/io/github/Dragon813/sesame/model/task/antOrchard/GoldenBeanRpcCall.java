@@ -103,11 +103,67 @@ public class GoldenBeanRpcCall {
     }
 
     /**
-     * 金猫矿工挖矿首页（读取棋盘、剩余下钩次数）
+     * 金猫矿工挖矿首页（读取棋盘、剩余下钩次数及次数用尽后的 30 秒试玩补次数任务 chanceExtraTasks）
      */
     public static String minerIndex() {
         return ApplicationHook.requestString("com.alipay.goldenbean.miner.index",
-                "[{\"bizType\":\"" + BIZ_TYPE + "\",\"source\":\"ch_url-https://render.alipay.com/p/yuyan/180020010001291350/index.html\",\"version\":\"" + VERSION + "\"}]");
+                "[{\"bizType\":\"" + BIZ_TYPE + "\",\"source\":\"ch_url-https://render.alipay.com/p/yuyan/180020010001291350/index.html\",\"version\":\"" + VERSION_INDEX + "\"}]");
+    }
+
+    /**
+     * 金猫矿工 30 秒试玩补次数结项（sceneCode 固定 GOLDEN_BEAN_MINER，成功后直接发放 10 次下钩机会）
+     */
+    public static String finishMinerTrialTask(String sceneCode, String taskType, long startMillis) {
+        String userId = UserIdMap.getCurrentUid();
+        String outBizNo = (userId == null ? "" : userId) + startMillis;
+        return ApplicationHook.requestString("com.alipay.antieptask.finishTaskantorchard",
+                "[{\"finishBusinessInfo\":{\"bizType\":\"" + BIZ_TYPE + "\"},\"outBizNo\":\"" + outBizNo
+                        + "\",\"requestType\":\"NORMAL\",\"sceneCode\":\"" + sceneCode
+                        + "\",\"source\":\"h5\",\"taskType\":\"" + taskType
+                        + "\",\"userId\":\"" + (userId == null ? "" : userId) + "\"}]");
+    }
+
+    /**
+     * 上报小游戏进入行为（enterGame）
+     */
+    public static String submitGameUserAction(String appId, String actionCode) {
+        return ApplicationHook.requestString("com.alipay.gamecenteruprod.biz.rpc.v3.submitUserAction",
+                "[{\"actionCode\":\"" + actionCode + "\",\"gameId\":\"" + appId
+                        + "\",\"paladinxVersion\":\"2.2.16\",\"source\":\"gameFramework\"}]");
+    }
+
+    /**
+     * 上报小游戏容器事件（GAME_FIRST_FRAME / loading_completed / game_play）
+     */
+    public static String submitGameEvent(String appId, String chInfo, String eventId, String source, long elapsedMs) {
+        StringBuilder attr = new StringBuilder();
+        if ("GAME_FIRST_FRAME".equals(eventId)) {
+            attr.append("\"ALIVE_ENTER\":\"0\",");
+        }
+        attr.append("\"CH_INFO\":\"").append(chInfo).append("\",");
+        attr.append("\"CPS_ID\":\"unknown\",");
+        if (elapsedMs > 0) {
+            attr.append("\"GAME_ELAPASED_TIME\":").append(elapsedMs).append(",");
+        }
+        attr.append("\"GAME_VERSION\":\"1.0.0\",");
+        attr.append("\"PALADINX_VERSION\":\"2.2.16\",");
+        attr.append("\"PLAY_SCENE\":\"NORMAL\",");
+        attr.append("\"SCENE_ID\":\"goldenbean\"");
+        String idempotentNo = "platform_" + System.currentTimeMillis() + "_" + Math.abs(UUID.randomUUID().getMostSignificantBits()) + "_0";
+        return ApplicationHook.requestString("com.alipay.gameevent.biz.rpc.submitEvent",
+                "[{\"appId\":\"" + appId + "\",\"eventAttrMap\":{" + attr
+                        + "},\"eventId\":\"" + eventId
+                        + "\",\"idempotentNo\":\"" + idempotentNo
+                        + "\",\"source\":\"" + source + "\"}]");
+    }
+
+    /**
+     * 上报小游戏游玩时长（用于 30 秒试玩补次数）
+     */
+    public static String submitGamePlayDuration(String appId, int playTimeSeconds, String chInfo) {
+        return ApplicationHook.requestString("com.alipay.gamecenteruprod.biz.rpc.v3.submitUserPlayDurationAction",
+                "[{\"gameAppId\":\"" + appId + "\",\"playTime\":" + playTimeSeconds
+                        + ",\"source\":\"" + chInfo + "\",\"statisticTag\":\"\"}]");
     }
 
     /**
@@ -165,6 +221,14 @@ public class GoldenBeanRpcCall {
      */
     public static String finishTask(String sceneCode, String taskType) {
         return finishTask(BIZ_TYPE, SOURCE, VERSION, sceneCode, taskType);
+    }
+
+    /**
+     * 完成触发器类任务（xxx_TRIGGER，如 GAME_ZH 的「逛一逛金豆乐园」）。
+     * 这类任务只随 VERSION_INDEX 的任务列表下发，完成时需与列表版本保持一致。
+     */
+    public static String finishTriggerTask(String sceneCode, String taskType) {
+        return finishTask(BIZ_TYPE, SOURCE, VERSION_INDEX, sceneCode, taskType);
     }
 
     /**

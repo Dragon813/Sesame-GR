@@ -876,6 +876,7 @@ public class AntOcean extends ModelTask {
 
     private void queryTaskList() {
         try {
+            java.util.Set<String> delegatedKeys = new java.util.LinkedHashSet<>();
             JSONObject jo = new JSONObject(AntOceanRpcCall.queryTaskList());
             if (!MessageUtil.checkResultCode(TAG, jo)) {
                 return;
@@ -903,21 +904,61 @@ public class AntOcean extends ModelTask {
                 int timesToDo = TaskAlternative.rightsTimesToDo(rightsTimes, rightsTimesLimit);
                 for (int cnt = 0; cnt < timesToDo; cnt++) {
                     if (!finishOceanTask(jo,
-                            TaskAlternative.rightsProgressText(rightsTimes, rightsTimesLimit, cnt))) {
+                            TaskAlternative.rightsProgressText(rightsTimes, rightsTimesLimit, cnt), delegatedKeys)) {
                         break;
                     }
                     TimeUtil.sleep(500);
                     receiveTaskAward(sceneCode, taskType, taskTitle);
                 }
             }
+            //执行结束后按轮次回查：游戏/第三方跳转任务落账是异步的，已结算的立即补领
+            TaskAlternative.pollDelegatedRewards(AntOcean::queryAntOceanTaskVOList,
+                    item -> item.optString("sceneCode") + "|" + item.optString("taskType"),
+                    item -> {
+                        String status = item.optString("taskStatus");
+                        if ("RECEIVED".equals(status) || "COMPLETED".equals(status)) {
+                            return true;
+                        }
+                        int rightsTimes = item.optInt("rightsTimes", 0);
+                        int rightsTimesLimit = item.optInt("rightsTimesLimit", 0);
+                        if ("FINISHED".equals(status) || "TO_RECEIVE".equals(status)
+                                || (rightsTimesLimit > 0 && rightsTimes >= rightsTimesLimit)) {
+                            return receiveTaskAward(item.optString("sceneCode"), item.optString("taskType"),
+                                    oceanBizTitle(item));
+                        }
+                        return false;
+                    },
+                    delegatedKeys, 3, 1500);
         } catch (Throwable t) {
             Log.i(TAG, "queryTaskList err:");
             Log.printStackTrace(TAG, t);
         }
     }
 
+    private static JSONArray queryAntOceanTaskVOList() {
+        try {
+            JSONObject jo = new JSONObject(AntOceanRpcCall.queryTaskList());
+            if (!MessageUtil.checkResultCode(TAG, jo)) {
+                return null;
+            }
+            return jo.optJSONArray("antOceanTaskVOList");
+        } catch (Throwable t) {
+            Log.i(TAG, "queryAntOceanTaskVOList err:");
+            Log.printStackTrace(TAG, t);
+        }
+        return null;
+    }
+
+    private static String oceanBizTitle(JSONObject task) {
+        try {
+            return new JSONObject(task.optString("bizInfo")).optString("taskTitle", "");
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
     //日常任务
-    private static void receiveTaskAward(String sceneCode, String taskType, String taskTitle) {
+    private static boolean receiveTaskAward(String sceneCode, String taskType, String taskTitle) {
         try {
             JSONObject jo = new JSONObject(AntOceanRpcCall.receiveTaskAward(sceneCode, taskType));
             TimeUtil.sleep(500);
@@ -925,14 +966,16 @@ public class AntOcean extends ModelTask {
             if (MessageUtil.checkSuccess(TAG, jo)) {
                 String awardCount = jo.optString("incAwardCount");
                 Log.forest("海洋任务🎖️领取[" + taskTitle + "]奖励#获得[" + awardCount + "块拼图]");
+                return true;
             }
         } catch (Throwable t) {
             Log.i(TAG, "receiveTaskAward err:");
             Log.printStackTrace(TAG, t);
         }
+        return false;
     }
 
-    private Boolean finishOceanTask(JSONObject task, String progress) {
+    private Boolean finishOceanTask(JSONObject task, String progress, Set<String> delegatedKeys) {
         try {
             if (task.has("taskProgress")) {
                 return false;
@@ -941,7 +984,7 @@ public class AntOcean extends ModelTask {
             String taskTitle = bizInfo.optString("taskTitle");
             //第1步：黑名单任务跳过（游戏/跳转第三方任务由 TaskAlternative 执行一次后跳过）
             if (AntOceanAntiepTaskList.getValue().contains(taskTitle)) {
-                TaskAlternative.handleGameTask(new TaskAlternative.GameTask("AntOceanAntiepTaskList",
+                if (TaskAlternative.handleGameTask(new TaskAlternative.GameTask("AntOceanAntiepTaskList",
                         taskTitle, TaskAlternative.firstNonEmpty(bizInfo.optString("desc"),
                         bizInfo.optString("taskDesc"), bizInfo.optString("taskContent")),
                         //海洋任务链接字段是 taskJumpUrl，兼容旧结构回落 targetUrl
@@ -953,7 +996,9 @@ public class AntOcean extends ModelTask {
                         .taskMode(task.optString("taskMode"))
                         .taskSceneCode(task.optString("sceneCode"))
                         .scene(task.optString("sceneCode"), "ANTFOCEAN")
-                        .version(AntOceanRpcCall.VERSION));
+                        .version(AntOceanRpcCall.VERSION))) {
+                    delegatedKeys.add(task.optString("sceneCode") + "|" + task.optString("taskType"));
+                }
                 return false;
             }
             if (taskTitle.equals("每日任务：答题学海洋知识")) {
@@ -1470,6 +1515,7 @@ public class AntOcean extends ModelTask {
      */
     private void antfishHandleTasks() {
         try {
+            java.util.Set<String> delegatedKeys = new java.util.LinkedHashSet<>();
             String result = AntOceanRpcCall.antfishListTask();
             JSONObject jo = new JSONObject(result);
 
@@ -1503,6 +1549,8 @@ public class AntOcean extends ModelTask {
                 // 解析任务奖励信息
                 JSONObject taskRights = taskInfo.optJSONObject("taskRights");
                 int awardCount = taskRights != null ? taskRights.optInt("awardCount", 0) : 0;
+                int rightsTimes = taskRights != null ? taskRights.optInt("rightsTimes", 0) : 0;
+                int rightsTimesLimit = taskRights != null ? taskRights.optInt("rightsTimesLimit", 0) : 0;
 
                 // 已完成任务领取奖励
                 if ("FINISHED".equals(taskStatus)) {
@@ -1513,7 +1561,7 @@ public class AntOcean extends ModelTask {
                 }
                 //黑名单任务跳过（游戏/跳转第三方任务由 TaskAlternative 执行一次后跳过）
                 if (AntOceanFishBlackList.getValue().contains(taskTitle)) {
-                    TaskAlternative.handleGameTask(new TaskAlternative.GameTask("AntOceanFishBlackList",
+                    if (TaskAlternative.handleGameTask(new TaskAlternative.GameTask("AntOceanFishBlackList",
                             taskTitle, TaskAlternative.firstNonEmpty(bizInfo.optString("desc"),
                             bizInfo.optString("taskDesc"), bizInfo.optString("taskContent")),
                             //海洋任务链接字段是 taskJumpUrl，兼容旧结构回落 targetUrl
@@ -1524,34 +1572,72 @@ public class AntOcean extends ModelTask {
                             .taskMode(taskBaseInfo.optString("taskMode"))
                             .taskSceneCode("ANTAIFISH")
                             .scene("ANTAIFISH", "ANTAIFISH")
-                            .version(AntOceanRpcCall.VERSION));
+                            .version(AntOceanRpcCall.VERSION))) {
+                        delegatedKeys.add(taskType);
+                    }
                     continue;
                 }
                 // 处理其他 TODO 状态任务
                 if ("TODO".equals(taskStatus)) {
-                    if (antfishFinishTask(taskTitle, taskType)) {
+                    if (antfishFinishTask(taskTitle, taskType,
+                            TaskAlternative.rightsProgressText(rightsTimes, rightsTimesLimit, 0))) {
                         if (antfishReceiveTaskAward(taskType)) {
                             Log.forest("摸鱼任务🎖️领取[" + taskTitle + "]获得摸鱼次数*" + awardCount);
                         }
                     }
                 }
             }
+            //执行结束后按轮次回查：游戏/第三方跳转任务落账是异步的，已结算的立即补领
+            TaskAlternative.pollDelegatedRewards(AntOcean::queryAntfishTaskInfoList,
+                    item -> {
+                        JSONObject base = item.optJSONObject("taskBaseInfo");
+                        return base == null ? "" : base.optString("taskType");
+                    },
+                    item -> {
+                        JSONObject base = item.optJSONObject("taskBaseInfo");
+                        if (base == null) {
+                            return false;
+                        }
+                        String status = base.optString("taskStatus");
+                        if ("RECEIVED".equals(status) || "COMPLETED".equals(status)) {
+                            return true;
+                        }
+                        if ("FINISHED".equals(status) || "TO_RECEIVE".equals(status)) {
+                            return antfishReceiveTaskAward(base.optString("taskType"));
+                        }
+                        return false;
+                    },
+                    delegatedKeys, 3, 1500);
         } catch (Throwable t) {
             Log.i(TAG, "antfishHandleTasks err:");
             Log.printStackTrace(TAG, t);
         }
     }
 
+    private static JSONArray queryAntfishTaskInfoList() {
+        try {
+            JSONObject jo = new JSONObject(AntOceanRpcCall.antfishListTask());
+            if (!MessageUtil.checkResultCode(TAG, jo)) {
+                return null;
+            }
+            return jo.optJSONArray("taskInfoList");
+        } catch (Throwable t) {
+            Log.i(TAG, "queryAntfishTaskInfoList err:");
+            Log.printStackTrace(TAG, t);
+        }
+        return null;
+    }
+
     /**
      * 完成任务
      */
-    private boolean antfishFinishTask(String taskTitle, String taskType) {
+    private boolean antfishFinishTask(String taskTitle, String taskType, String progress) {
         try {
             String result = AntOceanRpcCall.antfishFinishTask(taskType);
             JSONObject jo = new JSONObject(result);
             MessageUtil.checkResultCodeAndMarkTaskBlackList("AntOceanFishBlackList", taskTitle, jo);
             if (MessageUtil.checkResultCode(TAG, jo)) {
-                Log.forest("摸鱼任务🧾完成[" + taskTitle + "]");
+                Log.forest("摸鱼任务🧾完成[" + taskTitle + "]" + progress);
                 return true;
             }
         } catch (Throwable t) {

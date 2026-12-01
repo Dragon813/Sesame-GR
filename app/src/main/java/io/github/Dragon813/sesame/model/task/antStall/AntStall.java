@@ -741,6 +741,7 @@ public class AntStall extends ModelTask {
     
     private void taskList() {
         try {
+            java.util.Set<String> delegatedKeys = new java.util.LinkedHashSet<>();
             String jostr = AntStallRpcCall.taskList();
             if (jostr == null) {
                 return;
@@ -783,7 +784,7 @@ public class AntStall extends ModelTask {
                 }
                 //第2步：黑名单任务跳过（游戏/跳转第三方任务由 TaskAlternative 执行一次后跳过）
                 if (AntStallTaskList.getValue().contains(title)) {
-                    TaskAlternative.handleGameTask(new TaskAlternative.GameTask("AntStallTaskList",
+                    if (TaskAlternative.handleGameTask(new TaskAlternative.GameTask("AntStallTaskList",
                             title, bizInfo.optString("desc", bizInfo.optString("taskDesc")),
                             bizInfo.optString("targetUrl"), taskStatus)
                             .bizKey(taskType)
@@ -793,7 +794,9 @@ public class AntStall extends ModelTask {
                             .taskMode(task.optString("taskMode"))
                             .taskSceneCode("ANTSTALL_TASK")
                             .scene("ANTSTALL_TASK", "AST")
-                            .version(AntStallRpcCall.VERSION));
+                            .version(AntStallRpcCall.VERSION))) {
+                        delegatedKeys.add(taskType);
+                    }
                     continue;
                 }
                 
@@ -809,6 +812,29 @@ public class AntStall extends ModelTask {
                     receiveTaskAward(taskType, title);
                 }
             }
+            //执行结束后按轮次回查：游戏/第三方跳转任务落账是异步的，已结算的立即补领
+            TaskAlternative.pollDelegatedRewards(AntStall::queryStallTaskModels,
+                    item -> item.optString("taskType"),
+                    item -> {
+                        String status = item.optString("taskStatus");
+                        if ("RECEIVED".equals(status) || "COMPLETED".equals(status)) {
+                            return true;
+                        }
+                        int rightsTimes = item.optInt("rightsTimes", 0);
+                        int rightsTimesLimit = item.optInt("rightsTimesLimit", 0);
+                        if ("FINISHED".equals(status) || "TO_RECEIVE".equals(status)
+                                || (rightsTimesLimit > 0 && rightsTimes >= rightsTimesLimit)) {
+                            String title;
+                            try {
+                                title = new JSONObject(item.optString("bizInfo")).optString("title", "");
+                            } catch (Throwable t) {
+                                title = "";
+                            }
+                            return receiveTaskAward(item.optString("taskType"), title);
+                        }
+                        return false;
+                    },
+                    delegatedKeys, 3, 1500);
             //为了防止异常，新村任务只做一次
             if (doTaskOnce.getValue()) {
                 Status.flagToday("antstall::blockTask");
@@ -818,6 +844,24 @@ public class AntStall extends ModelTask {
             Log.i(TAG, "taskList err:");
             Log.printStackTrace(TAG, t);
         }
+    }
+    
+    private static JSONArray queryStallTaskModels() {
+        try {
+            String jostr = AntStallRpcCall.taskList();
+            if (jostr == null) {
+                return null;
+            }
+            JSONObject jo = new JSONObject(jostr);
+            if (!MessageUtil.checkResultCode(TAG, jo)) {
+                return null;
+            }
+            return jo.optJSONArray("taskModels");
+        } catch (Throwable t) {
+            Log.i(TAG, "queryStallTaskModels err:");
+            Log.printStackTrace(TAG, t);
+        }
+        return null;
     }
     
     private Boolean doStallTask(JSONObject task, String title) {
@@ -919,17 +963,19 @@ public class AntStall extends ModelTask {
         }
     }
     
-    private static void receiveTaskAward(String taskType, String title) {
+    private static boolean receiveTaskAward(String taskType, String title) {
         try {
             JSONObject jo = new JSONObject(AntStallRpcCall.receiveTaskAward(taskType));
             if (MessageUtil.checkSuccess(TAG, jo)) {
                 Log.farm("新村任务🎖️领取[" + title + "]奖励#获得[产速增加" + jo.getInt("incAwardCount") + "/小时]");
+                return true;
             }
         }
         catch (Throwable t) {
             Log.i(TAG, "receiveTaskAward err:");
             Log.printStackTrace(TAG, t);
         }
+        return false;
     }
     
     private static Boolean finishTask(String taskType, String title, String taskDesc) {

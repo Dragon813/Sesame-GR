@@ -96,19 +96,33 @@ public class YouthPrivilege extends ModelTask {
         runFromExtension();
     }
 
-    /** 由「扩展任务」调用：不再检查父开关，只看 4 个青春特权子开关 */
+    /** 由「扩展任务」调用：全部子项执行 */
     public static void runFromExtension() {
-        new YouthPrivilege().runInternal();
+        runTasks(true, true, true);
     }
 
-    private void runInternal() {
+    /** 由「其他任务」调用：按各独立子开关分别控制签到青春豆、青春任务、青春豆十连抽 */
+    public static void runTasks(boolean checkIn, boolean youthTasks, boolean multiDraws) {
+        if (!checkIn && !youthTasks && !multiDraws) {
+            return;
+        }
+        new YouthPrivilege().runInternal(checkIn, youthTasks, multiDraws);
+    }
+
+    private void runInternal(boolean checkIn, boolean youthTasks, boolean multiDraws) {
         try {
             Log.i("青春特权执行开始");
-            doCheckIn();
-            doYouthTasks();
-            claimTrialPrize();
-            doMonthlyPrivilege();
-            doMultiDraws();
+            if (checkIn) {
+                doCheckIn();
+            }
+            if (youthTasks) {
+                doYouthTasks();
+                claimTrialPrize();
+                doMonthlyPrivilege();
+            }
+            if (multiDraws) {
+                doMultiDraws();
+            }
         } catch (Throwable t) {
             Log.i(TAG, "青春特权执行异常:" + t);
         } finally {
@@ -131,7 +145,7 @@ public class YouthPrivilege extends ModelTask {
         String action = info == null ? "" : info.optString("action");
         if (ACTION_CHECKED_IN.equals(action)) {
             Status.flagToday(FLAG_CHECK_IN);
-            Log.forest("青春特权🧧签到已完成#action=" + action);
+            Log.i("青春特权🧧签到已完成#action=" + action);
             return;
         }
         if (!ACTION_CHECK_IN.equals(action)) {
@@ -152,7 +166,7 @@ public class YouthPrivilege extends ModelTask {
         String confirmedAction = confirmedInfo == null ? "" : confirmedInfo.optString("action");
         if (ACTION_CHECKED_IN.equals(confirmedAction)) {
             Status.flagToday(FLAG_CHECK_IN);
-            Log.i("青春特权🧧签到回查确认完成");
+            Log.other("青春特权🧧签到成功");
         } else {
             Log.i(TAG, "青春特权签到执行成功但未确认进展#action=" + confirmedAction + " raw=" + confirmation);
         }
@@ -335,7 +349,7 @@ public class YouthPrivilege extends ModelTask {
         }
         JSONObject result = rpc(PREFIX_STUDENT, "triggerPointPrize", payload);
         if (isYouthSuccess(result)) {
-            Log.forest("青春特权🎯[滑动浏览15秒]已提交，等待回查");
+            Log.other("青春特权🎯[滑动浏览15秒]已提交，等待回查");
             return true;
         }
         Log.i(TAG, "青春特权[滑动浏览15秒]提交失败:" + result);
@@ -379,7 +393,7 @@ public class YouthPrivilege extends ModelTask {
                     .put("startTime", today + " 00:00:00")
                     .put("endTime", today + " 23:59:59"));
             if (hasConfirmedAward(after.optJSONArray("result"))) {
-                Log.forest("青春特权🎁青春体验金领取确认到账");
+                Log.other("青春特权🎁青春体验金领取确认到账");
             } else {
                 Log.i("青春特权🎁青春体验金已触发，尚未确认到账");
             }
@@ -466,7 +480,7 @@ public class YouthPrivilege extends ModelTask {
                     if (prize == null) {
                         continue;
                     }
-                    Log.forest("青春特权🎰十连抽🎁[" + prize.optString("title") + "] " + prize.optString("subTitle"));
+                    Log.other("青春特权🎰十连抽🎁[" + prize.optString("title") + "] " + prize.optString("subTitle"));
                 }
             }
         } else {

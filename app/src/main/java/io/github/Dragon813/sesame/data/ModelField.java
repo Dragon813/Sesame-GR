@@ -37,6 +37,9 @@ public class ModelField<T> implements Serializable {
     private String description;
 
     @JsonIgnore
+    private String parentCode;
+
+    @JsonIgnore
     protected T defaultValue;
 
     protected volatile T value;

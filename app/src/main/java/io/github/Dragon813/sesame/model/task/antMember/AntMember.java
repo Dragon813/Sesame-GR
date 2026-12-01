@@ -66,7 +66,6 @@ public class AntMember extends ModelTask {
     private BooleanModelField signinCalendar;
     private BooleanModelField enableGoldTicket;
     private BooleanModelField enableGameCenter;
-    private BooleanModelField parcelJourney;
     private BooleanModelField merchantSignIn;
     private BooleanModelField merchantKMDK;
     private BooleanModelField sesameAlchemy;
@@ -88,7 +87,7 @@ public class AntMember extends ModelTask {
         modelFields.addField(memberPointExchangeBenefit = new BooleanModelField("memberPointExchangeBenefit", "会员积分 | 兑换权益", false));
         modelFields.addField(memberPointExchangeBenefitList = new SelectModelField("memberPointExchangeBenefitList", "会员积分 | 权益列表", new LinkedHashSet<>(), MemberBenefit::getList));
         modelFields.addField(collectSesame = new BooleanModelField("collectSesame", "芝麻粒 | 芝麻粒任务", false));
-        modelFields.addField(sesameAlchemyGoldBeanGame = new BooleanModelField("sesameAlchemyGoldBeanGame", "芝麻信用 | 金豆夺宝", false));
+        modelFields.addField(sesameAlchemyGoldBeanGame = new BooleanModelField("sesameAlchemyGoldBeanGame", "芝麻信用 | 金豆夺宝小游戏", false));
         modelFields.addField(sesameAlchemyGrainTask = new BooleanModelField("sesameAlchemyGrainTask", "芝麻粒 | 芝麻炼金任务", false));
         modelFields.addField(AutoMemberCreditSesameTaskList = new BooleanModelField("AutoMemberCreditSesameTaskList", "芝麻粒任务 | 推荐黑白名单", true));
         modelFields.addField(MemberCreditSesameTaskList = new SelectModelField("MemberCreditSesameTaskList", "芝麻粒任务 | 黑名单列表", new LinkedHashSet<>(), AlipayMemberCreditSesameTaskList::getList));
@@ -103,7 +102,6 @@ public class AntMember extends ModelTask {
         modelFields.addField(promise = new BooleanModelField("promise", "生活记录 | 坚持做", false));
         modelFields.addField(promiseList = new SelectModelField("promiseList", "生活记录 | 坚持做列表", new LinkedHashSet<>(), PromiseSimpleTemplate::getList));
         modelFields.addField(enableGameCenter = new BooleanModelField("enableGameCenter", "游戏中心 | 得游戏金币", false));
-        modelFields.addField(parcelJourney = new BooleanModelField("parcelJourney", "我的快递 | 包裹游历裹粒橙", false));
         modelFields.addField(KuaiDiFuLiJia = new BooleanModelField("KuaiDiFuLiJia", "我的快递 | 福利加", false));
         modelFields.addField(signinCalendar = new BooleanModelField("signinCalendar", "消费金 | 签到", false));
         modelFields.addField(enableGoldTicket = new BooleanModelField("enableGoldTicket", "黄金票 | 签到", false));
@@ -186,9 +184,6 @@ public class AntMember extends ModelTask {
             if (enableGameCenter.getValue()) {
                 GameCenter.run();
             }
-            if (parcelJourney.getValue()) {
-                ParcelJourney.runFromExtension();
-            }
             if (merchantSignIn.getValue() || merchantKMDK.getValue()) {
                 if (MerchantService.transcodeCheck()) {
                     if (merchantSignIn.getValue()) {
@@ -202,7 +197,8 @@ public class AntMember extends ModelTask {
             //芝麻炼金 + 炼金金豆夺宝(任务黑名单与农场金豆夺宝共用GoldenBeansTaskList)
             SesameAlchemy.setZhimaGameEnabled(sesameAlchemyGoldBeanGame.getValue());
             if (sesameAlchemy.getValue() || sesameAlchemySign.getValue()
-                    || sesameAlchemyGoldenBean.getValue() || sesameAlchemyBeanExchange.getValue() || pointTreasureBox.getValue()) {
+                    || sesameAlchemyGoldenBean.getValue() || sesameAlchemyGoldBeanGame.getValue()
+                    || sesameAlchemyBeanExchange.getValue() || pointTreasureBox.getValue()) {
                 Set<String> goldenBeanList = null;
                 ModelFields orchardFields = ConfigV2.INSTANCE.getModelFieldsMap().get("AntOrchard");
                 SelectModelField goldenBeansTaskList = orchardFields == null ? null : (SelectModelField) orchardFields.get("GoldenBeansTaskList");
@@ -213,9 +209,6 @@ public class AntMember extends ModelTask {
                         sesameAlchemyGoldenBean.getValue(), goldenBeanList,
                         sesameAlchemyBeanExchange.getValue(), sesameAlchemyBeanLimit.getValue(), sesameAlchemyReserveZml.getValue(),
                         pointTreasureBox.getValue());
-            } else if (sesameAlchemyGoldBeanGame.getValue()) {
-                // 仅开启「芝麻信用 | 金豆夺宝」时，单独跑一次炼金金豆任务（含 ZHIMA 小游戏上报与领取）
-                SesameAlchemy.runGoldenBeanOnly();
             }
         }
         catch (Throwable t) {
@@ -1273,6 +1266,7 @@ public class AntMember extends ModelTask {
     
     private void collectSesame() {
         try {
+            java.util.Set<String> delegatedKeys = new java.util.LinkedHashSet<>();
             JSONObject jo = new JSONObject(AntMemberRpcCall.queryHome());
             if (!MessageUtil.checkResultCode(TAG, jo)) {
                 return;
@@ -1301,7 +1295,7 @@ public class AntMember extends ModelTask {
                 String taskTitle = toCompleteVO.has("title") ? toCompleteVO.getString("title") : "未知任务";
                 //黑名单任务跳过（游戏/跳转第三方任务由 TaskAlternative 执行一次后跳过）
                 if (MemberCreditSesameTaskList.getValue().contains(taskTitle)) {
-                    TaskAlternative.handleGameTask(new TaskAlternative.GameTask("MemberCreditSesameTaskList",
+                    if (TaskAlternative.handleGameTask(new TaskAlternative.GameTask("MemberCreditSesameTaskList",
                             taskTitle, toCompleteVO.optString("desc", ""),
                             toCompleteVO.optString("targetUrl", ""),
                             toCompleteVO.optBoolean("finishFlag", false) ? "FINISHED" : "TODO")
@@ -1310,7 +1304,9 @@ public class AntMember extends ModelTask {
                             .taskMode(toCompleteVO.optString("taskMode"))
                             .taskSceneCode("zml")
                             .scene("zml", "seasameList")
-                            .version("new"));
+                            .version("new"))) {
+                        delegatedKeys.add(sesameTaskKey(toCompleteVO));
+                    }
                     continue;
                 }
                 
@@ -1389,6 +1385,23 @@ public class AntMember extends ModelTask {
                     }
                 }
             }
+            //执行结束后按轮次回查：游戏/第三方跳转任务落账是异步的，已结算的立即补领
+            TaskAlternative.pollDelegatedRewards(AntMember::querySesameTasks,
+                    AntMember::sesameTaskKey,
+                    item -> {
+                        String status = item.optString("taskStatus", "");
+                        if ("RECEIVED".equals(status) || "COMPLETED".equals(status)) {
+                            return true;
+                        }
+                        boolean finishFlag = item.optBoolean("finishFlag", false);
+                        String actionText = item.optString("actionText", "");
+                        if (finishFlag || "已完成".equals(actionText)
+                                || "FINISHED".equals(status) || "TO_RECEIVE".equals(status)) {
+                            return collectSesameCreditFeedback();
+                        }
+                        return false;
+                    },
+                    delegatedKeys, 3, 1500);
             jo = new JSONObject(AntMemberRpcCall.queryCreditFeedback());
             TimeUtil.sleep(300);
             if (!MessageUtil.checkResultCode(TAG, jo)) {
@@ -1399,7 +1412,7 @@ public class AntMember extends ModelTask {
                 jo = new JSONObject(AntMemberRpcCall.collectAllCreditFeedback());
                 if (MessageUtil.checkResultCode(TAG, jo)) {
                     String resultCode = jo.optString("resultCode");
-                    Log.other("收芝麻粒🙇🏻‍♂️[一键收取]" + resultCode);
+                    Log.other("收芝麻粒🙇🏻‍♂️[一键收取]" + ("SUCCESS".equalsIgnoreCase(resultCode) ? "成功" : ""));
                 }
             }
 
@@ -1407,6 +1420,59 @@ public class AntMember extends ModelTask {
         catch (Throwable t) {
             Log.printStackTrace(TAG, t);
         }
+    }
+
+    private static String sesameTaskKey(JSONObject task) {
+        String templateId = task.optString("templateId", "");
+        return templateId.isEmpty() ? "title:" + task.optString("title", "") : templateId;
+    }
+
+    private static JSONArray querySesameTasks() {
+        try {
+            JSONObject jo = new JSONObject(AntMemberRpcCall.CreditAccumulateStrategyRpcManager());
+            if (!MessageUtil.checkResultCode(TAG, jo) || !jo.has("data")) {
+                return null;
+            }
+            JSONObject data = jo.getJSONObject("data");
+            return data.optJSONArray("toCompleteVOS");
+        }
+        catch (Throwable t) {
+            Log.i(TAG, "querySesameTasks err:");
+            Log.printStackTrace(TAG, t);
+        }
+        return null;
+    }
+
+    private boolean collectSesameCreditFeedback() {
+        try {
+            JSONObject jo = new JSONObject(AntMemberRpcCall.queryCreditFeedback());
+            TimeUtil.sleep(300);
+            if (!MessageUtil.checkResultCode(TAG, jo)) {
+                return false;
+            }
+            JSONArray ja = jo.optJSONArray("creditFeedbackVOS");
+            if (ja != null) {
+                for (int i = 0; i < ja.length(); i++) {
+                    JSONObject feedback = ja.getJSONObject(i);
+                    if (!"UNCLAIMED".equals(feedback.optString("status"))) {
+                        continue;
+                    }
+                    String creditFeedbackId = feedback.optString("creditFeedbackId");
+                    String potentialSize = feedback.optString("potentialSize");
+                    JSONObject res = new JSONObject(AntMemberRpcCall.collectCreditFeedback(creditFeedbackId));
+                    TimeUtil.sleep(300);
+                    if (MessageUtil.checkResultCode(TAG, res)) {
+                        Log.other("收芝麻粒🙇🏻‍♂️领取[芝麻粒*" + potentialSize + "]");
+                    }
+                }
+            }
+            return true;
+        }
+        catch (Throwable t) {
+            Log.i(TAG, "collectSesameCreditFeedback err:");
+            Log.printStackTrace(TAG, t);
+        }
+        return false;
     }
 
     /**

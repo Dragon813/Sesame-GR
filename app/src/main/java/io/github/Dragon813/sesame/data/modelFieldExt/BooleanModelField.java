@@ -6,12 +6,27 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.LinearLayout;
 import android.widget.Switch;
+
+import com.fasterxml.jackson.annotation.JsonIgnore;
+
 import io.github.Dragon813.sesame.data.ModelField;
 
 public class BooleanModelField extends ModelField<Boolean> {
 
+    @JsonIgnore
+    private Runnable onValueChanged;
+
     public BooleanModelField(String code, String name, Boolean value) {
         super(code, name, value);
+    }
+
+    public BooleanModelField(String code, String name, Boolean value, String parentCode) {
+        super(code, name, value);
+        setParentCode(parentCode);
+    }
+
+    public void setOnValueChanged(Runnable onValueChanged) {
+        this.onValueChanged = onValueChanged;
     }
 
     @Override
@@ -26,9 +41,15 @@ public class BooleanModelField extends ModelField<Boolean> {
         sw.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         sw.setMinHeight(150);
         sw.setMaxHeight(180);
-        sw.setPaddingRelative(40, 0, 40, 0);
-        sw.setChecked(getValue());
-        sw.setOnClickListener(v -> setObjectValue(((Switch) v).isChecked()));
+        int startPadding = getParentCode() != null ? 80 : 40;
+        sw.setPaddingRelative(startPadding, 0, 40, 0);
+        sw.setChecked(Boolean.TRUE.equals(getValue()));
+        sw.setOnClickListener(v -> {
+            setObjectValue(((Switch) v).isChecked());
+            if (onValueChanged != null) {
+                onValueChanged.run();
+            }
+        });
         return sw;
     }
 

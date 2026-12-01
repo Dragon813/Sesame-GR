@@ -5,9 +5,7 @@ import org.json.JSONObject;
 
 import java.util.HashSet;
 import java.util.Set;
-import java.util.concurrent.TimeUnit;
 
-import io.github.Dragon813.sesame.model.task.antForest.AntForestRpcCall;
 import io.github.Dragon813.sesame.model.task.antGame.GameTask;
 import io.github.Dragon813.sesame.util.Log;
 import io.github.Dragon813.sesame.util.MessageUtil;
@@ -15,11 +13,6 @@ import io.github.Dragon813.sesame.util.Status;
 import io.github.Dragon813.sesame.util.TimeUtil;
 import io.github.Dragon813.sesame.util.idMap.UserIdMap;
 import io.github.Dragon813.sesame.model.task.antGame.TaskAlternative;
-import io.github.Dragon813.sesame.model.normal.base.BaseModel;
-import io.github.Dragon813.sesame.util.idMap.MiniGameTaskListMap;
-import io.github.Dragon813.sesame.model.task.antGame.MiniGameVendorReporter;
-import io.github.Dragon813.sesame.model.task.antGame.MiniGameTaskTable;
-import io.github.Dragon813.sesame.model.task.antMember.GameCenterMiniGameReporter;
 
 /**
  * 支付宝-金豆夺宝（芭芭农场下的新玩法）业务逻辑。
@@ -36,7 +29,7 @@ import io.github.Dragon813.sesame.model.task.antMember.GameCenterMiniGameReporte
  *     <li>浮动金豆收取（floatingBeans，限时豆过期作废，借鉴参考实现）</li>
  *     <li>限时加量弹窗任务（marketingPopupTask，模拟点击弹窗后领奖，借鉴参考实现）</li>
  *     <li>常用来访任务（用首页入口source重访index触发自动发奖，借鉴参考实现）</li>
- *     <li>游戏任务上报（对对碰乐园/森林小车车/森林救援队走gamesapi2真实上报，借鉴参考实现）</li>
+ *     <li>其余玩游戏得/第三方跳转任务（对对碰乐园/森林小车车/森林救援队/其他小程序等）统一交给 TaskAlternative 完成，本类只负责领奖</li>
  *     <li>肥料换金豆（manureExchange，支持当日兑换肥料上限与剩余肥料下限，上限与服务器取低者，均0=不限制）</li>
  * </ul>
  * 风控：每日去重/服务端状态判断/循环限速/死循环保护；结果写 farm.log，诊断写 debug.log。
@@ -75,54 +68,6 @@ public class GoldenBean {
         TASK_TYPE_BLACKLIST.add("WAKUANG");          // 挖矿（由金猫矿工功能完成）
 
         TASK_ID_BLACKLIST.add("MANURE_EXCHANGE");    // 肥料兑换支金豆（靠实际换肥料完成，finishTask 返回"不支持rpc调用"）
-    }
-
-    /**
-     * 农场金豆夺宝里出现过的 GAME_ZH 小游戏：appId → 厂商/上报方式。
-     * <p>
-     * 2026-11-18 抓包与包体取证结论：这类游戏的进度都是「厂商服务器 → 支付宝开放平台记账」，
-     * 客户端（H5/Unity/wasm）身上没有「明文 action_code + 开放平台提交」的调用
-     * （保卫向日葵 Unity 数据包里 incrementGameAction/action_code/goldenbean 全 0 命中；
-     * 梦幻消除战 kuaigames 包里同样 0 命中；保卫向日葵真正的对局走 wss）。
-     * 因此这些任务只能「真人玩一次 → 模块自动领奖」，模块不要盲发 finishTask。
-     * <p>
-     * 2026-11-19 修正：适配表（MiniGameTaskTable）里已登记 SDK 族+动作码的游戏是例外——
-     * 快乐拼拼豆(2021006148677438,gid=zfb_klppd) 用 /v2/zfb/taskReport(action=klppd_game_pass_every_1,
-     * action_finish_channel=goldenbean) 直接上报后，金豆任务当场变「领取」，600豆到手。
-     */
-    private static final java.util.Map<String, String> GAME_ZH_VENDOR = new java.util.HashMap<>();
-
-    static {
-        GAME_ZH_VENDOR.put("2060170000380982", "kuaigames(服务端上报)");
-        GAME_ZH_VENDOR.put("2060170000362587", "bhjuxian/yqmengyou(WS 服务端上报)");
-        GAME_ZH_VENDOR.put("2021005122634802", "灵画师(未适配)");
-        // 2026-11-19 抓包新增：这两款在静态适配表里有 SDK 族与动作码，可直接厂商上报
-        GAME_ZH_VENDOR.put("2021006148677438", "aslk2018/gamesapi2(已适配-拼拼豆)");
-        GAME_ZH_VENDOR.put("2060170000399540", "dianwanshidai(已适配-眼力拼图)");
-        GAME_ZH_VENDOR.put("2021004184696771", "d3games(已适配-森林环游记)");
-        GAME_ZH_VENDOR.put("2021004123689742", "mihuangame(已适配-躺平发育)");
-        GAME_ZH_VENDOR.put("2060170000365575", "igame58(点点消不停)");
-    }
-
-    /** 从 targetUrl 里取 appId（形如 appId=2060170000362587） */
-    private static String appIdOf(String targetUrl) {
-        try {
-            java.util.regex.Matcher m = java.util.regex.Pattern.compile("[?&]appId=(\\d+)")
-                    .matcher(targetUrl == null ? "" : targetUrl);
-            if (m.find()) {
-                return m.group(1);
-            }
-        } catch (Throwable ignored) {
-        }
-        return "";
-    }
-
-    private static String vendorOf(String appId) {
-        if (appId == null || appId.isEmpty()) {
-            return "";
-        }
-        String v = GAME_ZH_VENDOR.get(appId);
-        return v == null ? "" : v;
     }
 
     /**
@@ -175,20 +120,6 @@ public class GoldenBean {
             }
             // 收尾：把三档的当前进度打进日志
             reportChouchouleTasks();
-        } catch (Throwable t) {
-            Log.printStackTrace(TAG, t);
-        }
-    }
-
-    /**
-     * 手动运行入口（扩展功能 → 手动运行 → 农场金豆夺宝）。
-     * <p>
-     * 只跑「金豆概况/签到/求签/浮豆/矿工 + 任务列表」，不砸蛋、不换肥料，
-     * 用于「真人把小游戏打通后立刻领奖」，不必等下一轮自动运行。
-     */
-    public static void runOnce() {
-        try {
-            new GoldenBean().run(true, new HashSet<String>(), false, false, 0, 0);
         } catch (Throwable t) {
             Log.printStackTrace(TAG, t);
         }
@@ -328,103 +259,6 @@ public class GoldenBean {
             Log.i(TAG, "handleChangYongFangWen err:");
             Log.printStackTrace(TAG, t);
         }
-    }
-
-    /**
-     * GAME_ZH游戏任务(借鉴参考实现)：已知游戏走gamesapi2真实上报完成任务得砸蛋机会。
-     * 农场上车车/金豆乐园由playGame按剩余机会统一上报，此处跳过避免重复；未知游戏返回false保持原逻辑
-     */
-    private static boolean handleGameTaskByReport(String taskId, JSONObject taskDisplayConfig, String title) {
-        try {
-            if (Status.hasFlagToday("GoldenBean::game_" + taskId)) {
-                return true;
-            }
-            GameTask game;
-            int eggCount;
-            if (title.contains("对对碰乐园")) {
-                game = GameTask.GoldenBean_ddply;
-                eggCount = Math.max(1, extractNumber(title) / 10);
-            } else if (title.contains("森林小车车")) {
-                game = GameTask.GoldenBean_slxcc;
-                eggCount = Math.max(1, extractNumber(title) / 20);
-            } else if (title.contains("森林救援队")) {
-                game = GameTask.GoldenBean_sljyd;
-                eggCount = Math.max(1, extractNumber(title) / 30);
-            } else if (title.contains("农场上车车") || title.contains("金豆乐园")) {
-                //playGame/gameCenter已覆盖，不重复上报
-                return true;
-            } else {
-                return false;
-            }
-            game.report(title, eggCount);
-            Status.flagToday("GoldenBean::game_" + taskId);
-        } catch (Throwable t) {
-            Log.i(TAG, "handleGameTaskByReport err:");
-            Log.printStackTrace(TAG, t);
-            return false;
-        }
-        return true;
-    }
-
-    /**
-     * 金豆夺宝 GAME_ZH 通用厂商上报：只要静态适配表里登记了 SDK 族（且 gamesapi2 带 gid），
-     * 就按任务标题匹配动作码（如快乐拼拼豆 klppd_game_pass_every_1）直接补报，频道固定 goldenbean。
-     * 缺动作码/未适配的游戏返回 false，仍走原来的「需真人玩一次」提示。
-     */
-    private static boolean handleGameZhVendorReport(String taskId, String appId, String title,
-                                                    int done, int limit) {
-        if (appId == null || appId.isEmpty()) {
-            return false;
-        }
-        if (!MiniGameVendorReporter.supports(appId)) {
-            // 通用厂商表里没有时，回落到游戏中心的厂家表（dianwanshidai / jingyou / ultra / igame58 等）
-            GameCenterMiniGameReporter.Spec gcSpec = GameCenterMiniGameReporter.specOf(appId);
-            if (gcSpec == null || gcSpec.action == null || gcSpec.action.isEmpty()) {
-                return false;
-            }
-            if (Status.hasFlagToday("GoldenBean::gc_" + taskId)) {
-                return true;
-            }
-            int needGc = Math.max(1, limit - done);
-            Log.i("农场金豆🎮[" + title + "]走游戏中心厂商表：" + gcSpec.title
-                    + " action=" + gcSpec.action + " 次数=" + needGc + "（进度 " + done + "/" + limit + "）");
-            GameCenterMiniGameReporter.setChannelOverride("goldenbean");
-            int okGc = GameCenterMiniGameReporter.report(gcSpec, needGc);
-            GameCenterMiniGameReporter.setChannelOverride(null);
-            if (okGc > 0) {
-                Status.flagToday("GoldenBean::gc_" + taskId);
-                return true;
-            }
-            return false;
-        }
-        if (Status.hasFlagToday("GoldenBean::vendor_" + taskId)) {
-            return true;
-        }
-        String action = MiniGameVendorReporter.resolveAction(appId, title);
-        if (action.isEmpty()) {
-            Log.i("农场金豆🎮[" + title + "]适配表有厂商但匹配不到动作码，跳过（需补充动作字典）");
-            return false;
-        }
-        int need = Math.max(1, limit - done);
-        Log.i("农场金豆🎮[" + title + "]走厂商上报：" + MiniGameVendorReporter.sdkName(appId)
-                + " action=" + action + " 次数=" + need + "（进度 " + done + "/" + limit + "）");
-        MiniGameVendorReporter.report(appId, title, "goldenbean", action, need, "GoldenBeansTaskList");
-        Status.flagToday("GoldenBean::vendor_" + taskId);
-        return true;
-    }
-
-    /**
-     * 从文本提取第一个数字(游戏任务需求量，如"玩2组"取2)
-     */
-    private static int extractNumber(String text) {
-        try {
-            java.util.regex.Matcher m = java.util.regex.Pattern.compile("(\\d+)").matcher(text);
-            if (m.find()) {
-                return Integer.parseInt(m.group(1));
-            }
-        } catch (Throwable ignored) {
-        }
-        return 0;
     }
 
     /**
@@ -621,19 +455,18 @@ public class GoldenBean {
     }
 
     /**
-     * 金猫矿工挖矿：循环下钩抓取棋盘上价值最高的金豆；当日次数用尽时，
-     * 通过「试玩 30 秒小程序」补次数（该次数由支付宝服务端按容器停留时长记账），
-     * 补到次数后立刻继续挖，直到没有次数可补。
-     * <p>
-     * 重构说明：原单轮 miner() 的抓取循环原样迁入 digMine()，此处改为多轮调度，
-     * 原有矿工逻辑（选豆/下钩/换关重置/上限保护）一行未删。
+     * 金猫矿工挖矿：循环下钩抓取棋盘上价值最高的金豆；当日初始 10 次用尽后，
+     * 读取 minerInfo.chanceExtraTasks 中的「试玩 30 秒小程序」补次数任务（每日最多 3 轮 × 10 次），
+     * 模拟进入游戏 + 上报游玩时长 + finishTaskantorchard 领取 10 次机会后继续挖，直到次数与补次数任务全部用尽。
      */
     private static void miner() {
         try {
-            if (Status.hasFlagToday("GoldenBean::minerDone")) {
+            if (Status.hasFlagToday("GoldenBean::minerDoneV2")) {
                 return;
             }
-            for (int round = 0; round < 4; round++) {
+            Set<String> triedExtraTaskIds = new HashSet<>();
+            // 1 轮初始挖 + 最多 3 轮（试玩补次数 + 挖）+ 1 轮收尾检查 = 至少 8 轮，给 10 轮安全上限
+            for (int round = 0; round < 10; round++) {
                 JSONObject index = requestMinerIndex();
                 if (index == null) {
                     return;
@@ -645,17 +478,151 @@ public class GoldenBean {
                 JSONObject taskProgress = minerInfo.optJSONObject("taskProgress");
                 int remainingTimes = taskProgress == null ? 0 : taskProgress.optInt("remainingTimes", 0);
                 boolean canGrab = taskProgress != null && taskProgress.optBoolean("canGrab", false);
-                Log.farm("金豆夺宝⛏️挖一挖状态：剩余次数=" + remainingTimes + " canGrab=" + canGrab);
+                JSONArray extraTasks = minerInfo.optJSONArray("chanceExtraTasks");
+                int extraCount = extraTasks == null ? 0 : extraTasks.length();
+                Log.record("金豆夺宝⛏️挖一挖状态：剩余次数=" + remainingTimes + " canGrab=" + canGrab
+                        + (extraCount > 0 ? " 可补次数任务=" + extraCount : ""));
                 if (remainingTimes > 0 && canGrab && minerInfo.optJSONObject("currentLevel") != null) {
                     digMine(minerInfo);
+                    sleep(800);
                     continue;
                 }
-                Status.flagToday("GoldenBean::minerDone");
+                // 次数已用尽：检查是否还有试玩 30 秒补次数任务（必须等当前次数归零后服务端才会下发）
+                if (extraTasks != null && extraTasks.length() > 0) {
+                    if (tryRefillMinerChance(extraTasks, triedExtraTaskIds)) {
+                        sleep(1200);
+                        continue;
+                    }
+                    // 本轮补次数失败时不打全日完成标记，方便下次重试
+                    return;
+                }
+                Status.flagToday("GoldenBean::minerDoneV2");
                 return;
             }
         } catch (Throwable t) {
             Log.printStackTrace(TAG, t);
         }
+    }
+
+    /**
+     * 执行一次「试玩 30 秒得 10 次」金猫矿工补次数任务。
+     * 先按极速时长上报尝试结项；若服务端要求真实停留满时长，则补足等待后再重提一次。
+     */
+    private static boolean tryRefillMinerChance(JSONArray extraTasks, Set<String> triedTaskIds) {
+        for (int i = 0; i < extraTasks.length(); i++) {
+            JSONObject task = extraTasks.optJSONObject(i);
+            if (task == null) {
+                continue;
+            }
+            String taskId = task.optString("taskId");
+            if (taskId.isEmpty() || !triedTaskIds.add(taskId)) {
+                continue;
+            }
+            String sceneCode = task.optString("sceneCode", "GOLDEN_BEAN_MINER");
+            JSONObject cfg = task.optJSONObject("taskDisplayConfig");
+            if (cfg == null) {
+                cfg = task.optJSONObject("bizInfo");
+            }
+            String desc = cfg != null ? cfg.optString("desc", taskId) : taskId;
+            String targetUrl = cfg != null ? cfg.optString("targetUrl", "") : "";
+            JSONObject floatBall = cfg != null ? cfg.optJSONObject("floatBallConfig") : null;
+            int duration = floatBall != null ? Math.max(30, floatBall.optInt("floatBallDuration", 30)) : 30;
+            String appId = appIdOf(targetUrl);
+            String chInfo = chInfoOf(targetUrl);
+            if (chInfo.isEmpty()) {
+                chInfo = "jddb_mc_xhnoxa95";
+            }
+            Log.i(TAG, "金猫矿工试玩补次数开始[" + desc + "] taskId=" + taskId + " appId=" + appId
+                    + " chInfo=" + chInfo + " duration=" + duration + "s");
+
+            long startMillis = System.currentTimeMillis();
+            if (!appId.isEmpty()) {
+                try {
+                    GoldenBeanRpcCall.submitGameUserAction(appId, "enterGame");
+                    sleep(500);
+                    GoldenBeanRpcCall.submitGameEvent(appId, chInfo, "GAME_FIRST_FRAME", "paladinx_auto", 0);
+                    sleep(500);
+                    GoldenBeanRpcCall.submitGameEvent(appId, chInfo, "loading_completed", "my.reportLoadingCompleted", 0);
+                    sleep(3000);
+                    GoldenBeanRpcCall.submitGameEvent(appId, chInfo, "game_play", "my.reportGamePlay", 4000);
+                    GoldenBeanRpcCall.submitGamePlayDuration(appId, duration + 1, chInfo);
+                    sleep(1000);
+                } catch (Throwable t) {
+                    Log.i(TAG, "金猫矿工试玩事件上报异常[" + desc + "]: " + t.getMessage());
+                }
+            }
+
+            // 第 1 次尝试结项（极速模式）
+            if (finishMinerTrialAndLog(sceneCode, taskId, desc, startMillis)) {
+                return true;
+            }
+
+            // 若服务端校验真实墙钟时长，补足剩余等待并再上报一次时长后重试结项
+            long elapsed = System.currentTimeMillis() - startMillis;
+            long remainMs = (duration + 2) * 1000L - elapsed;
+            if (remainMs > 0 && remainMs <= 35000L) {
+                Log.i(TAG, "金猫矿工[" + desc + "]极速结项未通过，补等 " + (remainMs / 1000L) + " 秒后重试");
+                sleep(remainMs);
+                if (!appId.isEmpty()) {
+                    try {
+                        GoldenBeanRpcCall.submitGamePlayDuration(appId, duration + 1, chInfo);
+                        sleep(800);
+                    } catch (Throwable ignored) {
+                    }
+                }
+                if (finishMinerTrialAndLog(sceneCode, taskId, desc, startMillis)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static boolean finishMinerTrialAndLog(String sceneCode, String taskId, String desc, long startMillis) {
+        try {
+            String resp = GoldenBeanRpcCall.finishMinerTrialTask(sceneCode, taskId, startMillis);
+            if (resp == null || resp.isEmpty()) {
+                return false;
+            }
+            JSONObject jo = new JSONObject(resp);
+            boolean ok = jo.optBoolean("success", false) || "100000000".equals(jo.optString("code"));
+            if (ok) {
+                JSONObject awardInfo = jo.optJSONObject("awardInfo");
+                int delta = awardInfo != null ? awardInfo.optInt("deltaAwardCount", 10) : 10;
+                Log.farm("金豆夺宝⛏️金猫矿工#试玩[" + desc + "]补次数成功，获得[" + delta + "次]下钩机会");
+                return true;
+            }
+            Log.i(TAG, "金猫矿工试玩结项未成功[" + desc + "]：" + brief(resp));
+        } catch (Throwable t) {
+            Log.printStackTrace(TAG, t);
+        }
+        return false;
+    }
+
+    /** 从 targetUrl 里取 appId（形如 appId=2060170000362587） */
+    private static String appIdOf(String targetUrl) {
+        try {
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("[?&]appId=(\\d+)")
+                    .matcher(targetUrl == null ? "" : targetUrl);
+            if (m.find()) {
+                return m.group(1);
+            }
+        } catch (Throwable ignored) {
+        }
+        return "";
+    }
+
+    /** 从 targetUrl 提取 chInfo 参数（如 chInfo=jddb_mc_xhnoxa95） */
+    private static String chInfoOf(String targetUrl) {
+        try {
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("[?&]chInfo=([^&]+)")
+                    .matcher(targetUrl == null ? "" : targetUrl);
+            if (m.find()) {
+                return java.net.URLDecoder.decode(m.group(1), "UTF-8");
+            }
+        } catch (Throwable ignored) {
+        }
+        return "";
     }
 
     private static JSONObject requestMinerIndex() {
@@ -825,6 +792,7 @@ public class GoldenBean {
         if (taskList == null) {
             return;
         }
+        boolean delegatedGameTask = false;
         for (int i = 0; i < taskList.length(); i++) {
             try {
                 JSONObject task = taskList.optJSONObject(i);
@@ -845,13 +813,14 @@ public class GoldenBean {
 
                 boolean claimable = taskStatus.equals("FINISHED") || taskStatus.equals("COMPLETED")
                         || taskStatus.equals("TO_RECEIVE");
+                boolean isGameZh = taskDisplayConfig != null && "GAME_ZH".equals(taskDisplayConfig.optString("type"));
                 //只领奖模式：非「可领奖」的任务一律跳过，不发 finishTask
                 if (claimOnly && !claimable) {
                     continue;
                 }
 
                 //第1步：可领奖任务优先领奖
-                if (taskStatus.equals("FINISHED") || taskStatus.equals("COMPLETED") || taskStatus.equals("TO_RECEIVE")) {
+                if (claimable) {
                     goldenBeansReceiveTaskAward(sceneCode, taskType, title, awardType);
                     // 领奖后立刻监测抽抽乐档位（等 1.2 秒让服务端进度结算，静音）
                     sleep(1200);
@@ -859,65 +828,55 @@ public class GoldenBean {
                     if (claimOnly) {
                         continue;
                     }
-                    //还有剩余档位时继续往下推进，做到一次进入推满
-                    if (rightsTimesLimit <= rightsTimes) {
+                    if (isGameZh) {
+                        // 游戏任务领完当前档后，若还有剩余档位则继续往下走，由 TaskAlternative 统一推进
+                        if (rightsTimesLimit <= rightsTimes + 1) {
+                            continue;
+                        }
+                    } else if (rightsTimesLimit <= rightsTimes) {
+                        //还有剩余档位时继续往下推进，做到一次进入推满
                         continue;
                     }
                 }
-                //第2步：待完成的游戏任务（不在游戏任务黑名单里的直接调备用接口完成）
-                //游戏任务(GAME_ZH): 已知游戏走gamesapi2真实上报, 未知游戏保持原逻辑(借鉴参考实现)
-                if (taskDisplayConfig != null && "GAME_ZH".equals(taskDisplayConfig.optString("type")) && "TODO".equals(taskStatus)) {
-                    //黑名单任务跳过
-                    if (BaseModel.isMiniGameTaskDisallowed(title, desc, "GoldenBeansTaskList")) {
-                        continue;
-                    }
-                    if (handleGameTaskByReport(taskType, taskDisplayConfig, title)) {
-                        continue;
-                    }
-                }
-                // 【追加】GAME_ZH 增强：探针 + 通用厂商上报 + 真人提示（不改动上方既有分支，已处理的会 continue 跳过这里）
-                if (taskDisplayConfig != null && "GAME_ZH".equals(taskDisplayConfig.optString("type"))
-                        && "TODO".equals(taskStatus)) {
-                    String appId = appIdOf(targetUrl);
-                    String vendor = vendorOf(appId);
-                    Log.farm("农场金豆🎮[" + title + "]状态=" + taskStatus + " 进度=" + rightsTimes + "/" + rightsTimesLimit
-                            + " 游戏=" + (appId.isEmpty() ? "?" : appId)
-                            + (vendor.isEmpty() ? "" : " 厂商=" + vendor));
-                    String probeFlag = "GoldenBean::probeFinish_" + taskType;
-                    if (!Status.hasFlagToday(probeFlag)) {
-                        Status.flagToday(probeFlag);
-                        probeGameZhFinish(sceneCode, taskType, title);
-                    }
-                    if (handleGameZhVendorReport(taskType, appId, title, rightsTimes, rightsTimesLimit)) {
-                        continue;
-                    }
-                    String manualFlag = "GoldenBean::manual_" + taskType;
-                    if (!Status.hasFlagToday(manualFlag)) {
-                        Log.farm("农场金豆🎮[" + title + "]#需真人玩一次（"
-                                + (vendor.isEmpty() ? "厂商未知" : vendor)
-                                + "，客户端没有上报通道），玩完点「扩展功能 → 手动运行 → 农场金豆夺宝」立刻领奖");
-                        Status.flagToday(manualFlag);
-                    }
+                //第2步：金豆乐园20次玩游戏开宝箱由 playGame() 统一处理，带游戏跳转链接的对应任务跳过。
+                //无跳转链接的 GAME_ZH 任务（JINDOULEYUAN_TRIGGER「逛一逛金豆乐园」这类点击/访问触发器）
+                //交给后面的通用 finishTask，不能在这里按标题误伤。
+                boolean playGameHandledTask = isGameZh
+                        && (title.contains("农场上车车") || title.contains("金豆乐园"))
+                        && !targetUrl.isEmpty();
+                if (playGameHandledTask) {
                     continue;
                 }
+                TaskAlternative.GameTask gameTask = new TaskAlternative.GameTask("GoldenBeansTaskList",
+                        title, desc, targetUrl, taskStatus)
+                        .bizKey(taskType)
+                        .rights(rightsTimes, rightsTimesLimit)
+                        .taskRemain(Math.max(0, task.optInt("taskRequire", 0) - task.optInt("taskProgress", 0)))
+                        .taskPlayType(task.optString("taskPlayType", task.optString("taskProdPlayType")))
+                        .taskMode(task.optString("taskMode"))
+                        .taskSceneCode(sceneCode)
+                        .scene(sceneCode, GoldenBeanRpcCall.SOURCE)
+                        .version(GoldenBeanRpcCall.VERSION)
+                        .channel("goldenbean");
                 //第3步：黑名单任务跳过（游戏/跳转第三方任务由 TaskAlternative 执行一次后跳过）
                 if (GoldenBeansTaskList.contains(title)) {
-                    TaskAlternative.handleGameTask(new TaskAlternative.GameTask("GoldenBeansTaskList",
-                            title, desc, targetUrl, taskStatus)
-                            .bizKey(taskType)
-                            .rights(rightsTimes, rightsTimesLimit)
-                            .taskRemain(Math.max(0, task.optInt("taskRequire", 0) - task.optInt("taskProgress", 0)))
-                            .taskPlayType(task.optString("taskPlayType", task.optString("taskProdPlayType")))
-                            .taskMode(task.optString("taskMode"))
-                            .taskSceneCode(sceneCode)
-                            .scene(sceneCode, GoldenBeanRpcCall.SOURCE)
-                            .version(GoldenBeanRpcCall.VERSION));
+                    delegatedGameTask |= TaskAlternative.handleGameTask(gameTask);
+                    continue;
+                }
+                //第4步：玩游戏得 / 第三方跳转任务统一交给 TaskAlternative；普通任务继续原流程
+                boolean gameOrJumpTask = isGameZh
+                        || task.optString("taskPlayType", task.optString("taskProdPlayType"))
+                                .contains("CALL_APP_OUT_TASK")
+                        || targetUrl.contains("jumpAction=")
+                        || targetUrl.contains("external_task_param=");
+                if (gameOrJumpTask && TaskAlternative.handleGameTask(gameTask)) {
+                    delegatedGameTask = true;
                     continue;
                 }
                 if (taskStatus.equals("RECEIVED")) {
                     continue;
                 }
-                //第4步：按各任务方式完成，完成后立即领奖
+                //第5步：按各任务方式完成，完成后立即领奖
                 //常用来访任务: 服务端在访问瞬间自动发奖, 用首页入口source重访index触发(借鉴参考实现)
                 if ("GOLDEN_BEAN_TASK_CHANGYONGFANGWEN".equals(taskType) && "TODO".equals(taskStatus)) {
                     handleChangYongFangWen(title);
@@ -946,6 +905,76 @@ public class GoldenBean {
             // 全局监测：本轮任务领到的金豆也要立刻反映到抽抽乐档位
             checkChouchouleGlobal();
         }
+        // 本轮有游戏/第三方跳转任务交给 TaskAlternative 处理后，回查 index 领取已结算的金豆奖励
+        if (delegatedGameTask && !claimOnly && "金豆".equals(awardType)) {
+            claimDelegatedGameRewards();
+        }
+    }
+
+    /**
+     * TaskAlternative 完成游戏/跳转任务后回查 index 领取已结算的金豆奖励。
+     * 多档任务一次进入会推满，这里最多回查 5 轮，把各档奖励逐档领完。
+     */
+    private void claimDelegatedGameRewards() {
+        try {
+            boolean waitReport = true;
+            for (int round = 1; round <= 5; round++) {
+                sleep(waitReport ? 2500 : 1200);
+                JSONObject refreshed = new JSONObject(GoldenBeanRpcCall.index());
+                if (!MessageUtil.checkResultCode(TAG, refreshed)) {
+                    return;
+                }
+                JSONArray refreshedList = refreshed.optJSONArray("taskList");
+                if (refreshedList == null) {
+                    return;
+                }
+                boolean claimedAny = claimFinishedGameTasks(refreshedList);
+                // 刚做完厂商上报但首轮尚未落账时，额外等 2 秒再回查一次（兼容服务端 S2S 偶发延迟）
+                if (!claimedAny && waitReport) {
+                    sleep(2000);
+                    refreshed = new JSONObject(GoldenBeanRpcCall.index());
+                    if (!MessageUtil.checkResultCode(TAG, refreshed)) {
+                        return;
+                    }
+                    refreshedList = refreshed.optJSONArray("taskList");
+                    if (refreshedList == null) {
+                        return;
+                    }
+                    claimedAny = claimFinishedGameTasks(refreshedList);
+                }
+                if (!claimedAny) {
+                    return;
+                }
+                checkChouchouleQuiet();
+                waitReport = false;
+            }
+        } catch (Throwable t) {
+            Log.printStackTrace(TAG, t);
+        }
+    }
+
+    /** 领取刷新列表中已结算为可领取的 GAME_ZH 任务奖励。 */
+    private boolean claimFinishedGameTasks(JSONArray refreshedList) {
+        boolean claimedAny = false;
+        for (int i = 0; i < refreshedList.length(); i++) {
+            JSONObject t = refreshedList.optJSONObject(i);
+            if (t == null) {
+                continue;
+            }
+            JSONObject cfg = t.optJSONObject("taskDisplayConfig");
+            if (cfg == null || !"GAME_ZH".equals(cfg.optString("type"))) {
+                continue;
+            }
+            String st = t.optString("taskStatus");
+            if ("FINISHED".equals(st) || "COMPLETED".equals(st) || "TO_RECEIVE".equals(st)) {
+                if (goldenBeansReceiveTaskAward(t.optString("sceneCode"), t.optString("taskId"),
+                        cfg.optString("title", t.optString("taskId")), "金豆")) {
+                    claimedAny = true;
+                }
+                sleep(800);
+            }
+        }
+        return claimedAny;
     }
 
     /**
@@ -963,7 +992,7 @@ public class GoldenBean {
         try {
             JSONObject award = new JSONObject(AntOrchardRpcCall.receiveTaskAwardantorchard(taskType, sceneCode));
             if (MessageUtil.checkResultCode(TAG, award)) {
-                Log.farm("抽抽乐🎁[" + title + "]#领取成功");
+                Log.farm("农场金豆🎁[" + title + "]#领取成功");
             }
         } catch (Throwable t) {
             Log.i(TAG, "claimChouchouleAward err:");
@@ -984,63 +1013,52 @@ public class GoldenBean {
         }
         String taskStatus = base.optString("taskStatus");
         String sceneCode = base.optString("sceneCode", "ANTORCHARD_DRAW_TIMES_TASK");
-        Log.i("抽抽乐🎮[" + title + "]状态=" + taskStatus + " " + desc);
+        Log.i("农场金豆🎮[" + title + "]状态=" + taskStatus + " " + desc);
         if ("RECEIVED".equals(taskStatus) || "COMPLETED".equals(taskStatus)) {
             return;
         }
         if ("FINISHED".equals(taskStatus) || "TO_RECEIVE".equals(taskStatus)) {
-        claimChouchouleAward(taskType, sceneCode, title);
+            claimChouchouleAward(taskType, sceneCode, title);
             return;
         }
         if (Status.hasFlagToday("GoldenBean::chouchoule_game_" + taskType)) {
-            Log.i("抽抽乐🎮[" + title + "]今日已上报过，跳过");
+            Log.i("农场金豆🎮[" + title + "]今日已上报过，跳过");
             return;
         }
-        // 从 targetUrl 提取 appId 与 channel
-        String appId = "", channel = "";
-        java.util.regex.Matcher m = java.util.regex.Pattern.compile("[?&]appId=(\\d+)").matcher(targetUrl);
-        if (m.find()) {
-            appId = m.group(1);
+        // 与其他任务列表统一走 TaskAlternative；按金豆入口独立计数，与农场抽抽乐各自一份额度
+        String channel = "";
+        java.util.regex.Matcher cm = java.util.regex.Pattern.compile("channel%3[Dd](\\w+)").matcher(targetUrl);
+        if (cm.find()) {
+            channel = cm.group(1);
         }
-        m = java.util.regex.Pattern.compile("channel%3[Dd](\\w+)").matcher(targetUrl);
-        if (m.find()) {
-            channel = m.group(1);
-        }
-        if (appId.isEmpty() || !MiniGameVendorReporter.supports(appId)) {
-            Log.i("抽抽乐🎮[" + title + "]#厂商未适配或已判死，需真人玩");
-            Status.flagToday("GoldenBean::chouchoule_game_" + taskType);
+        int taskRequire = base.optInt("taskRequire", 0);
+        int taskProgress = base.optInt("taskProgress", 0);
+        if (!TaskAlternative.hasExecuteQuota("GoldenBeansTaskList", title, desc)) {
             return;
         }
-        String action = MiniGameVendorReporter.resolveAction(appId, desc);
-        if (action == null || action.isEmpty()) {
-            action = MiniGameVendorReporter.resolveAction(appId, title);
-        }
-        if (action == null || action.isEmpty()) {
-            Log.farm("抽抽乐🎮[" + title + "]#任务描述匹配不到 actionCode");
-            Status.flagToday("GoldenBean::chouchoule_game_" + taskType);
+        boolean handled = TaskAlternative.handleGameTask(new TaskAlternative.GameTask(
+                "GoldenBeansTaskList", title, desc, targetUrl, taskStatus)
+                .bizKey(taskType)
+                .rights(base.optInt("rightsTimes", 0), base.optInt("rightsTimesLimit", 0))
+                .taskRemain(Math.max(0, taskRequire - taskProgress))
+                .taskPlayType(base.optString("taskPlayType", base.optString("taskProdPlayType")))
+                .taskMode(base.optString("taskMode"))
+                .taskSceneCode(sceneCode)
+                .scene("ORCHARD", "ANTFARM_ORCHARD")
+                .version(AntOrchardRpcCall.VERSION)
+                .channel(channel));
+        if (!handled) {
+            Log.i("农场金豆🎮[" + title + "]#不是可模拟的游戏/跳转任务，跳过");
             return;
-        }
-        int every = Math.max(1, MiniGameTaskTable.everyOf(appId, action));
-        int times = 1;
-        java.util.regex.Matcher dm = java.util.regex.Pattern.compile("(\\d+)次").matcher(desc);
-        if (dm.find()) {
-            times = Math.max(1, Integer.parseInt(dm.group(1)) / every);
-        }
-        Log.i("抽抽乐🎮[" + title + "]厂商上报开始 action=" + action + " 次数=" + times
-                + " 渠道=" + channel + " appId=" + appId);
-        boolean ok = MiniGameVendorReporter.report(appId, title, channel, action, times, "GoldenBeansTaskList");
-        if (!ok) {
-            Log.i("抽抽乐🎮[" + title + "]#厂商上报失败（详情见 debug 日志）");
-            return; // 不打标：下次运行重试
         }
         Status.flagToday("GoldenBean::chouchoule_game_" + taskType);
         // d3games 系 S2S 即时落账；轮询 4 轮，FINISHED 即领奖
         for (int round = 1; round <= 4; round++) {
             TimeUtil.sleep(3000);
             String status = queryChouchouleStatus(taskType);
-            Log.farm("抽抽乐🔄[" + title + "]回查第" + round + "轮 状态=" + status);
+            Log.i("农场金豆🔄[" + title + "]回查第" + round + "轮 状态=" + status);
             if ("FINISHED".equals(status) || "TO_RECEIVE".equals(status) || "COMPLETED".equals(status)) {
-            claimChouchouleAward(taskType, sceneCode, title);
+                claimChouchouleAward(taskType, sceneCode, title);
                 return;
             }
         }
@@ -1114,15 +1132,15 @@ public class GoldenBean {
                 JSONObject rights = item.optJSONObject("taskRights");
                 int awardCount = rights == null ? 0 : rights.optInt("awardCount", 0);
                 shown++;
-                Log.i("抽抽乐🎯[" + title + "]进度=" + progress + "/" + require + " 状态=" + taskStatus
+                Log.i("农场金豆🎯[" + title + "]进度=" + progress + "/" + require + " 状态=" + taskStatus
                         + " 机会=" + awardCount);
                 if ("FINISHED".equals(taskStatus) || "COMPLETED".equals(taskStatus)
                         || "TO_RECEIVE".equals(taskStatus)) {
                     JSONObject award = new JSONObject(AntOrchardRpcCall.receiveTaskAwardantorchard(taskType, sceneCode));
                     if (MessageUtil.checkResultCode(TAG, award)) {
-                        Log.farm("抽抽乐🎁领取[" + title + "]成功，抽奖机会+" + awardCount);
+                        Log.farm("农场金豆🎁领取[" + title + "]成功，抽奖机会+" + awardCount);
                     } else {
-                        Log.farm("抽抽乐🎁领取[" + title + "]失败：" + award.optString("desc", brief(award.toString())));
+                        Log.i("农场金豆🎁领取[" + title + "]失败：" + award.optString("desc", brief(award.toString())));
                     }
                     TimeUtil.sleep(500);
                 }
@@ -1137,7 +1155,12 @@ public class GoldenBean {
     private boolean goldenBeansFinishTask(String sceneCode, String taskType, String title, String taskDesc,
             String progress) {
         try {
-            JSONObject jo = new JSONObject(GoldenBeanRpcCall.finishTask(sceneCode, taskType));
+            // 触发器类任务（xxx_TRIGGER，如「逛一逛金豆乐园」）只随 VERSION_INDEX 任务列表下发，
+            // 完成时保持同版本；其余任务沿用原版本
+            boolean triggerTask = taskType.endsWith("_TRIGGER");
+            JSONObject jo = new JSONObject(triggerTask
+                    ? GoldenBeanRpcCall.finishTriggerTask(sceneCode, taskType)
+                    : GoldenBeanRpcCall.finishTask(sceneCode, taskType));
             MessageUtil.checkResultCodeAndMarkTaskBlackList("GoldenBeansTaskList", title, jo);
             // 任务已完结(任务已完成/关闭)属正常态，静默跳过，不走错误日志
             if (isGoldenBeanTaskClosed(jo)) {
@@ -1152,31 +1175,6 @@ public class GoldenBean {
             Log.printStackTrace(TAG, t);
         }
         return false;
-    }
-
-    /**
-     * 探针：直接对 GAME_ZH 任务发一次 finishTaskantOrchard（每天每条只发一次），
-     * 只把结论写进 farm 日志（中文一句话，不打原始 JSON），用于确认服务端认不认客户端提交。
-     */
-    private static void probeGameZhFinish(String sceneCode, String taskType, String title) {
-        try {
-            String raw = GoldenBeanRpcCall.finishTask(sceneCode, taskType);
-            JSONObject jo = new JSONObject(raw == null ? "{}" : raw);
-            if (MessageUtil.checkResultCode(TAG, jo) && (jo.optBoolean("success") || jo.optBoolean("isSuccess"))) {
-                Log.farm("农场金豆🎮[" + title + "]#探针：服务端接受，本条可全自动");
-                return;
-            }
-            String desc = jo.optString("desc", "");
-            String code = jo.optString("code", "");
-            if ("400000040".equals(code) || desc.contains("不支持")) {
-                Log.farm("农场金豆🎮[" + title + "]#探针：服务端不支持客户端提交，只能真人玩");
-            } else {
-                Log.farm("农场金豆🎮[" + title + "]#探针：未通过（" + (desc.isEmpty() ? "无描述" : desc) + "）");
-            }
-        } catch (Throwable t) {
-            Log.i(TAG, "probeGameZhFinish err:");
-            Log.printStackTrace(TAG, t);
-        }
     }
 
     private boolean goldenBeansReceiveTaskAward(String sceneCode, String taskType, String title, String awardType) {
@@ -1343,7 +1341,7 @@ public class GoldenBean {
             // 三档都领完了：只提示一次，后面不再逐档刷「状态=RECEIVED」
             if (!Status.hasFlagToday("GoldenBean::chouchouleAllDone")) {
                 Status.flagToday("GoldenBean::chouchouleAllDone");
-                Log.farm("抽抽乐🎯今日三档都已领取，后续不再逐档打印");
+                Log.i("农场金豆🎯今日三档都已领取，后续不再逐档打印");
             }
             return;
         }
@@ -1414,7 +1412,7 @@ public class GoldenBean {
                 }
                 if (foundType == null) {
                     if (!quiet) {
-                        Log.farm("抽抽乐🎯找不到「攒 " + require + " 金豆」这一档（可能今日未下发或已领完），跳过");
+                        Log.i("农场金豆🎯找不到「攒 " + require + " 金豆」这一档（可能今日未下发或已领完），跳过");
                     }
                     return;
                 }
@@ -1426,22 +1424,22 @@ public class GoldenBean {
                         || "TO_RECEIVE".equals(foundStatus);
                 if (!claimable && foundProgress < require) {
                     if (!quiet) {
-                        Log.farm("抽抽乐🎯[" + foundTitle + "]进度=" + foundProgress + "/" + require
+                        Log.i("农场金豆🎯[" + foundTitle + "]进度=" + foundProgress + "/" + require
                                 + " 不够，不领");
                     }
                     return;
                 }
                 JSONObject award = new JSONObject(AntOrchardRpcCall.receiveTaskAwardantorchard(foundType, foundScene));
                 if (MessageUtil.checkResultCode(TAG, award) && MessageUtil.checkSuccess(TAG, award)) {
-                    Log.farm("抽抽乐🎁领取[" + foundTitle + "]成功，抽奖机会+" + foundAward
+                    Log.farm("农场金豆🎁领取[" + foundTitle + "]成功，抽奖机会+" + foundAward
                             + "（进度=" + foundProgress + "/" + require + "）");
                     return;
                 }
-                Log.farm("抽抽乐🎁领取[" + foundTitle + "]未成功（状态=" + foundStatus + "，进度="
+                Log.i("农场金豆🎁领取[" + foundTitle + "]未成功（状态=" + foundStatus + "，进度="
                         + foundProgress + "/" + require + "）：" + brief(award.toString()) + "，1.5 秒后重试");
                 sleep(1500);
             }
-            Log.farm("抽抽乐🎁领取重试 6 次仍未成功，放弃这一档");
+            Log.i("农场金豆🎁领取重试 6 次仍未成功，放弃这一档");
         } catch (Throwable t) {
             Log.printStackTrace(TAG, t);
         }

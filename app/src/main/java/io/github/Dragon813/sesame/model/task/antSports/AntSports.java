@@ -188,8 +188,7 @@ public class AntSports extends ModelTask {
                     int step = tmpStepCount();
                     if (stepCount < step) {
                         try {
-                            ClassLoader classLoader = ApplicationHook.getClassLoader();
-                            if ((Boolean) XposedHelpers.callMethod(XposedHelpers.callStaticMethod(classLoader.loadClass("com.alibaba.health.pedometer.intergation.rpc.RpcManager"), "a"), "a", new Object[]{step, Boolean.FALSE, "system"})) {
+                            if (syncStep(step)) {
                                 Toast.show("同步步数🏃🏻‍♂️[" + step + "步]");
                                 Log.other("同步步数🏃🏻‍♂️[" + step + "步]#[" + UserIdMap.getShowName(UserIdMap.getCurrentUid()) + "]");
                                 Status.flagToday("sport::syncStep");
@@ -264,6 +263,38 @@ public class AntSports extends ModelTask {
         } catch (Throwable t) {
             Log.i(TAG, "start.run err:");
             Log.printStackTrace(TAG, t);
+        }
+    }
+
+    /**
+     * 同步运动步数到服务端。
+     * 10.6.x(旧版): RpcManager 通过静态工厂 a() 获取单例, 再调用实例方法 a(int, boolean, String)。
+     * 10.8.x/12.x(中/新版): 静态工厂已被移除, 单例迁移到
+     * com.alipay.mobile.healthcommon.obfuscated.c.a 的静态字段(10.8.66 反编译字段名 a/f198771a, 12.12.50 为 a),
+     * 实例方法名与签名保持不变。因此这里先按旧版取单例, 失败再走新版单例字段。
+     */
+    private boolean syncStep(int step) {
+        try {
+            ClassLoader classLoader = ApplicationHook.getClassLoader();
+            Class<?> rpcManagerClass = classLoader.loadClass("com.alibaba.health.pedometer.intergation.rpc.RpcManager");
+            Object rpcManager;
+            try {
+                rpcManager = XposedHelpers.callStaticMethod(rpcManagerClass, "a");
+            } catch (Throwable oldVersionError) {
+                Class<?> holderClass = classLoader.loadClass("com.alipay.mobile.healthcommon.obfuscated.c.a");
+                Object holder;
+                try {
+                    holder = XposedHelpers.getStaticObjectField(holderClass, "a");
+                } catch (Throwable fieldError) {
+                    holder = XposedHelpers.getStaticObjectField(holderClass, "f198771a");
+                }
+                rpcManager = holder;
+            }
+            return (Boolean) XposedHelpers.callMethod(rpcManager, "a", step, Boolean.FALSE, "system");
+        } catch (Throwable t) {
+            Log.i(TAG, "syncStep err:");
+            Log.printStackTrace(TAG, t);
+            return false;
         }
     }
 
@@ -550,6 +581,7 @@ public class AntSports extends ModelTask {
     // 运动
     private void sportsTasks() {
         try {
+            java.util.Set<String> delegatedKeys = new java.util.LinkedHashSet<>();
             signInCoinTask();
             JSONObject jo = new JSONObject(AntSportsRpcCall.queryCoinTaskPanel());
             if (!MessageUtil.checkSuccess(TAG, jo)) {
@@ -565,7 +597,7 @@ public class AntSports extends ModelTask {
                 String taskName = jo.getString("taskName");
                 String taskStatus = jo.getString("taskStatus");
                 if (TaskStatus.HAS_RECEIVED.name().equals(taskStatus)) {
-                    return;
+                    break;
                 }
 
                 if (TaskStatus.WAIT_RECEIVE.name().equals(taskStatus)) {
@@ -578,7 +610,7 @@ public class AntSports extends ModelTask {
                 }
                 //黑名单任务跳过（游戏/跳转第三方任务由 TaskAlternative 执行一次后跳过）
                 if (AntSportsTaskList.getValue().contains(taskName)) {
-                    TaskAlternative.handleGameTask(new TaskAlternative.GameTask("AntSportsTaskList",
+                    if (TaskAlternative.handleGameTask(new TaskAlternative.GameTask("AntSportsTaskList",
                             taskName, "", "",
                             TaskStatus.WAIT_COMPLETE.name().equals(taskStatus) ? "TODO" : taskStatus)
                             .bizKey(jo.optString("taskId"))
@@ -586,7 +618,9 @@ public class AntSports extends ModelTask {
                             .taskMode(jo.optString("taskMode"))
                             .taskSceneCode("ANTSPORTS")
                             .scene("ANTSPORTS", "medical_health")
-                            .version(AntSportsRpcCall.VERSION));
+                            .version(AntSportsRpcCall.VERSION))) {
+                        delegatedKeys.add(jo.optString("taskId"));
+                    }
                     continue;
                 }
                 if (!jo.has("taskAction")) {
@@ -614,10 +648,42 @@ public class AntSports extends ModelTask {
                 String taskId = jo.getString("taskId");
                 completeTask(taskAction, taskId, taskName);
             }
+            //执行结束后按轮次回查：游戏/第三方跳转任务落账是异步的，已结算的立即补领
+            TaskAlternative.pollDelegatedRewards(this::querySportsTaskList,
+                    item -> item.optString("taskId"),
+                    item -> {
+                        String status = item.optString("taskStatus");
+                        if ("HAS_RECEIVED".equals(status) || "RECEIVED".equals(status)
+                                || "COMPLETED".equals(status)) {
+                            return true;
+                        }
+                        if ("WAIT_RECEIVE".equals(status) || "FINISHED".equals(status)
+                                || "TO_RECEIVE".equals(status)) {
+                            return receiveCoinAsset(item.optString("assetId"), item.optInt("prizeAmount"),
+                                    item.optString("taskName"));
+                        }
+                        return false;
+                    },
+                    delegatedKeys, 3, 1500);
         } catch (Throwable t) {
             Log.i(TAG, "sportsTasks err:");
             Log.printStackTrace(TAG, t);
         }
+    }
+
+    private JSONArray querySportsTaskList() {
+        try {
+            JSONObject jo = new JSONObject(AntSportsRpcCall.queryCoinTaskPanel());
+            if (!MessageUtil.checkSuccess(TAG, jo)) {
+                return null;
+            }
+            JSONObject data = jo.optJSONObject("data");
+            return data == null ? null : data.optJSONArray("taskList");
+        } catch (Throwable t) {
+            Log.i(TAG, "querySportsTaskList err:");
+            Log.printStackTrace(TAG, t);
+        }
+        return null;
     }
 
     private Boolean signUpTask(String taskId) {

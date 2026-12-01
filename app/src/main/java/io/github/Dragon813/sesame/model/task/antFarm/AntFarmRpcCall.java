@@ -100,9 +100,33 @@ public class AntFarmRpcCall {
         return ApplicationHook.requestString("com.alipay.antfarm.getProjectInfo", args);
     }
 
+    public static String getSoldByProjectInfo(String projectId) {
+        String args = "[{\"projectId\":\"" + projectId + "\",\"requestType\":\"NORMAL\",\"sceneCode\":\"ANTFARM\",\"source\":\"ANTFARM\",\"version\":\"12.12.56.8000\"}]";
+        return ApplicationHook.requestString("com.alipay.antfarm.getSoldByProjectInfo", args);
+    }
+
     public static String donation(String activityId, int donationAmount) {
         String args1 = "[{\"activityId\":\"" + activityId + "\",\"donationAmount\":" + donationAmount + "," + "\"requestType\":\"NORMAL\",\"sceneCode\":\"ANTFARM\",\"source\":\"H5\",\"version\":\"" + VERSION + "\"}]";
         return ApplicationHook.requestString("com.alipay.antfarm.donation", args1);
+    }
+
+    public static String donation(String activityId, int donationAmount, String batchId, String projectId, String targetId) throws JSONException {
+        JSONObject args = new JSONObject();
+        args.put("activityId", activityId);
+        args.put("batchId", batchId);
+        args.put("bizCode", "undefined");
+        args.put("businessCoinType", "BENE_SCORE");
+        args.put("cele", 1);
+        args.put("donationAmount", donationAmount);
+        args.put("projectId", projectId);
+        args.put("requestType", "NORMAL");
+        args.put("sceneCode", "ANTFARM");
+        args.put("source", "ANTFARM");
+        args.put("subBizCode", "undefined");
+        args.put("targetId", targetId);
+        args.put("userToken", "");
+        args.put("version", "12.12.56.8000");
+        return ApplicationHook.requestString("com.alipay.antfarm.donation", new JSONArray().put(args).toString());
     }
 
     public static String listFarmTask() {
@@ -355,6 +379,16 @@ public class AntFarmRpcCall {
 
     public static String collectKitchenGarbage() {
         return ApplicationHook.requestString("com.alipay.antfarm.collectKitchenGarbage", "[{\"requestType\":\"RPC\"," + "\"sceneCode\":\"ANTFARM\",\"source\":\"VILLA\"," + "\"version" + "\":\"unknown\"}]");
+    }
+
+    /**
+     * 小鸡厨房零食机：消耗饲料制作面包。
+     * 检测开启字段为 enterKitchen 响应的 snackMachineInfo.enabled，单片消耗 snackMachineInfo.costFood(默认90g)。
+     *
+     * @param count 制作面包片数
+     */
+    public static String makeSnack(int count) {
+        return ApplicationHook.requestString("com.alipay.antfarm.makeSnack", "[{\"count\":" + count + ",\"requestType\":\"NORMAL\",\"sceneCode\":\"ANTFARM\",\"source\":\"H5\",\"version\":\"" + VERSION + "\"}]");
     }
 
     /* 小鸡大厨(AI厨房) */

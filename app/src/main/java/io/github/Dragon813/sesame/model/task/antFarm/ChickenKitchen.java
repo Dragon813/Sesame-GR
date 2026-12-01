@@ -146,6 +146,55 @@ public class ChickenKitchen {
         }
     }
 
+    /**
+     * 小鸡厨房零食机：消耗多余饲料制作面包，受「自动做美食」开关控制。
+     * enterKitchen 响应中 snackMachineInfo.enabled 为功能检测开启字段；
+     * 制作数量 = (当前饲料 foodStock - 保留饲料 reserveFood) / 单片消耗 costFood（向下取整）。
+     * 每轮只制作一批（一次 makeSnack 调用），由调用方决定是否循环。
+     *
+     * @param userId      当前用户ID
+     * @param reserveFood 保留饲料数(g)，超出部分才用于制作面包
+     * @return 本轮是否成功制作了面包
+     */
+    public static boolean makeSnackByFeed(String userId, int reserveFood) {
+        try {
+            JSONObject jo = new JSONObject(AntFarmRpcCall.enterKitchen(userId));
+            if (!MessageUtil.checkMemo(TAG, jo)) {
+                return false;
+            }
+            JSONObject snackMachineInfo = jo.optJSONObject("snackMachineInfo");
+            if (snackMachineInfo == null || !snackMachineInfo.optBoolean("enabled", false)) {
+                // 零食机(做面包)功能未解锁
+                return false;
+            }
+            int foodStock = jo.optInt("foodStock", 0);
+            int costFood = snackMachineInfo.optInt("costFood", 90);
+            if (costFood <= 0) {
+                return false;
+            }
+            int excess = foodStock - reserveFood;
+            if (excess <= 0) {
+                return false;
+            }
+            int breadCount = excess / costFood;
+            if (breadCount <= 0) {
+                return false;
+            }
+            JSONObject res = new JSONObject(AntFarmRpcCall.makeSnack(breadCount));
+            if (!MessageUtil.checkMemo(TAG, res)) {
+                Log.i(TAG, res.toString());
+                return false;
+            }
+            Log.farm("小鸡厨房👨🏻‍🍳制作面包[" + res.optInt("snackCount", breadCount) + "]片#消耗饲料[" + (breadCount * costFood) + "g]");
+            TimeUtil.sleep(RandomUtil.delay());
+            return true;
+        } catch (Throwable t) {
+            Log.i(TAG, "makeSnackByFeed err:");
+            Log.printStackTrace(TAG, t);
+        }
+        return false;
+    }
+
     private static List<JSONObject> getSortedCuisineList(JSONArray cuisineList) {
         List<JSONObject> list = new ArrayList<>();
         for (int i = 0; i < cuisineList.length(); i++) {
@@ -715,6 +764,7 @@ public class ChickenKitchen {
                 return;
             }
             JSONArray ja = jo.getJSONArray("farmTaskList");
+            java.util.Set<String> delegatedKeys = new java.util.LinkedHashSet<>();
             for (int i = 0; i < ja.length(); i++) {
                 jo = ja.getJSONObject(i);
                 String title = jo.optString("title");
@@ -744,7 +794,7 @@ public class ChickenKitchen {
                         final int finalRightsTimesLimit = finalJo.optInt("rightsTimesLimit");
                         final int finalRightsTimes = finalJo.optInt("rightsTimes");
                         String targetUrl = finalJo.optString("targetUrl", finalJo.optString("taskJumpUrl", finalJo.optString("link", "")));
-                        TaskAlternative.handleGameTask(new TaskAlternative.GameTask("AntFarmChickenChefTaskList", title, desc, targetUrl, taskStatus)
+                        if (TaskAlternative.handleGameTask(new TaskAlternative.GameTask("AntFarmChickenChefTaskList", title, desc, targetUrl, taskStatus)
                                 .bizKey(bizKey)
                                 .rights(finalRightsTimes, finalRightsTimesLimit)
                                 .taskSceneCode(AntFarmRpcCall.AI_KITCHEN_TASK_SCENE)
@@ -774,7 +824,9 @@ public class ChickenKitchen {
                                         }
                                     }
                                 })
-                                .skipVendorReport(true));
+                                .skipVendorReport(true))) {
+                            delegatedKeys.add(TaskAlternative.firstNonEmpty(taskType, taskId));
+                        }
                     }
                     continue;
                 }
@@ -800,24 +852,53 @@ public class ChickenKitchen {
                     }
                 }
             }
+            if (!delegatedKeys.isEmpty()) {
+                TaskAlternative.pollDelegatedRewards(
+                        () -> {
+                            try {
+                                return new JSONObject(AntFarmRpcCall.listAiKitchenTask()).optJSONArray("farmTaskList");
+                            } catch (Throwable t) {
+                                return null;
+                            }
+                        },
+                        item -> TaskAlternative.firstNonEmpty(item.optString("taskType"), item.optString("taskId")),
+                        item -> {
+                            String itemStatus = item.optString("taskStatus", "TODO");
+                            if (AntFarm.TaskStatus.RECEIVED.name().equals(itemStatus) || "COMPLETED".equals(itemStatus)) {
+                                return true;
+                            }
+                            int itemRightsTimes = item.optInt("rightsTimes", 0);
+                            int itemRightsTimesLimit = item.optInt("rightsTimesLimit", 0);
+                            if (AntFarm.TaskStatus.FINISHED.name().equals(itemStatus) || "TO_RECEIVE".equals(itemStatus)
+                                    || (itemRightsTimesLimit > 0 && itemRightsTimes >= itemRightsTimesLimit)) {
+                                return chickenChefTaskAward(item, item.optString("title"),
+                                        TaskAlternative.firstNonEmpty(item.optString("taskType"), item.optString("taskId")));
+                            }
+                            return false;
+                        },
+                        delegatedKeys, 3, 1500);
+            }
         } catch (Throwable t) {
             Log.i(TAG, "chickenChefTask err:");
             Log.printStackTrace(TAG, t);
         }
     }
 
-    private static void chickenChefTaskAward(JSONObject task, String title, String taskType) {
+    private static Boolean chickenChefTaskAward(JSONObject task, String title, String taskType) {
         try {
             int awardCount = task.optInt("canReceiveAwardCount", task.optInt("awardCount"));
             JSONObject jo = new JSONObject(AntFarmRpcCall.receiveTaskAwardantfarm(awardCount, AntFarmRpcCall.AI_KITCHEN_TASK_SCENE, taskType));
-            if (MessageUtil.checkResultCode(TAG, jo)) {
+            boolean success = MessageUtil.checkResultCode(TAG, jo);
+            if (success) {
                 Log.farm("小鸡大厨🎖️领取[" + title + "]奖励");
             }
             TimeUtil.sleep(1000);
+            return success;
         } catch (Throwable t) {
             Log.i(TAG, "chickenChefTaskAward err:");
             Log.printStackTrace(TAG, t);
         }
+        return false;
     }
 
     private static void chickenChefShareIngredient(JSONObject task, SelectModelField giftFriendListField) {

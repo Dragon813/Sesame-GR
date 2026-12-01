@@ -32,6 +32,7 @@ import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
 
 import javax.crypto.Cipher;
+import javax.crypto.spec.IvParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 
 import io.github.Dragon813.sesame.hook.AlipayMiniMarkHelper;
@@ -108,7 +109,7 @@ public final class MiniGameVendorReporter {
         HALIGAME, DIANWANSHIDAI, YYXX, NEBULA, CPCHX, HNYC, DIANLI100, D3GAMES, TOMATO, GAMESAPI2,
         RAYIANTWAY, FLOURISH, DEVOURAD, MICROFUN, QUFANG, QMHD87, LUMOSFUN, MMHYGAME,
         TRUEPLAY, IGAME58, SOULGAME, QXYGAME, BKGAME, TUYOO, YXMNYS, MIHUANGAME, SHRYOU, FLYSHEEP,
-        XWZ
+        XWZ, MOXIGAME, SHEEP, VIGAME
     }
 
     /** d3games 仅在同时具备 appKey 与 gameId 的游戏上启用。 */
@@ -222,6 +223,15 @@ public final class MiniGameVendorReporter {
         // shryou（城主别慌）：登录链为 SDK 私有加密无法构造，uid 从游戏自身流量学习，
         // 再用明文接口 docking/lewan/aliReport 补报 action_code
         SDK_VENDORS.put("shryou", Vendor.SHRYOU);
+        // beautifulgarden / moxigame（农场萌小院）：pay.moxigame.cn/auth/login →
+        // partition-*/api/role/login 换 token + ZONE_SERVER.url → /api/api/redirectAlipay 明文上报
+        SDK_VENDORS.put("beautifulgarden", Vendor.MOXIGAME);
+        // sheep / easygame2021（羊了个羊农场版）：login_ali_farm 换 JWT token →
+        // ali_farm/upload_count?b=1215&t=<token> 提交 protobuf Base64(field1=count, field2=channel)
+        SDK_VENDORS.put("sheep", Vendor.SHEEP);
+        // vigame / dnsdk v6.0.5（工匠小能手）：POST p.vigame.cn/ali/code/v1/one（value=Base64(MD5加盐签名JSON)）换 openid →
+        // POST x.vigame.cn/v2/postLittleGameData（GZIP(JSON引号包裹Base64(AES-128-CBC(事件JSON)))）上报 type="zfb" 动作码
+        SDK_VENDORS.put("vigame", Vendor.VIGAME);
 
         XWZ_KEYS.put("1.0.2", "5h3DAKBgNVBAoMA3huMREwDwYDVQQIDAhaf");
         XWZ_KEYS.put("1.0.7", "hh44aZm5vRC8gcbF78qcHxdQbzxSW/CFj0e");
@@ -266,6 +276,10 @@ public final class MiniGameVendorReporter {
         if (vendor == Vendor.MIHUANGAME) {
             return !MiniGameTaskTable.param(appId, "channelAppId").isEmpty()
                     && !MiniGameTaskTable.param(appId, "loginUrl").isEmpty()
+                    && !MiniGameTaskTable.param(appId, "submitUrl").isEmpty();
+        }
+        if (vendor == Vendor.MOXIGAME || vendor == Vendor.SHEEP) {
+            return !MiniGameTaskTable.param(appId, "loginUrl").isEmpty()
                     && !MiniGameTaskTable.param(appId, "submitUrl").isEmpty();
         }
         return true;
@@ -568,10 +582,10 @@ public final class MiniGameVendorReporter {
             action = pickAction(meta, appId, title);
         }
         if (action.isEmpty()) {
-            Log.i("游戏任务 厂商上报[" + meta.name + "] 跳过：任务标题无法确定动作码，title=" + title);
+            Log.i("游戏任务💥厂商上报[" + meta.name + "] 跳过：任务标题无法确定动作码，title=" + title);
             return false;
         }
-        Log.i("游戏任务 厂商上报[" + meta.name + "]#vendor=" + meta.vendor
+        Log.i("游戏任务💥厂商上报[" + meta.name + "]#vendor=" + meta.vendor
                 + "，channel=" + meta.channel + "，action=" + action + "，times=" + times
                 + "（登录与上报的完整链接/请求体/响应见下方 厂商请求/厂商响应）");
         try {
@@ -593,7 +607,56 @@ public final class MiniGameVendorReporter {
                         ? loginTuyoo(meta, appId, authCode, headers)
                         : loginYxmys(meta, appId, authCode, headers);
             }
-            Log.i("游戏任务🎮厂商上报[" + meta.name + "]任务列表["
+            // moxigame/beautifulgarden：authCode 在 auth/login 一次性消费，需一次登录换取 roleToken 后循环递增 reqIdx 上报
+            if (meta.vendor == Vendor.MOXIGAME) {
+                Log.i("游戏任务💥厂商上报[" + meta.name + "]任务列表["
+                        + MessageUtil.getTaskListName(listTitle) + "]，厂商=" + meta.vendor + "，次数=" + n
+                        + (every > 1 ? "（每次上报=" + every + "次游戏行为）" : "") + "，开始登录并提交");
+                return reportMoxigameBatch(meta, appId, action, authCode, headers, n, listTitle);
+            }
+            // mmhygame（合不过我吧/简直是天才）：authCode 在 /login 一次性消费，需一次登录换 JWT token，
+            // 随后携带 Authorization: Bearer + mmhyLink(nonce/timestamp/x-signature) 循环上报 n 次
+            if (meta.vendor == Vendor.MMHYGAME) {
+                Log.i("游戏任务💥厂商上报[" + meta.name + "]任务列表["
+                        + MessageUtil.getTaskListName(listTitle) + "]，厂商=" + meta.vendor + "，次数=" + n
+                        + (every > 1 ? "（每次上报=" + every + "次游戏行为）" : "") + "，开始登录并提交");
+                return reportMmhygameBatch(meta, appId, action, authCode, headers, n, listTitle);
+            }
+            // sheep/easygame2021（羊了个羊农场版）：login_ali_farm 一次性消费 authCode 换 JWT token，
+            // 再循环 n 次向 ali_farm/upload_count 提交 protobuf Base64(count, channel)
+            if (meta.vendor == Vendor.SHEEP) {
+                Log.i("游戏任务💥厂商上报[" + meta.name + "]任务列表["
+                        + MessageUtil.getTaskListName(listTitle) + "]，厂商=" + meta.vendor + "，次数=" + n
+                        + (every > 1 ? "（每次上报=" + every + "次游戏行为）" : "") + "，开始登录并提交");
+                return reportSheepBatch(meta, appId, action, authCode, headers, n, Math.max(1, every), listTitle);
+            }
+            // igame58 / aaIgame58（闯关挪挪车/货柜消消消/点点消不停/消消来解压等）：
+            // GET getOpenId 一次性消费 authCode 换 open_id → GET /mini/login/login 换服务端 uuid →
+            // 循环 n 次 POST /mini/three/ali/action/submit
+            if (meta.vendor == Vendor.IGAME58) {
+                Log.i("游戏任务💥厂商上报[" + meta.name + "]任务列表["
+                        + MessageUtil.getTaskListName(listTitle) + "]，厂商=" + meta.vendor + "，次数=" + n
+                        + (every > 1 ? "（每次上报=" + every + "次游戏行为）" : "") + "，开始登录并提交");
+                return reportIgame58Batch(meta, appId, action, authCode, headers, n, listTitle);
+            }
+            // hnycgames（我的花园世界）：Channel/login 一次性消费 authCode 换 yxtChannelUserId，
+            // 随后复用同一 yxtChannelUserId 循环 n 次上报 reportaction，避免多步任务重复消费 authCode 失败
+            if (meta.vendor == Vendor.HNYC) {
+                Log.i("游戏任务💥厂商上报[" + meta.name + "]任务列表["
+                        + MessageUtil.getTaskListName(listTitle) + "]，厂商=" + meta.vendor + "，次数=" + n
+                        + (every > 1 ? "（每次上报=" + every + "次游戏行为）" : "") + "，开始登录并提交");
+                return reportHnycBatch(meta, appId, action, authCode, headers, n, listTitle);
+            }
+            // vigame / dnsdk v6.0.5（工匠小能手）：
+            // POST p.vigame.cn/ali/code/v1/one 一次性消费 authCode 换 openid →
+            // 循环 n 次 POST x.vigame.cn/v2/postLittleGameData 上报 type="zfb" 动作码
+            if (meta.vendor == Vendor.VIGAME) {
+                Log.i("游戏任务💥厂商上报[" + meta.name + "]任务列表["
+                        + MessageUtil.getTaskListName(listTitle) + "]，厂商=" + meta.vendor + "，次数=" + n
+                        + (every > 1 ? "（每次上报=" + every + "次游戏行为）" : "") + "，开始登录并提交");
+                return reportVigameBatch(meta, appId, action, authCode, headers, n, listTitle);
+            }
+            Log.i("游戏任务💥厂商上报[" + meta.name + "]任务列表["
                     + MessageUtil.getTaskListName(listTitle) + "]，厂商=" + meta.vendor + "，次数=" + n
                     + (every > 1 ? "（每次上报=" + every + "次游戏行为）" : "") + "，开始登录并提交");
             boolean ok = false;
@@ -684,7 +747,7 @@ public final class MiniGameVendorReporter {
                         return ok;
                 }
                 ok |= once;
-                String progressMessage = "游戏任务🎮厂商上报[" + meta.name + "]"
+                String progressMessage = "游戏任务💥厂商上报[" + meta.name + "]"
                         + (n > 1 ? " 第" + (i + 1) + "/" + n + "次" : "")
                         + (once ? " 成功" : " 失败");
                 if (once) {
@@ -701,15 +764,15 @@ public final class MiniGameVendorReporter {
             }
             return ok;
         } catch (Throwable t) {
-            Log.i("游戏任务 厂商上报异常[" + meta.name + "]: " + t);
-            Log.i("游戏任务🎮厂商上报[" + meta.name + "] 异常: " + t);
+            Log.i("游戏任务💥厂商上报异常[" + meta.name + "]: " + t);
+            Log.i("游戏任务💥厂商上报[" + meta.name + "] 异常: " + t);
             return false;
         }
     }
 
     /** 成功结果保留在记录日志，失败结果仅写运行日志。 */
     private static void logReportResult(Meta meta, boolean ok) {
-        String message = "游戏任务🎮厂商上报[" + meta.name + "]#" + (ok ? "成功" : "失败");
+        String message = "游戏任务💥厂商上报[" + meta.name + "]#" + (ok ? "成功" : "失败");
         if (ok) {
             Log.record(message);
         } else {
@@ -1047,13 +1110,13 @@ public final class MiniGameVendorReporter {
             String resp = post(xwzBase(appId) + "1.0.7/alipay/AliCall", xwzSign(p, "1.0.7", fC), headers);
             JSONObject json = new JSONObject(resp);
             if (json.optInt("code") == 0) {
-                Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action
+                Log.i("游戏任务💥厂商上报[" + meta.name + "]#" + action
                         + " channel=" + meta.channel + " 结果=成功");
                 return true;
             }
-            Log.i("游戏任务 厂商上报[" + meta.name + "] xwz 拒绝: " + resp);
+            Log.i("游戏任务💥厂商上报[" + meta.name + "] xwz 拒绝: " + resp);
         } catch (Throwable t) {
-            Log.error("游戏任务 厂商上报 xwz 异常: " + t);
+            Log.error("游戏任务💥厂商上报 xwz 异常: " + t);
         }
         return false;
     }
@@ -1065,7 +1128,7 @@ public final class MiniGameVendorReporter {
         try {
             String gid = MiniGameTaskTable.param(appId, "gid");
             if (gid.isEmpty()) {
-                Log.i("游戏任务 厂商上报 缺 gid[" + meta.name + "]，无法走 gamesapi2");
+                Log.i("游戏任务💥厂商上报 缺 gid[" + meta.name + "]，无法走 gamesapi2");
                 return false;
             }
             // v 为 SDK 协议版本：静态适配表里 6 款游戏带独立 v（1.0.x），其余用游戏 version
@@ -1095,12 +1158,12 @@ public final class MiniGameVendorReporter {
                             System.currentTimeMillis() + "_" + (RANDOM.nextInt(90) + 10)), reportHeaders);
             JSONObject json = new JSONObject(resp);
             if (json.optInt("code") == 1) {
-                Log.record("游戏任务 厂商上报[" + meta.name + "]成功");
+                Log.record("游戏任务💥厂商上报[" + meta.name + "]成功");
                 return true;
             }
-            Log.i("游戏任务 厂商上报[" + meta.name + "] gamesapi2 拒绝: " + resp);
+            Log.i("游戏任务💥厂商上报[" + meta.name + "] gamesapi2 拒绝: " + resp);
         } catch (Throwable t) {
-            Log.error("游戏任务 厂商上报 gamesapi2 异常: " + t);
+            Log.error("游戏任务💥厂商上报 gamesapi2 异常: " + t);
         }
         return false;
     }
@@ -1109,7 +1172,7 @@ public final class MiniGameVendorReporter {
         Map<String, String> headers = new LinkedHashMap<>();
         String minimark = AlipayMiniMarkHelper.getAlipayMiniMark(appId, meta.version);
         headers.put("alipayminimark", minimark);
-        Log.i("游戏任务 厂商上报 alipayminimark appId=" + appId
+        Log.i("游戏任务💥厂商上报 alipayminimark appId=" + appId
                 + " version=" + meta.version + " len=" + minimark.length()
                 + " mark=" + minimark);
         headers.put("x-release-type", "ONLINE");
@@ -1152,7 +1215,7 @@ public final class MiniGameVendorReporter {
         String resp = post(submitUrl, haligameSubmitBody(action, meta.channel, openId, false), formHeaders);
         // 成功格式 {"code":"10000","msg":"Success"}（code 是字符串）
         boolean ok = resp.contains("\"code\":\"10000\"");
-        Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败"));
+        Log.i("游戏任务💥厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败"));
         return ok;
     }
 
@@ -1198,10 +1261,10 @@ public final class MiniGameVendorReporter {
             userId = UserIdMap.getCurrentUid();
         }
         if (userId == null || userId.isEmpty()) {
-            Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + "，跳过：未取到支付宝 UID");
+            Log.i("游戏任务💥厂商上报[" + meta.name + "]#" + action + "，跳过：未取到支付宝 UID");
             return false;
         }
-        Log.i("游戏任务🎮厂商上报[" + meta.name + "]#user_id=" + userId
+        Log.i("游戏任务💥厂商上报[" + meta.name + "]#user_id=" + userId
                 + "（len=" + userId.length() + "），oid=" + meta.oid + "，gcid=" + meta.gcid
                 + "，channel=" + meta.channel);
         long time = System.currentTimeMillis();
@@ -1232,9 +1295,9 @@ public final class MiniGameVendorReporter {
         // 成功格式 {"msg":"success","code":1}
         boolean ok = resp.contains("\"code\":1");
         if (ok) {
-            Log.record("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=成功");
+            Log.record("游戏任务💥厂商上报[" + meta.name + "]#" + action + " 结果=成功");
         } else {
-            Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=失败"
+            Log.i("游戏任务💥厂商上报[" + meta.name + "]#" + action + " 结果=失败"
                     + "\n请求: POST " + reportUrl
                     + "\n参数: " + fields
                     + "\n响应: " + resp);
@@ -1308,7 +1371,7 @@ public final class MiniGameVendorReporter {
         String resp = post(submitUrl, body.toString(), jsonHeaders);
         // 成功格式 {"status":0,"message":"OK","data":null}（兼容旧格式 {"msg":"success","code":2000,"data":[]}）
         boolean ok = resp.contains("\"status\":0") || resp.contains("\"code\":2000");
-        Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败"));
+        Log.i("游戏任务💥厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败"));
         logReportResult(meta, ok);
         return ok;
     }
@@ -1333,18 +1396,18 @@ public final class MiniGameVendorReporter {
                 cpchxSubmitBody(action, meta.channel), reportHeaders);
         // 成功格式 {"code":0,"msg":"","data":null}
         boolean ok = resp.contains("\"code\":0");
-        Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败"));
+        Log.i("游戏任务💥厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败"));
         logReportResult(meta, ok);
         return ok;
     }
 
     /**
-     * hnycgames（我的花园世界）：最简模板——Channel/login 换 yxtChannelUserId → reportaction。
-     * 本协议：全程无 sign、无时间戳、无设备指纹、无 clientSendBI（clientSendBI 由
-     * 游戏自身 JS 生成，不属于本类提报链路）。登录只换 authCode，上报只换 yxtChannelUserId。
+     * hnycgames（我的花园世界）：Channel/login 一次性消费 authCode 换 yxtChannelUserId，
+     * 随后复用该 yxtChannelUserId 循环 n 次上报 reportaction。
+     * 本协议全程无 sign、无时间戳、无设备指纹；登录只换 authCode，上报只换 yxtChannelUserId。
      */
-    private static boolean reportHnyc(Meta meta, String appId, String action, String authCode,
-                                      Map<String, String> headers) throws Exception {
+    private static boolean reportHnycBatch(Meta meta, String appId, String action, String authCode,
+                                           Map<String, String> headers, int n, String listTitle) throws Exception {
         // action 形如 wdhysj_game_dingdan_every_2，前缀即 yxtGame 目录名
         int index = action.indexOf("_game_");
         String game = index > 0 ? action.substring(0, index) : "wdhysj";
@@ -1353,7 +1416,7 @@ public final class MiniGameVendorReporter {
         Map<String, String> formHeaders = new LinkedHashMap<>(headers);
         formHeaders.put("content-type", "application/x-www-form-urlencoded");
 
-        // 1. 渠道登录：body 只有 scene + authCode 两个字段
+        // 1. 渠道登录：只调一次，body 只有 scene + authCode 两个字段
         String loginBody = "authCode=" + URLEncoder.encode(authCode, "UTF-8")
                 + "&scene=" + URLEncoder.encode(meta.channel, "UTF-8");
         String loginUrl = tableUrl(appId, "login", 0, hnycBase + "/Channel/login/" + segments);
@@ -1365,28 +1428,54 @@ public final class MiniGameVendorReporter {
             return false;
         }
 
-        // 2. 行为上报：body 只有 action_code + channel + yxtChannelUserId 三个字段
+        // 2. 行为上报：复用 yxtChannelUserId 循环提交 n 次
         String reportBody = "action_code=" + URLEncoder.encode(action, "UTF-8")
                 + "&channel=" + URLEncoder.encode(meta.channel, "UTF-8")
                 + "&yxtChannelUserId=" + URLEncoder.encode(yxtChannelUserId, "UTF-8");
         String submitUrl = tableUrl(appId, "submit", 0,
                 hnycBase + "/channel/index/yxtMethod/reportaction/" + segments);
-        String resp = post(submitUrl, reportBody, formHeaders);
-        // 成功格式 {"errorCode":0,"errorMessage":"成功"}
-        boolean ok = resp.contains("\"errorCode\":0");
-        Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
-                + (ok ? "" : "，响应=" + resp));
-        logReportResult(meta, ok);
-        return ok;
+        int okCount = 0;
+        for (int i = 0; i < n; i++) {
+            String resp = post(submitUrl, reportBody, formHeaders);
+            // 成功格式 {"errorCode":0,"errorMessage":"成功"}
+            boolean once = resp.contains("\"errorCode\":0");
+            Log.i("游戏任务💥厂商上报[" + meta.name + "]#" + action
+                    + (n > 1 ? " 第" + (i + 1) + "/" + n + "次" : "")
+                    + " 结果=" + (once ? "成功" : "失败，响应=" + resp));
+            if (once) {
+                okCount++;
+                String progressMessage = "游戏任务💥厂商上报[" + meta.name + "]"
+                        + (n > 1 ? " 第" + (i + 1) + "/" + n + "次" : "") + " 成功";
+                MessageUtil.logByTaskList(listTitle, progressMessage);
+            } else {
+                logReportResult(meta, false);
+                break;
+            }
+            if (i + 1 < n) {
+                Thread.sleep(400);
+            }
+        }
+        if (okCount > 0) {
+            Log.record("游戏任务💥厂商上报[" + meta.name + "]#成功" + (n > 1 ? "(" + okCount + "/" + n + ")" : ""));
+        }
+        return okCount > 0;
+    }
+
+    /** 兼容 switch 默认入口：转发至 {@link #reportHnycBatch}（单次）。 */
+    private static boolean reportHnyc(Meta meta, String appId, String action, String authCode,
+                                      Map<String, String> headers) throws Exception {
+        return reportHnycBatch(meta, appId, action, authCode, headers, 1, "");
     }
 
     /**
-     * mmhygame（这关我很行等）：login 换 openid → api/reqZfbGameEvent。
-     * GameTask.js：登录体 {@code {type:7, code:authCode, version, packageType:2}}；
-     * 上报体 {@code {eventId:action, eventChannel:channel}}。
+     * mmhygame（合不过我吧/简直是天才，hbgwb SDK）：
+     * 1. POST /<gameName>/login（带 mmhyLink 签名）一次性消费 authCode 换取根级 JWT token；
+     * 2. 带 Authorization: Bearer <token> + mmhyLink(nonce/timestamp/x-signature) 循环 n 次上报
+     *    /<gameName>/api/reqZfbGameEvent {eventId, eventChannel}；
+     * 3. 补发启动会话三连（reqUpdateData / reqActivity2Info / reqZfbGamingCommunityAward）触发服务端落账。
      */
-    private static boolean reportMmhygame(Meta meta, String appId, String action, String authCode,
-                                          Map<String, String> headers) throws Exception {
+    private static boolean reportMmhygameBatch(Meta meta, String appId, String action, String authCode,
+                                               Map<String, String> headers, int n, String listTitle) throws Exception {
         String gameName = MiniGameTaskTable.param(appId, "gameName");
         String loginUrl = gameName.isEmpty() ? tableUrl(appId, "login", 0, "")
                 : "https://" + gameName + ".xyx.mmhygame.com/" + gameName + "/login";
@@ -1396,21 +1485,118 @@ public final class MiniGameVendorReporter {
             Log.i("游戏任务⏭️[" + meta.name + "]#mmhygame 静态表缺少登录/提交 URL");
             return false;
         }
-        Map<String, String> jsonHeaders = new LinkedHashMap<>(headers);
-        jsonHeaders.put("content-type", "application/json; charset=utf-8");
-        String loginResp = post(loginUrl, mmhygameLoginBody(authCode, meta.version, 2), jsonHeaders);
-        String openId = findString(loginResp, "openid", "open_id", "uid");
-        if (openId.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#mmhygame 未取到 openid，响应=" + loginResp);
+        String baseUrl = loginUrl.endsWith("/login")
+                ? loginUrl.substring(0, loginUrl.length() - "/login".length())
+                : (gameName.isEmpty() ? "" : "https://" + gameName + ".xyx.mmhygame.com/" + gameName);
 
+        Map<String, String> loginHeaders = new LinkedHashMap<>(headers);
+        loginHeaders.put("content-type", "application/json");
+        String loginBody = mmhygameLoginBody(authCode, "1.0.0", 2);
+        String signedLoginUrl = mmhyLink(loginUrl, loginBody, loginHeaders);
+        String loginResp = post(signedLoginUrl, loginBody, loginHeaders);
+        String token = findString(loginResp, "token");
+        if (token.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#mmhygame 未取到 token，响应=" + loginResp);
             return false;
         }
-        String resp = post(submitUrl, mmhygameSubmitBody(action, meta.channel), jsonHeaders);
-        boolean ok = resp.contains("\"code\":0") || resp.contains("\"success\":true");
-        Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
-                + (ok ? "" : "，响应=" + resp));
-        logReportResult(meta, ok);
+
+        boolean ok = false;
+        for (int i = 0; i < n; i++) {
+            Map<String, String> reqHeaders = new LinkedHashMap<>(headers);
+            reqHeaders.put("content-type", "application/json");
+            reqHeaders.put("authorization", "Bearer " + token);
+            String payload = mmhygameSubmitBody(action, meta.channel);
+            String signedSubmitUrl = mmhyLink(submitUrl, payload, reqHeaders);
+            String resp = post(signedSubmitUrl, payload, reqHeaders);
+            boolean once = isMmhySuccess(resp);
+            Log.i("游戏任务💥厂商上报[" + meta.name + "]#mmhygame action=" + action
+                    + (n > 1 ? " 第" + (i + 1) + "/" + n + "次" : "")
+                    + " 结果=" + (once ? "成功" : "失败，响应=" + resp));
+            logReportResult(meta, once);
+            ok |= once;
+            String progressMessage = "游戏任务💥厂商上报[" + meta.name + "]"
+                    + (n > 1 ? " 第" + (i + 1) + "/" + n + "次" : "")
+                    + (once ? " 成功" : " 失败");
+            if (once) {
+                MessageUtil.logByTaskList(listTitle, progressMessage);
+            } else {
+                Log.i(progressMessage);
+                break;
+            }
+            if (i + 1 < n) {
+                Thread.sleep(800);
+            }
+        }
+        if (ok && !baseUrl.isEmpty()) {
+            String[] enterPaths = {
+                    "/api/reqUpdateData",
+                    "/api/reqActivity2Info",
+                    "/api/reqZfbGamingCommunityAward"
+            };
+            for (String path : enterPaths) {
+                try {
+                    Map<String, String> enterHeaders = new LinkedHashMap<>(headers);
+                    enterHeaders.put("content-type", "application/json");
+                    enterHeaders.put("authorization", "Bearer " + token);
+                    String enterUrl = mmhyLink(baseUrl + path, "{}", enterHeaders);
+                    post(enterUrl, "{}", enterHeaders);
+                    Thread.sleep(300);
+                } catch (Throwable ignored) {
+                }
+            }
+        }
         return ok;
+    }
+
+    /** 兼容 switch 默认入口：转发至 {@link #reportMmhygameBatch}（单次）。 */
+    private static boolean reportMmhygame(Meta meta, String appId, String action, String authCode,
+                                          Map<String, String> headers) throws Exception {
+        return reportMmhygameBatch(meta, appId, action, authCode, headers, 1, "");
+    }
+
+    /** mmhygame 请求签名：?nonce=<8位base36>&timestamp=<ms> + header x-signature=Base64(MD5(...))。 */
+    private static String mmhyLink(String base, String body, Map<String, String> headers) {
+        try {
+            String nonce = Long.toString(Math.abs(RANDOM.nextLong()), 36);
+            if (nonce.length() > 8) {
+                nonce = nonce.substring(0, 8);
+            }
+            String ts = String.valueOf(System.currentTimeMillis());
+            String plain = "nonce=" + nonce + "&timestamp=" + ts + body + "35301dd88a274e269";
+            byte[] digest = MessageDigest.getInstance("MD5").digest(plain.getBytes(StandardCharsets.UTF_8));
+            headers.put("x-signature", Base64.encodeToString(digest, Base64.NO_WRAP));
+            return base + "?nonce=" + nonce + "&timestamp=" + ts;
+        } catch (Throwable t) {
+            return base;
+        }
+    }
+
+    private static boolean isMmhySuccess(String resp) {
+        if (resp == null) {
+            return false;
+        }
+        String text = resp.trim();
+        if (text.isEmpty() || text.startsWith("HTTP_ERROR")) {
+            return false;
+        }
+        if (text.startsWith("{")) {
+            try {
+                JSONObject jo = new JSONObject(text);
+                if (jo.length() == 0) {
+                    return true;
+                }
+                if (jo.has("code")) {
+                    return jo.optInt("code", -1) == 0;
+                }
+                if (jo.has("errno")) {
+                    return jo.optInt("errno", -1) == 0;
+                }
+                return jo.optBoolean("success", false);
+            } catch (Throwable ignored) {
+                return false;
+            }
+        }
+        return false;
     }
 
     /**
@@ -1489,7 +1675,7 @@ public final class MiniGameVendorReporter {
                 : "https://center.trueplay.cn/mGame/userAction/" + channelId;
         String resp = post(submitUrl + "?" + qs, "", headers);
         boolean ok = resp.contains("\"code\":0") || resp.contains("\"success\":true");
-        Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
+        Log.i("游戏任务💥厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
                 + (ok ? "" : "，响应=" + resp));
         logReportResult(meta, ok);
         return ok;
@@ -1511,9 +1697,14 @@ public final class MiniGameVendorReporter {
         return md5(site + sb + siteKey).toLowerCase();
     }
 
-    /** igame58（货柜消消消等）：GET getOpenId 换 openid → POST ali/action/submit。 */
-    private static boolean reportIgame58(Meta meta, String appId, String action, String authCode,
-                                         Map<String, String> headers) throws Exception {
+    /**
+     * igame58 / aaIgame58（闯关挪挪车、货柜消消消、点点消不停、消消来解压等）：
+     * 1. GET getOpenId?code=...（带 channel=zhifubao / platform=1 / umid / uuid 头）换 open_id；
+     * 2. GET /mini/login/login 换服务端颁发的 uuid（以及 serverVersion）；
+     * 3. 循环 n 次 POST /mini/three/ali/action/submit {"actionCode","actionFinishChannel"}。
+     */
+    private static boolean reportIgame58Batch(Meta meta, String appId, String action, String authCode,
+                                              Map<String, String> headers, int n, String listTitle) throws Exception {
         String loginUrl = tableUrl(appId, "login", 0, "");
         String submitUrl = tableUrl(appId, "submit", 0, "");
         if (loginUrl.isEmpty() || submitUrl.isEmpty()) {
@@ -1521,31 +1712,145 @@ public final class MiniGameVendorReporter {
             return false;
         }
         String umid = MiniGameTaskTable.param(appId, "umid");
-        StringBuilder query = new StringBuilder("?code=")
-                .append(URLEncoder.encode(authCode, "UTF-8"))
-                .append("&channel=zhifubao&platform=0");
-        if (!umid.isEmpty()) {
-            query.append("&umid=").append(URLEncoder.encode(umid, "UTF-8"));
+        String versionCode = MiniGameTaskTable.param(appId, "gameVersion");
+        if (versionCode.isEmpty()) {
+            versionCode = "26";
         }
-        String loginResp = post(loginUrl + query, "", headers);
-        String openId = findString(loginResp, "openId", "openid", "open_id", "data");
+        String uuid = randomAlnum(32);
+
+        Map<String, String> openIdHeaders = new LinkedHashMap<>(headers);
+        openIdHeaders.put("content-type", "application/json");
+        openIdHeaders.put("channel", "zhifubao");
+        openIdHeaders.put("platform", "1");
+        openIdHeaders.put("uuid", uuid);
+        if (!umid.isEmpty()) {
+            openIdHeaders.put("umid", umid);
+        }
+        String sep = loginUrl.contains("?") ? "&" : "?";
+        String openIdResp = request("GET",
+                loginUrl + sep + "code=" + URLEncoder.encode(authCode, "UTF-8"),
+                "", openIdHeaders);
+        String openId = findString(openIdResp, "open_id", "openId", "openid");
         if (openId.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#igame58 未取到 openid，响应=" + loginResp);
+            Log.i("游戏任务⏭️[" + meta.name + "]#igame58 未取到 openid，响应=" + openIdResp);
             return false;
         }
-        Map<String, String> jsonHeaders = new LinkedHashMap<>(headers);
-        jsonHeaders.put("content-type", "application/json; charset=utf-8");
-        jsonHeaders.put("device", "{}");
-        jsonHeaders.put("openid", openId);
-        jsonHeaders.put("usertag", "");
-        jsonHeaders.put("uuid", java.util.UUID.randomUUID().toString().replace("-", ""));
-        jsonHeaders.put("versioncode", "0");
-        String resp = post(submitUrl, igame58SubmitBody(action, meta.channel, true, umid), jsonHeaders);
-        boolean ok = resp.contains("\"code\":0") || resp.contains("\"success\":true");
-        Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
-                + (ok ? "" : "，响应=" + resp));
-        logReportResult(meta, ok);
+
+        // 第 2 步：调用 /mini/login/login 获取服务端分配的 uuid 与 serverVersion
+        try {
+            URL parsed = new URL(loginUrl);
+            String origin = parsed.getProtocol() + "://" + parsed.getAuthority();
+            String sessionUrl = origin + "/mini/login/login?dataVersion=0&gameVersion=" + versionCode
+                    + "&newArchiveVersion=1&time=" + System.currentTimeMillis();
+            Map<String, String> sessionHeaders = new LinkedHashMap<>(headers);
+            sessionHeaders.put("cache-control", "no-cache");
+            sessionHeaders.put("content-type", "application/json; charset=utf-8");
+            sessionHeaders.put("channel", "zhifubao");
+            sessionHeaders.put("platform", "1");
+            if (!umid.isEmpty()) {
+                sessionHeaders.put("umid", umid);
+            }
+            sessionHeaders.put("uuid", uuid);
+            sessionHeaders.put("openid", openId);
+            sessionHeaders.put("device",
+                    "{\"sdkVersion\":1,\"platformVersion\":0,\"androidVersion\":\"\",\"model\":\"\",\"networkType\":\"none\"}");
+            sessionHeaders.put("versionCode", versionCode);
+            sessionHeaders.put("appid", appId);
+            sessionHeaders.put("language", "zh");
+            sessionHeaders.put("h5Support", "1");
+            String sessionResp = request("GET", sessionUrl, "", sessionHeaders);
+            String serverUuid = findString(sessionResp, "uuid");
+            if (!serverUuid.isEmpty()) {
+                uuid = serverUuid;
+            }
+            String serverVer = findString(sessionResp, "serverVersion");
+            if (!serverVer.isEmpty() && serverVer.matches("\\d+")) {
+                versionCode = serverVer;
+            }
+        } catch (Throwable t) {
+            Log.i("游戏任务⚠️[" + meta.name + "]#igame58 session login 异常（继续用本地 uuid 尝试上报）: " + t.getMessage());
+        }
+
+        Map<String, String> submitHeaders = new LinkedHashMap<>(headers);
+        submitHeaders.put("cache-control", "no-cache");
+        submitHeaders.put("content-type", "application/json; charset=utf-8");
+        submitHeaders.put("channel", "zhifubao");
+        submitHeaders.put("platform", "1");
+        if (!umid.isEmpty()) {
+            submitHeaders.put("umid", umid);
+        }
+        submitHeaders.put("uuid", uuid);
+        submitHeaders.put("openid", openId);
+        submitHeaders.put("device", "{}");
+        submitHeaders.put("versionCode", versionCode);
+        submitHeaders.put("appid", appId);
+        submitHeaders.put("language", "zh");
+        submitHeaders.put("h5Support", "1");
+
+        String body = igame58SubmitBody(action, meta.channel, false, "");
+        boolean ok = false;
+        for (int i = 0; i < n; i++) {
+            String resp = post(submitUrl, body, submitHeaders);
+            boolean once = isIgame58Success(resp);
+            Log.i("游戏任务💥厂商上报[" + meta.name + "]#igame58 action=" + action
+                    + (n > 1 ? " 第" + (i + 1) + "/" + n + "次" : "")
+                    + " 结果=" + (once ? "成功" : "失败，响应=" + resp));
+            logReportResult(meta, once);
+            ok |= once;
+            String progressMessage = "游戏任务💥厂商上报[" + meta.name + "]"
+                    + (n > 1 ? " 第" + (i + 1) + "/" + n + "次" : "")
+                    + (once ? " 成功" : " 失败");
+            if (once) {
+                MessageUtil.logByTaskList(listTitle, progressMessage);
+            } else {
+                Log.i(progressMessage);
+                break;
+            }
+            if (i + 1 < n) {
+                Thread.sleep(800);
+            }
+        }
         return ok;
+    }
+
+    /** 兼容 switch 默认入口：转发至 {@link #reportIgame58Batch}（单次）。 */
+    private static boolean reportIgame58(Meta meta, String appId, String action, String authCode,
+                                         Map<String, String> headers) throws Exception {
+        return reportIgame58Batch(meta, appId, action, authCode, headers, 1, "");
+    }
+
+    /** 校验 igame58 行为上报响应：外层 code=200 且内层 data.code="10000"/msg="Success"（兼容 code=0/success=true）。 */
+    private static boolean isIgame58Success(String resp) {
+        if (resp == null || resp.isEmpty()) {
+            return false;
+        }
+        try {
+            JSONObject jo = new JSONObject(resp);
+            int code = jo.optInt("code", -1);
+            if (code == 200) {
+                JSONObject data = jo.optJSONObject("data");
+                if (data != null) {
+                    return "10000".equals(data.optString("code", ""))
+                            || "Success".equalsIgnoreCase(data.optString("msg", ""))
+                            || data.optInt("code", -1) == 0;
+                }
+                return resp.contains("\"10000\"");
+            }
+            if (code == 0 || jo.optBoolean("success", false)) {
+                return true;
+            }
+        } catch (Throwable ignored) {
+        }
+        return resp.contains("\"10000\"") || resp.contains("\"code\":0") || resp.contains("\"success\":true");
+    }
+
+    private static String randomAlnum(int length) {
+        final String chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+        StringBuilder sb = new StringBuilder(length);
+        for (int i = 0; i < length; i++) {
+            sb.append(chars.charAt(RANDOM.nextInt(chars.length())));
+        }
+        return sb.toString();
     }
 
     /**
@@ -1593,7 +1898,7 @@ public final class MiniGameVendorReporter {
         report.put("sig", soulgameSig(report));
         String resp = postForm(submitUrl, report, formHeaders);
         boolean ok = resp.contains("\"code\":0") || resp.contains("\"success\":true");
-        Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
+        Log.i("游戏任务💥厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
                 + (ok ? "" : "，响应=" + resp));
         logReportResult(meta, ok);
         return ok;
@@ -1655,7 +1960,7 @@ public final class MiniGameVendorReporter {
         report.put("channel", meta.channel);
         String resp = post(submitBase + gameId + "UpTask.php", report.toString(), jsonHeaders);
         boolean ok = resp.contains("\"code\":0") || resp.contains("\"success\":true");
-        Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
+        Log.i("游戏任务💥厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
                 + (ok ? "" : "，响应=" + resp));
         logReportResult(meta, ok);
         return ok;
@@ -1688,7 +1993,7 @@ public final class MiniGameVendorReporter {
                 System.currentTimeMillis()), submitHeaders);
         String trimmed = resp == null ? "" : resp.trim();
         boolean ok = trimmed.isEmpty() || trimmed.equals("{}") || trimmed.contains("\"code\":0");
-        Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
+        Log.i("游戏任务💥厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
                 + (ok ? "" : "，响应=" + resp));
         logReportResult(meta, ok);
         return ok;
@@ -1808,7 +2113,7 @@ public final class MiniGameVendorReporter {
         String resp = post(submitBase + "/action/report", report.toString(), jsonHeaders);
         // 成功格式 {"code":200,"msg":"success","data":...}
         boolean ok = resp.contains("\"code\":200");
-        Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
+        Log.i("游戏任务💥厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
                 + " openid=" + openId);
         logReportResult(meta, ok);
         return ok;
@@ -1893,7 +2198,7 @@ public final class MiniGameVendorReporter {
         String resp = post(submitUrl, report.toString(), formHeaders);
         // 成功格式 {"code":"0","msg":"成功","servertime":...}（code 是字符串）
         boolean ok = resp.contains("\"code\":\"0\"");
-        Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败"));
+        Log.i("游戏任务💥厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败"));
         logReportResult(meta, ok);
         return ok;
     }
@@ -1929,7 +2234,7 @@ public final class MiniGameVendorReporter {
         String resp = post(tableUrl(appId, "submit", 0,
                 "https://api.flysheeep.com/api/ali/ali_submit_v3"), report.toString(), jsonHeaders);
         boolean ok = new JSONObject(resp).optInt("code", -1) == 200;
-        Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
+        Log.i("游戏任务💥厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
                 + (ok ? "" : "，响应=" + resp));
         logReportResult(meta, ok);
         return ok;
@@ -2026,7 +2331,7 @@ public final class MiniGameVendorReporter {
         String resp = post(pushUrl, push.toString(), jsonHeaders);
         // 成功格式 {"code":"1","msg":"成功","data":null}（code 是字符串）
         boolean ok = resp.contains("\"code\":\"1\"");
-        Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败"));
+        Log.i("游戏任务💥厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败"));
         logReportResult(meta, ok);
         return ok;
     }
@@ -2114,7 +2419,7 @@ public final class MiniGameVendorReporter {
         reportHeaders.put("content-type", "application/json; charset=utf-8");
         String resp = post(submitUrl, flourishJson(reportParams).toString(), reportHeaders);
         boolean ok = resp.contains("\"code\":0");
-        Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
+        Log.i("游戏任务💥厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
                 + (ok ? "" : "，响应=" + resp));
         logReportResult(meta, ok);
         return ok;
@@ -2175,7 +2480,7 @@ public final class MiniGameVendorReporter {
         }
         String resp = devouradSubmit(appId, secret, meta.channel, action, openId, jsonHeaders);
         boolean ok = resp.contains("\"code\":1");
-        Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
+        Log.i("游戏任务💥厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
                 + (ok ? "" : "，响应=" + resp));
         logReportResult(meta, ok);
         return ok;
@@ -2227,7 +2532,7 @@ public final class MiniGameVendorReporter {
         report.put("action_finish_channel", meta.channel);
         String resp = postForm(submitUrl, report, headers);
         boolean ok = resp.contains("\"code\":\"10000\"");
-        Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
+        Log.i("游戏任务💥厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
                 + (ok ? "" : "，响应=" + resp));
         logReportResult(meta, ok);
         return ok;
@@ -2328,7 +2633,7 @@ public final class MiniGameVendorReporter {
         reportHeaders.put("qy-uid", uid);
         String resp = post(submitUrl, report.toString(), reportHeaders);
         boolean ok = resp.contains("\"ok\":1");
-        Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
+        Log.i("游戏任务💥厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
                 + (ok ? "" : "，响应=" + resp));
         logReportResult(meta, ok);
         return ok;
@@ -2431,7 +2736,7 @@ public final class MiniGameVendorReporter {
                 reportBody.toString(), reportHeaders);
         JSONObject json = qmhdJson(resp);
         boolean ok = json != null && json.optInt("code", -1) == 0;
-        Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
+        Log.i("游戏任务💥厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
                 + (ok ? "" : "，响应=" + resp));
         logReportResult(meta, ok);
         return ok;
@@ -2533,7 +2838,7 @@ public final class MiniGameVendorReporter {
                 "https://" + reportHost + "/mini-alipay/event/submit");
         String resp = post(submitUrl, report.toString(), jsonHeaders);
         boolean ok = resp.contains("\"code\":\"0\"");
-        Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
+        Log.i("游戏任务💥厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
                 + (ok ? "" : "，响应=" + resp));
         logReportResult(meta, ok);
         return ok;
@@ -2638,7 +2943,7 @@ public final class MiniGameVendorReporter {
         String resp = postForm(submitUrl, fields, headers);
         // 成功格式 {"code":"0","msg":"success","data":null}（code 是字符串）
         boolean ok = resp.contains("\"code\":\"0\"");
-        Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
+        Log.i("游戏任务💥厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
                 + (ok ? "" : "\n明文: " + plain + "\n响应: " + resp));
         logReportResult(meta, ok);
         return ok;
@@ -2773,6 +3078,512 @@ public final class MiniGameVendorReporter {
     }
 
     /**
+     * sheep / easygame2021（羊了个羊农场版）批量上报：
+     * 1. POST /sheep/v1/user/login_ali_farm?b=1215&amp;query_scene=&amp;t=（表单 auth_code/osType=1/rwd_ver=1.0.0）→ 取 JWT token；
+     * 2. 循环 n 次 POST /sheep/v1/game/ali_farm/upload_count?b=1215&amp;t=&lt;token&gt;（表单 info=Base64(protobuf{1:count, 2:channel})）。
+     */
+    private static boolean reportSheepBatch(Meta meta, String appId, String action, String authCode,
+                                            Map<String, String> headers, int n, int countPerReport,
+                                            String listTitle) throws Exception {
+        String build = MiniGameTaskTable.param(appId, "build");
+        if (build.isEmpty()) {
+            build = "1215";
+        }
+        String loginBase = tableUrl(appId, "login", 0,
+                "https://cat-match.easygame2021.com/sheep/v1/user/login_ali_farm");
+        String submitBase = tableUrl(appId, "submit", 0,
+                "https://cat-match.easygame2021.com/sheep/v1/game/ali_farm/upload_count");
+
+        String loginUrl = loginBase + (loginBase.contains("?") ? "&" : "?")
+                + "b=" + URLEncoder.encode(build, "UTF-8")
+                + (loginBase.contains("query_scene") ? "" : "&query_scene=")
+                + "&t=";
+        Map<String, String> loginForm = new LinkedHashMap<>();
+        loginForm.put("auth_code", authCode);
+        loginForm.put("osType", "1");
+        loginForm.put("rwd_ver", "1.0.0");
+        String loginResp = postForm(loginUrl, loginForm, headers);
+        JSONObject loginJson = new JSONObject(loginResp);
+        JSONObject loginData = loginJson.optJSONObject("data");
+        String token = loginData == null ? "" : loginData.optString("token", "");
+        if (loginJson.optInt("err_code", -1) != 0 || token.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#sheep login_ali_farm 失败，响应=" + loginResp);
+            return false;
+        }
+
+        String submitUrl = submitBase + (submitBase.contains("?") ? "&" : "?")
+                + "b=" + URLEncoder.encode(build, "UTF-8")
+                + "&t=" + URLEncoder.encode(token, "UTF-8");
+        String infoBase64 = encodeSheepUploadInfo(countPerReport, meta.channel);
+
+        boolean ok = false;
+        for (int i = 0; i < n; i++) {
+            Map<String, String> submitForm = new LinkedHashMap<>();
+            submitForm.put("info", infoBase64);
+            String resp = postForm(submitUrl, submitForm, headers);
+            boolean once = false;
+            try {
+                JSONObject respJson = new JSONObject(resp);
+                if (respJson.optInt("err_code", -1) == 0) {
+                    JSONObject dataObj = respJson.optJSONObject("data");
+                    JSONObject aliResp = dataObj == null ? null
+                            : dataObj.optJSONObject("alipay_user_gamecenter_incrementgameaction_submit_response");
+                    once = aliResp == null
+                            || "10000".equals(aliResp.optString("code", ""))
+                            || "Success".equalsIgnoreCase(aliResp.optString("msg", ""));
+                }
+            } catch (Throwable ignored) {
+            }
+            Log.i("游戏任务💥厂商上报[" + meta.name + "]#sheep action=" + action
+                    + " count=" + countPerReport + " channel=" + meta.channel
+                    + (n > 1 ? " 第" + (i + 1) + "/" + n + "次" : "")
+                    + " 结果=" + (once ? "成功" : "失败，响应=" + resp));
+            logReportResult(meta, once);
+            ok |= once;
+            String progressMessage = "游戏任务💥厂商上报[" + meta.name + "]"
+                    + (n > 1 ? " 第" + (i + 1) + "/" + n + "次" : "")
+                    + (once ? " 成功" : " 失败");
+            if (once) {
+                MessageUtil.logByTaskList(listTitle, progressMessage);
+            } else {
+                Log.i(progressMessage);
+                break;
+            }
+            if (i + 1 < n) {
+                Thread.sleep(600);
+            }
+        }
+        return ok;
+    }
+
+    /** 构造羊了个羊农场版 upload_count 的 info 参数：Base64(protobuf{1: varint count, 2: string channel})。 */
+    private static String encodeSheepUploadInfo(int count, String channel) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        out.write(0x08); // field 1, varint
+        writeProtoVarint(out, Math.max(1, count));
+        byte[] chBytes = (channel == null ? "" : channel).getBytes(StandardCharsets.UTF_8);
+        if (chBytes.length > 0) {
+            out.write(0x12); // field 2, length-delimited
+            writeProtoVarint(out, chBytes.length);
+            out.write(chBytes, 0, chBytes.length);
+        }
+        return Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP);
+    }
+
+    private static void writeProtoVarint(ByteArrayOutputStream out, int value) {
+        int v = value;
+        while ((v & ~0x7F) != 0) {
+            out.write((v & 0x7F) | 0x80);
+            v >>>= 7;
+        }
+        out.write(v);
+    }
+
+    /**
+     * vigame / dnsdk v6.0.5（工匠小能手）批量上报：
+     * <ol>
+     *     <li>POST {@code https://p.vigame.cn/ali/code/v1/one}（表单 {@code value=Base64(签名JSON)}，
+     *         {@code sign=UPPER(MD5(排序k=v&...&key=appKey))}）一次性消费 authCode 换 openid；</li>
+     *     <li>循环 n 次 POST {@code https://x.vigame.cn/v2/postLittleGameData}，请求体为
+     *         {@code GZIP('"' + Base64(AES-128-CBC(事件JSON, key=iv=aesKey)) + '"')}，
+     *         上报 {@code type="zfb"} 与 {@code data.action_code}，解密响应确认 {@code res==1}。</li>
+     * </ol>
+     */
+    private static boolean reportVigameBatch(Meta meta, String appId, String action, String authCode,
+                                             Map<String, String> headers, int n, String listTitle) throws Exception {
+        String gameId = MiniGameTaskTable.param(appId, "gameId");
+        if (gameId.isEmpty()) {
+            gameId = "44693";
+        }
+        String gameVersion = MiniGameTaskTable.param(appId, "gameVersion");
+        if (gameVersion.isEmpty()) {
+            gameVersion = "0.1.0";
+        }
+        String appKey = MiniGameTaskTable.param(appId, "appKey");
+        if (appKey.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#vigame 缺少 appKey 配置，跳过");
+            return false;
+        }
+        String aesKey = MiniGameTaskTable.param(appId, "aesKey");
+        if (aesKey.isEmpty()) {
+            aesKey = "guessthekey66666";
+        }
+        String loginUrl = tableUrl(appId, "login", 0, "https://p.vigame.cn/ali/code/v1/one");
+        String submitUrl = tableUrl(appId, "submit", 0, "https://x.vigame.cn/v2/postLittleGameData");
+
+        // 1. POST p.vigame.cn/ali/code/v1/one 换 openid
+        long loginTs = System.currentTimeMillis();
+        Map<String, String> signMap = new LinkedHashMap<>();
+        signMap.put("js_code", authCode);
+        signMap.put("appid", gameId);
+        signMap.put("pid", gameId);
+        signMap.put("channel", "zfb");
+        signMap.put("platform", "Android");
+        signMap.put("timestamp", String.valueOf(loginTs));
+        String sign = vigameGenSign(signMap, appKey);
+
+        JSONObject loginPayload = new JSONObject();
+        loginPayload.put("js_code", authCode);
+        loginPayload.put("appid", gameId);
+        loginPayload.put("pid", gameId);
+        loginPayload.put("channel", "zfb");
+        loginPayload.put("platform", "Android");
+        loginPayload.put("timestamp", loginTs);
+        loginPayload.put("sign", sign);
+
+        String loginValue = Base64.encodeToString(
+                loginPayload.toString().getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP);
+        Map<String, String> loginForm = new LinkedHashMap<>();
+        loginForm.put("value", loginValue);
+        String loginResp = postForm(loginUrl, loginForm, headers);
+        String openId = findString(loginResp, "openid", "openId");
+        if (openId.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#vigame 登录未取到 openid，响应=" + loginResp);
+            return false;
+        }
+
+        // 2. 构造稳定设备标识与事件头
+        String uid = UserIdMap.getCurrentUid();
+        String lsn = md5("vigame|" + (uid == null || uid.isEmpty() ? openId : uid));
+        String openCode = String.valueOf(10000000 + Math.abs(lsn.hashCode() % 89999999));
+
+        Map<String, String> streamHeaders = new LinkedHashMap<>();
+        for (Map.Entry<String, String> entry : headers.entrySet()) {
+            if (entry.getKey() != null && !"content-type".equalsIgnoreCase(entry.getKey())) {
+                streamHeaders.put(entry.getKey(), entry.getValue());
+            }
+        }
+        streamHeaders.put("content-type", "application/octet-stream");
+        streamHeaders.put("appid", gameId);
+        streamHeaders.put("channel", "zfb");
+        streamHeaders.put("openid", openId);
+        streamHeaders.put("game_version", gameVersion);
+
+        String queryStr = new JSONObject()
+                .put("channel", meta.channel)
+                .put("oriChInfo", "ch_appcenter__chsub_9patch")
+                .toString();
+
+        // 3. 循环 n 次向 x.vigame.cn/v2/postLittleGameData 上报 type="zfb" 动作码
+        boolean ok = false;
+        for (int i = 0; i < n; i++) {
+            JSONObject dataObj = new JSONObject();
+            dataObj.put("action_code", action);
+            dataObj.put("extraData", new JSONObject());
+            dataObj.put("lsn", lsn);
+            dataObj.put("source_type", "yinli");
+
+            JSONObject eventObj = new JSONObject();
+            eventObj.put("type", "zfb");
+            eventObj.put("eventid", action);
+            eventObj.put("openid", openId);
+            eventObj.put("appid", gameId);
+            eventObj.put("pid", gameId);
+            eventObj.put("channel", meta.channel);
+            eventObj.put("data", dataObj);
+            eventObj.put("unionid", "");
+            eventObj.put("version", gameVersion);
+            eventObj.put("platform", "Android");
+            eventObj.put("provider", "zfb");
+            eventObj.put("openCode", openCode);
+            eventObj.put("usercode", "0");
+            eventObj.put("loginid", "");
+            eventObj.put("ts_ms", System.currentTimeMillis());
+            eventObj.put("dnsdkVersion", "v6.0.5");
+            eventObj.put("ip", "");
+            eventObj.put("source_type", "yinli");
+            eventObj.put("query", queryStr);
+
+            String plainJson = eventObj.toString();
+            byte[] encryptedBody = vigameEncryptStream(plainJson, aesKey);
+            VigameHttpResult result = postBinary(submitUrl, encryptedBody, streamHeaders, plainJson);
+            String decResp = "";
+            if (result.body != null && result.body.length > 0) {
+                decResp = vigameDecryptStream(result.body, aesKey);
+            }
+            boolean once = false;
+            if (result.code >= 200 && result.code <= 207) {
+                if (decResp.isEmpty()) {
+                    once = true;
+                } else {
+                    try {
+                        JSONObject rj = new JSONObject(decResp);
+                        int res = rj.optInt("res", Integer.MIN_VALUE);
+                        int code = rj.optInt("code", Integer.MIN_VALUE);
+                        once = (res == 1) || (code == 200) || (code == 0)
+                                || (res == Integer.MIN_VALUE && code == Integer.MIN_VALUE);
+                    } catch (Throwable ignored) {
+                        once = true;
+                    }
+                }
+            }
+            Log.i("游戏任务💥厂商上报[" + meta.name + "]#vigame action=" + action
+                    + " channel=" + meta.channel
+                    + (n > 1 ? " 第" + (i + 1) + "/" + n + "次" : "")
+                    + " HTTP=" + result.code + " 解密响应=" + decResp
+                    + " 结果=" + (once ? "成功" : "失败"));
+            logReportResult(meta, once);
+            ok |= once;
+            String progressMessage = "游戏任务💥厂商上报[" + meta.name + "]"
+                    + (n > 1 ? " 第" + (i + 1) + "/" + n + "次" : "")
+                    + (once ? " 成功" : " 失败");
+            if (once) {
+                MessageUtil.logByTaskList(listTitle, progressMessage);
+            } else {
+                Log.i(progressMessage);
+                break;
+            }
+            if (i + 1 < n) {
+                Thread.sleep(700);
+            }
+        }
+        return ok;
+    }
+
+    /** vigame dnsdk.tools.genSign：按 key 升序过滤空值拼接 k=v&...&key=<appKey>，MD5 转大写。 */
+    private static String vigameGenSign(Map<String, String> params, String appKey) throws Exception {
+        List<String> keys = new ArrayList<>(params.keySet());
+        Collections.sort(keys);
+        StringBuilder sb = new StringBuilder();
+        for (String k : keys) {
+            String v = params.get(k);
+            if (v != null && !v.isEmpty()) {
+                sb.append(k).append('=').append(v).append('&');
+            }
+        }
+        sb.append("key=").append(appKey);
+        return md5(sb.toString()).toUpperCase(Locale.ROOT);
+    }
+
+    /** vigame httpStreamRequest 编码：UTF8 → AES-CBC(key=iv) → Base64 → JSON 引号包裹 → GZIP。 */
+    private static byte[] vigameEncryptStream(String plainJson, String aesKey) throws Exception {
+        byte[] keyBytes = aesKey.getBytes(StandardCharsets.UTF_8);
+        Cipher cipher = Cipher.getInstance("AES/CBC/PKCS5Padding");
+        cipher.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(keyBytes, "AES"), new IvParameterSpec(keyBytes));
+        byte[] encrypted = cipher.doFinal(plainJson.getBytes(StandardCharsets.UTF_8));
+        String b64 = Base64.encodeToString(encrypted, Base64.NO_WRAP);
+        byte[] quoted = ("\"" + b64 + "\"").getBytes(StandardCharsets.UTF_8);
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        try (GZIPOutputStream gzos = new GZIPOutputStream(baos)) {
+            gzos.write(quoted);
+        }
+        return baos.toByteArray();
+    }
+
+    /** vigame httpStreamRequest 解码：GZIP 解压 → 去首尾引号 → Base64 解码 → AES-CBC(key=iv) 解密。 */
+    private static String vigameDecryptStream(byte[] respBytes, String aesKey) {
+        if (respBytes == null || respBytes.length == 0) {
+            return "";
+        }
+        try {
+            byte[] unzipped = respBytes;
+            if (respBytes.length >= 2 && (respBytes[0] & 0xFF) == 0x1F && (respBytes[1] & 0xFF) == 0x8B) {
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                try (GZIPInputStream gzis = new GZIPInputStream(new ByteArrayInputStream(respBytes))) {
+                    byte[] buf = new byte[1024];
+                    int len;
+                    while ((len = gzis.read(buf)) != -1) {
+                        out.write(buf, 0, len);
+                    }
+                }
+                unzipped = out.toByteArray();
+            }
+            String text = new String(unzipped, StandardCharsets.UTF_8).trim();
+            if (text.startsWith("{") && text.endsWith("}")) {
+                return text;
+            }
+            if (text.length() >= 2 && text.startsWith("\"") && text.endsWith("\"")) {
+                text = text.substring(1, text.length() - 1);
+            }
+            byte[] cipherBytes = Base64.decode(text, Base64.DEFAULT);
+            byte[] keyBytes = aesKey.getBytes(StandardCharsets.UTF_8);
+            Cipher cipher = Cipher.getInstance("AES/CBC/PKCS5Padding");
+            cipher.init(Cipher.DECRYPT_MODE, new SecretKeySpec(keyBytes, "AES"), new IvParameterSpec(keyBytes));
+            return new String(cipher.doFinal(cipherBytes), StandardCharsets.UTF_8);
+        } catch (Throwable t) {
+            return "DECRYPT_ERR:" + t.getMessage();
+        }
+    }
+
+    private static final class VigameHttpResult {
+        final int code;
+        final byte[] body;
+
+        VigameHttpResult(int code, byte[] body) {
+            this.code = code;
+            this.body = body;
+        }
+    }
+
+    private static VigameHttpResult postBinary(String url, byte[] body, Map<String, String> headers,
+                                               String plainForLog) throws Exception {
+        Log.i("厂商请求 POST " + url
+                + "\n请求头: " + headers
+                + "\n明文参数: " + plainForLog
+                + "\n密文字节数: " + (body == null ? 0 : body.length));
+        HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
+        conn.setRequestMethod("POST");
+        conn.setDoOutput(true);
+        conn.setConnectTimeout(10000);
+        conn.setReadTimeout(15000);
+        for (Map.Entry<String, String> entry : headers.entrySet()) {
+            if (entry.getKey() != null && entry.getValue() != null && !entry.getValue().isEmpty()) {
+                conn.setRequestProperty(entry.getKey(), entry.getValue());
+            }
+        }
+        if (body != null && body.length > 0) {
+            conn.setFixedLengthStreamingMode(body.length);
+            try (java.io.OutputStream out = conn.getOutputStream()) {
+                out.write(body);
+                out.flush();
+            }
+        }
+        int code = conn.getResponseCode();
+        java.io.InputStream in = (code >= 200 && code <= 299) ? conn.getInputStream() : conn.getErrorStream();
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        if (in != null) {
+            try (java.io.InputStream is = in) {
+                byte[] buf = new byte[2048];
+                int len;
+                while ((len = is.read(buf)) != -1) {
+                    baos.write(buf, 0, len);
+                }
+            }
+        }
+        conn.disconnect();
+        return new VigameHttpResult(code, baos.toByteArray());
+    }
+
+    /**
+     * moxigame / beautifulgarden（农场萌小院）批量上报：
+     * 1. POST pay.moxigame.cn/auth/login {"code":authCode,"appid":appId} → 取 data 作为 middleLoginData 与 uid；
+     * 2. POST partition-ncxy.moxigame.cn/api/role/login → 取 gameId、token 与 ZONE_SERVER.url；
+     * 3. 循环 n 次 POST <ZONE_SERVER.url>/api/api/redirectAlipay（reqIdx 递增），向支付宝回报 actionCode。
+     */
+    private static boolean reportMoxigameBatch(Meta meta, String appId, String action, String authCode,
+                                               Map<String, String> headers, int n, String listTitle) throws Exception {
+        Map<String, String> jsonHeaders = new LinkedHashMap<>(headers);
+        jsonHeaders.put("content-type", "application/json");
+
+        String authUrl = MiniGameTaskTable.param(appId, "authUrl");
+        if (authUrl.isEmpty()) {
+            authUrl = "https://pay.moxigame.cn/auth/login";
+        }
+        String loginUrl = tableUrl(appId, "login", 0, "https://partition-ncxy.moxigame.cn/api/role/login");
+        String defaultSubmitUrl = tableUrl(appId, "submit", 0,
+                "https://two-zfb.moxigame.cn/beautifulgarden-zfb-ncxy-ng-a/api/api/redirectAlipay");
+        String clientVersion = MiniGameTaskTable.param(appId, "clientVersion");
+        if (clientVersion.isEmpty()) {
+            clientVersion = "v2.1.0";
+        }
+        String targetServer = MiniGameTaskTable.param(appId, "targetServer");
+        if (targetServer.isEmpty()) {
+            targetServer = "onlineA";
+        }
+
+        // 第 1 步：auth/login
+        JSONObject authReq = new JSONObject();
+        authReq.put("code", authCode);
+        authReq.put("appid", appId);
+        String authResp = post(authUrl, authReq.toString(), jsonHeaders);
+        JSONObject authJson = new JSONObject(authResp);
+        JSONObject middleLoginData = authJson.optJSONObject("data");
+        if (authJson.optInt("code", -1) != 0 || middleLoginData == null) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#moxigame auth/login 失败，响应=" + authResp);
+            return false;
+        }
+        String uid = "";
+        JSONObject innerData = middleLoginData.optJSONObject("data");
+        if (innerData != null) {
+            uid = innerData.optString("uid", innerData.optString("userid", ""));
+            if (uid.isEmpty()) {
+                JSONObject detail = innerData.optJSONObject("detail");
+                if (detail != null) {
+                    uid = detail.optString("unionid", "");
+                }
+            }
+        }
+        if (uid.isEmpty()) {
+            uid = UserIdMap.getCurrentUid();
+        }
+        if (uid == null || uid.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#moxigame 未取到 uid，响应=" + authResp);
+            return false;
+        }
+
+        // 第 2 步：role/login 换取 gameId、roleToken 与 ZONE_SERVER.url
+        JSONObject roleReq = new JSONObject();
+        roleReq.put("middleLoginData", middleLoginData);
+        roleReq.put("channel", "other");
+        roleReq.put("gameId", uid);
+        roleReq.put("entranceTags", new JSONObject());
+        roleReq.put("reqIdx", 1);
+        roleReq.put("targetServer", targetServer);
+        roleReq.put("clientVersion", clientVersion);
+        String roleResp = post(loginUrl, roleReq.toString(), jsonHeaders);
+        JSONObject roleJson = new JSONObject(roleResp);
+        JSONObject roleData = roleJson.optJSONObject("data");
+        String gameId = roleData == null ? "" : roleData.optString("gameId", uid);
+        String roleToken = roleData == null ? "" : roleData.optString("token", "");
+        if (roleJson.optInt("code", -1) != 200 || roleToken.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#moxigame role/login 未取到 token，响应=" + roleResp);
+            return false;
+        }
+        String submitUrl = defaultSubmitUrl;
+        JSONObject zoneServer = roleData.optJSONObject("ZONE_SERVER");
+        if (zoneServer != null) {
+            String zoneUrl = zoneServer.optString("url", "");
+            if (!zoneUrl.isEmpty()) {
+                while (zoneUrl.endsWith("/")) {
+                    zoneUrl = zoneUrl.substring(0, zoneUrl.length() - 1);
+                }
+                submitUrl = zoneUrl + "/api/api/redirectAlipay";
+            }
+        }
+
+        // 第 3 步：循环 n 次调用 redirectAlipay 上报 actionCode
+        boolean ok = false;
+        for (int i = 0; i < n; i++) {
+            JSONObject submitReq = new JSONObject();
+            submitReq.put("actionCode", action);
+            submitReq.put("finishChannel", meta.channel);
+            submitReq.put("reqIdx", 2 + i);
+            submitReq.put("gameId", gameId);
+            submitReq.put("token", roleToken);
+            submitReq.put("targetServer", targetServer);
+            submitReq.put("clientVersion", clientVersion);
+            String resp = post(submitUrl, submitReq.toString(), jsonHeaders);
+            boolean once = false;
+            try {
+                JSONObject respJson = new JSONObject(resp);
+                JSONObject dataObj = respJson.optJSONObject("data");
+                once = respJson.optInt("code", -1) == 200
+                        && (dataObj == null || "10000".equals(dataObj.optString("code", ""))
+                        || "Success".equalsIgnoreCase(dataObj.optString("msg", "")));
+            } catch (Throwable ignored) {
+            }
+            Log.i("游戏任务💥厂商上报[" + meta.name + "]#moxigame action=" + action
+                    + (n > 1 ? " 第" + (i + 1) + "/" + n + "次" : "")
+                    + " 结果=" + (once ? "成功" : "失败，响应=" + resp));
+            logReportResult(meta, once);
+            ok |= once;
+            String progressMessage = "游戏任务💥厂商上报[" + meta.name + "]"
+                    + (n > 1 ? " 第" + (i + 1) + "/" + n + "次" : "")
+                    + (once ? " 成功" : " 失败");
+            if (once) {
+                MessageUtil.logByTaskList(listTitle, progressMessage);
+            } else {
+                Log.i(progressMessage);
+                break;
+            }
+            if (i + 1 < n) {
+                Thread.sleep(500);
+            }
+        }
+        return ok;
+    }
+
+    /**
      * shryou（城主别慌）：登录链加密无法自行构造，改用流量学习到的 uid 直接调用明文
      * 上报接口 {@code docking/lewan/aliReport}（字段与游戏自身上报一致）。
      */
@@ -2781,7 +3592,7 @@ public final class MiniGameVendorReporter {
         String game = MiniGameTaskTable.param(appId, "game");
         String uid = shryouUid(game);
         if (uid.isEmpty()) {
-            Log.i("游戏任务 厂商上报[" + meta.name + "] 跳过：还没有学到shryou uid，"
+            Log.i("游戏任务💥厂商上报[" + meta.name + "] 跳过：还没有学到shryou uid，"
                     + "先手动打开一次游戏即可自动学习，game=" + game);
             return false;
         }
@@ -2800,7 +3611,7 @@ public final class MiniGameVendorReporter {
         jsonHeaders.put("content-type", "application/json; charset=utf-8");
         String resp = post(submitUrl, body.toString(), jsonHeaders);
         boolean ok = resp.contains("\"code\":0");
-        Log.i("游戏任务🎮厂商上报[" + meta.name + "]#shryou action=" + action
+        Log.i("游戏任务💥厂商上报[" + meta.name + "]#shryou action=" + action
                 + " uid=" + uid + " 结果=" + (ok ? "成功" : "失败，响应=" + resp));
         logReportResult(meta, ok);
         return ok;

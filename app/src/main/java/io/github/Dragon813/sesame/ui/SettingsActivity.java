@@ -117,12 +117,33 @@ public class SettingsActivity extends BaseActivity {
                     linearLayout.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
                     linearLayout.setGravity(Gravity.CENTER_HORIZONTAL);
                     linearLayout.setOrientation(LinearLayout.VERTICAL);
+                    java.util.Map<String, View> fieldViewMap = new java.util.HashMap<>();
                     for (ModelField<?> modelField : modelFields.values()) {
                         View view = modelField.getView(context);
                         if (view != null) {
+                            fieldViewMap.put(modelField.getCode(), view);
                             linearLayout.addView(view);
                         }
                     }
+                    Runnable refreshChildVisibility = () -> {
+                        for (ModelField<?> modelField : modelFields.values()) {
+                            String parentCode = modelField.getParentCode();
+                            if (parentCode != null) {
+                                View childView = fieldViewMap.get(modelField.getCode());
+                                ModelField<?> parentField = modelFields.get(parentCode);
+                                if (childView != null && parentField != null) {
+                                    boolean visible = Boolean.TRUE.equals(parentField.getValue());
+                                    childView.setVisibility(visible ? View.VISIBLE : View.GONE);
+                                }
+                            }
+                        }
+                    };
+                    for (ModelField<?> modelField : modelFields.values()) {
+                        if (modelField instanceof io.github.Dragon813.sesame.data.modelFieldExt.BooleanModelField) {
+                            ((io.github.Dragon813.sesame.data.modelFieldExt.BooleanModelField) modelField).setOnValueChanged(refreshChildVisibility);
+                        }
+                    }
+                    refreshChildVisibility.run();
                     return linearLayout;
                 }
             }));

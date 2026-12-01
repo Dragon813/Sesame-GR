@@ -20,6 +20,8 @@ public class ModelFieldShowDto implements Serializable {
 
     private String description;
 
+    private String parentCode;
+
     public ModelFieldShowDto() {
     }
 
@@ -31,6 +33,7 @@ public class ModelFieldShowDto implements Serializable {
         dto.setExpandKey(modelField.getExpandKey());
         dto.setConfigValue(modelField.getConfigValue());
         dto.setDescription(modelField.getDescription());
+        dto.setParentCode(modelField.getParentCode());
         return dto;
     }
 

@@ -4,6 +4,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
+import java.util.Calendar;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -28,8 +29,8 @@ import io.github.Dragon813.sesame.util.idMap.UserIdMap;
 public class GameCenter {
 
     private static final String TAG = "AntMember";
-    /** 当日标记：全部步骤都完成才置位，未置位则下次进会员任务时整轮重跑。 */
-    private static final String FLAG_GAME_CENTER_DONE = "AntMember::gameCenterDone";
+    /** 分时段当日标记前缀：每天仅在 0-8 / 10-18 / 19-24 三个时间段各跑一次，时间段外一律不跑。 */
+    private static final String FLAG_GAME_CENTER_SLOT_PREFIX = "AntMember::gameCenterSlot_";
     // 2026-11-19：对齐 AG（最多 64 轮）。浏览类任务的「受理 → 回查确认 → 领取」要跨 2–3 轮才能走完，
     // 6 轮不够；这里取 64 并按「本轮是否还有进展」提前退出，避免空转。
     private static final int MAX_ROUND = 24;
@@ -60,13 +61,59 @@ public class GameCenter {
     /** 本轮未完成的步骤，拼进 info 日志。 */
     private static final List<String> infoStepFailed = new ArrayList<>();
 
+    /**
+     * 返回当前时间所属的允许运行时间段标识；不在三个时间段内返回 null。
+     * <ul>
+     *     <li>{@code 0_8}：00:00 ~ 07:59</li>
+     *     <li>{@code 10_18}：10:00 ~ 17:59</li>
+     *     <li>{@code 19_24}：19:00 ~ 23:59</li>
+     * </ul>
+     */
+    private static String currentTimeSlot() {
+        int hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
+        if (hour >= 0 && hour < 8) {
+            return "0_8";
+        }
+        if (hour >= 10 && hour < 18) {
+            return "10_18";
+        }
+        if (hour >= 19 && hour < 24) {
+            return "19_24";
+        }
+        return null;
+    }
+
+    private static String slotLabel(String slot) {
+        if ("0_8".equals(slot)) {
+            return "0-8点";
+        }
+        if ("10_18".equals(slot)) {
+            return "10-18点";
+        }
+        if ("19_24".equals(slot)) {
+            return "19-24点";
+        }
+        return slot == null ? "" : slot;
+    }
+
     public static void run() {
-        // 信息记录跟随「游戏中心」开关：本方法只在 AntMember.enableGameCenter 开启时调用
-        if (Boolean.TRUE.equals(Status.hasFlagToday(FLAG_GAME_CENTER_DONE))) {
-            Log.i("游戏中心🎮[今日已处理，跳过]");
+        runInternal();
+    }
+
+    private static void runInternal() {
+        String slot = currentTimeSlot();
+        if (slot == null) {
+            Log.i("游戏中心🎮[当前不在运行时间段(0-8/10-18/19-24点)，跳过]");
             Log.info(loadInfoLine());
             return;
         }
+        String slotFlag = FLAG_GAME_CENTER_SLOT_PREFIX + slot;
+        if (Boolean.TRUE.equals(Status.hasFlagToday(slotFlag))) {
+            Log.i("游戏中心🎮[本时间段(" + slotLabel(slot) + ")已运行过，跳过]");
+            Log.info(loadInfoLine());
+            return;
+        }
+        Log.i("游戏中心🎮[开始执行，时间段=" + slotLabel(slot) + "]");
         infoSignIn = "";
         infoPointBallReceive = 0;
         infoPointBallTotal = 0;
@@ -75,47 +122,52 @@ public class GameCenter {
         lastHome = null;
         infoStepFailed.clear();
         boolean allHandled = true;
-        allHandled &= step("签到", new Step() {
-            public boolean run() {
-                return doSignIn();
+        try {
+            allHandled &= step("签到", new Step() {
+                public boolean run() {
+                    return doSignIn();
+                }
+            });
+            allHandled &= step("平台任务", new Step() {
+                public boolean run() {
+                    return doPlatformTasks();
+                }
+            });
+            allHandled &= step("乐豆", new Step() {
+                public boolean run() {
+                    return doPointBall();
+                }
+            });
+            allHandled &= step("赚现金任务", new Step() {
+                public boolean run() {
+                    return doP2eTasks();
+                }
+            });
+            allHandled &= step("赚现金签到", new Step() {
+                public boolean run() {
+                    return doP2eSignIn();
+                }
+            });
+            allHandled &= step("抽金币", new Step() {
+                public boolean run() {
+                    return doP2eDrawGold();
+                }
+            });
+            // 赚现金提现：按需求暂停，不自动提交
+            // allHandled &= step("p2eCashExchange", new Step() {
+            //     public boolean run() {
+            //         return doP2eCashExchange();
+            //     }
+            // });
+        } finally {
+            if (slotFlag != null) {
+                Status.flagToday(slotFlag);
             }
-        });
-        allHandled &= step("平台任务", new Step() {
-            public boolean run() {
-                return doPlatformTasks();
-            }
-        });
-        allHandled &= step("乐豆", new Step() {
-            public boolean run() {
-                return doPointBall();
-            }
-        });
-        allHandled &= step("赚现金任务", new Step() {
-            public boolean run() {
-                return doP2eTasks(false);
-            }
-        });
-        allHandled &= step("赚现金签到", new Step() {
-            public boolean run() {
-                return doP2eSignIn();
-            }
-        });
-        allHandled &= step("抽金币", new Step() {
-            public boolean run() {
-                return doP2eDrawGold();
-            }
-        });
-        // 赚现金提现：按需求暂停，不自动提交
-        // allHandled &= step("p2eCashExchange", new Step() {
-        //     public boolean run() {
-        //         return doP2eCashExchange();
-        //     }
-        // });
+        }
         if (allHandled) {
-            Status.flagToday(FLAG_GAME_CENTER_DONE);
-            Log.i("游戏中心🎮[全部处理完成]");
+            Log.i("游戏中心🎮[本轮全部处理完成" + (slot != null ? "，时间段=" + slotLabel(slot) : "") + "]");
         } else {
-            Log.i("游戏中心🎮[本轮未全部完成，稍后重试]");
+            Log.i("游戏中心🎮[本轮执行完毕，有未完成项" + (slot != null ? "，本时间段(" + slotLabel(slot) + ")不再重复运行" : "") + "]");
         }
         String info = buildInfoLine(allHandled);
         RuntimeInfo.getInstance().put(INFO_KEY, info);
@@ -273,7 +325,7 @@ public class GameCenter {
             if (!desc.isEmpty()) {
                 sb.append('#').append(desc);
             }
-            Log.i(sb.toString());
+            Log.other(sb.toString());
             infoSignIn = "签到成功";
             return true;
         }
@@ -329,23 +381,11 @@ public class GameCenter {
         return true;
     }
 
-    /**
-     * 「手动运行 → 游戏中心浏览任务」：只跑赚现金平台任务，并且把每一步的原始响应同步显示到屏幕上，
-     * 方便与浏览器 F12 的 gameP2eFloatingBallConsult 请求逐字段对照。
-     */
-    public static void runP2eTasksWithToast() {
-        try {
-            doP2eTasks(true);
-        } catch (Throwable t) {
-            Log.printStackTrace(TAG, t);
-        }
-    }
-
     // ------------------------------------------------------------- 4. 赚现金任务（核心）
 
     private static String lastGameModuleId = "";
 
-    private static boolean doP2eTasks(boolean onlineToast) {
+    private static boolean doP2eTasks() {
         String sessionId = String.valueOf(System.currentTimeMillis());
         Set<String> complained = new HashSet<>();
         // 2026-11-19（gc8）：signup / send 都是「异步受理」，服务端列表要过十几秒才刷新。
@@ -627,10 +667,12 @@ public class GameCenter {
      */
     private static boolean reportVendorMiniGame(JSONObject task, String appId, String title) {
         String actionDesc = task.optString("gameActionDesc", "");
-        int need = GameCenterMiniGameReporter.requiredTimes(actionDesc);
+        int target = GameCenterMiniGameReporter.requiredTimes(actionDesc);
         String action = MiniGameVendorReporter.resolveAction(appId, title + " " + actionDesc);
+        int every = MiniGameTaskTable.everyOf(appId, action);
+        int need = Math.max(1, (target + every - 1) / every);
         Log.i("游戏中心🎮赚现金任务[" + title + "]厂商上报开始(通用表)：" + MiniGameVendorReporter.vendorName(appId)
-                + " action=" + action + " 次数=" + need + " 描述=" + actionDesc);
+                + " action=" + action + " 次数=" + need + " 目标=" + target + " every=" + every + " 描述=" + actionDesc);
         boolean ok = false;
         try {
             ok = MiniGameVendorReporter.report(appId, title, GameCenterMiniGameReporter.CHANNEL, action, need, "GameCenterP2eTaskList");
@@ -840,7 +882,7 @@ public class GameCenter {
     /**
      * 浮球查询「多族探测」：p2e 族的 gameId 为空时会被判 REQ_PARAM_ILLEGAL，
      * 这里依次尝试 channeltask 族与旧 floatingball 族，并打印每一族的原始响应，
-     * 好让手动运行时能直接和浏览器 F12 里的真实请求对照。
+     * 好让结果能直接和浏览器 F12 里的真实请求对照。
      */
     private static JSONObject probeFloatingBallConsult(String gameId, String gameModuleId, String source,
                                                        String trafficDriverId, String appId) {
