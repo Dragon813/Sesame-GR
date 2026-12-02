@@ -36,6 +36,7 @@ import org.json.JSONObject;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.LinkedHashSet;
 import java.util.Set;
 
@@ -901,7 +902,7 @@ public class AntOrchard extends ModelTask {
                 }
             }
 
-            // 2. 刮卡：连刮优先，不足再单刮
+            // 2. 刮卡：连刮优先，不足再单刮；每次提交刮卡动作输出一条日志
             if (!drawActivityId.isEmpty()) {
                 JSONObject enterJo = new JSONObject(AntOrchardRpcCall.enterDrawActivityGoodsDraw(drawActivityId));
                 if (MessageUtil.checkSuccess(TAG, enterJo)) {
@@ -912,13 +913,15 @@ public class AntOrchard extends ModelTask {
                         if (!MessageUtil.checkSuccess(TAG, batchJo) || !batchJo.has("drawAsset")) {
                             break;
                         }
+                        LinkedHashMap<String, Integer> counter = new LinkedHashMap<>();
                         JSONArray resultList = batchJo.optJSONArray("drawResultList");
                         if (resultList != null) {
                             for (int i = 0; i < resultList.length(); i++) {
                                 JSONObject item = resultList.optJSONObject(i);
-                                logSupportAgriPrize(item == null ? null : item.optJSONObject("prizeVO"));
+                                collectPrize(counter, item == null ? null : item.optJSONObject("prizeVO"));
                             }
                         }
+                        logDrawBatch(5, counter);
                         blance = batchJo.getJSONObject("drawAsset").optInt("blance");
                         TimeUtil.sleep(800);
                     }
@@ -927,7 +930,9 @@ public class AntOrchard extends ModelTask {
                         if (!MessageUtil.checkSuccess(TAG, drawJo) || !drawJo.has("drawAsset")) {
                             break;
                         }
-                        logSupportAgriPrize(drawJo.optJSONObject("prizeVO"));
+                        LinkedHashMap<String, Integer> counter = new LinkedHashMap<>();
+                        collectPrize(counter, drawJo.optJSONObject("prizeVO"));
+                        logDrawBatch(1, counter);
                         blance = drawJo.getJSONObject("drawAsset").optInt("blance");
                         TimeUtil.sleep(800);
                     }
@@ -940,17 +945,34 @@ public class AntOrchard extends ModelTask {
         }
     }
 
-    private void logSupportAgriPrize(JSONObject prizeVO) {
+    private void collectPrize(LinkedHashMap<String, Integer> counter, JSONObject prizeVO) {
         try {
             if (prizeVO == null) {
                 return;
             }
             String prizeName = prizeVO.optString("prizeName");
+            if (prizeName == null || prizeName.isEmpty()) {
+                return;
+            }
             int prizeNum = prizeVO.optInt("prizeNum", 1);
-            Log.farm("助农刮卡🎁抽中[" + prizeName + "*" + prizeNum + "]#[" + UserIdMap.getShowName(UserIdMap.getCurrentUid()) + "]");
-        } catch (Throwable t) {
-            Log.i(TAG, "logSupportAgriPrize err:");
-            Log.printStackTrace(TAG, t);
+            counter.merge(prizeName, prizeNum, Integer::sum);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void logDrawBatch(int times, LinkedHashMap<String, Integer> counter) {
+        try {
+            if (counter == null || counter.isEmpty()) {
+                return;
+            }
+            StringBuilder sb = new StringBuilder();
+            for (Map.Entry<String, Integer> e : counter.entrySet()) {
+                if (sb.length() > 0) sb.append(",");
+                sb.append(e.getKey()).append("*").append(e.getValue());
+            }
+            String prefix = times > 1 ? "连刮" + times + "次" : "单刮";
+            Log.farm("助农刮卡🎁" + prefix + "[" + sb + "]#[" + UserIdMap.getShowName(UserIdMap.getCurrentUid()) + "]");
+        } catch (Throwable ignored) {
         }
     }
 
