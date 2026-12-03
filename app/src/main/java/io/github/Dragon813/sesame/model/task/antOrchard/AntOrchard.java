@@ -237,7 +237,7 @@ public class AntOrchard extends ModelTask {
 
 
         } catch (Throwable t) {
-            Log.i(TAG, "start.run err:");
+            Log.error(TAG, "start.run err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -333,7 +333,7 @@ public class AntOrchard extends ModelTask {
                 }
             }
         } catch (Throwable th) {
-            Log.i(TAG, "orchardInfo 解析失败:");
+            Log.error(TAG, "orchardInfo 解析失败:");
             Log.printStackTrace(TAG, th);
         }
         String exchangeText;
@@ -405,7 +405,7 @@ public class AntOrchard extends ModelTask {
             lastOrchardIndexJo = jo;
             return true;
         } catch (Throwable t) {
-            Log.i(TAG, "orchardIndex err:");
+            Log.error(TAG, "orchardIndex err:");
             Log.printStackTrace(TAG, t);
             return false;
         }
@@ -449,7 +449,7 @@ public class AntOrchard extends ModelTask {
                 }
             }
         } catch (Throwable th) {
-            Log.i(TAG, "queryOptionalPlay err:");
+            Log.error(TAG, "queryOptionalPlay err:");
             Log.printStackTrace(TAG, th);
         }
     }
@@ -526,6 +526,7 @@ public class AntOrchard extends ModelTask {
                         Log.record("黑白名单🈲芭芭农场肥料任务自动设置: " + AntOrchardTaskList.getValue());
                     } else {
                         Log.record("农场肥料任务黑白名单设置失败");
+                        Log.error("农场肥料任务黑白名单设置失败");
                     }
                 }
             }
@@ -594,6 +595,7 @@ public class AntOrchard extends ModelTask {
                         Log.record("黑白名单🈲芭芭农场抽抽乐任务自动设置: " + AntOrchardDrawTaskList.getValue());
                     } else {
                         Log.record("农场抽抽乐任务黑白名单设置失败");
+                        Log.error("农场抽抽乐任务黑白名单设置失败");
                     }
                 }
             }
@@ -683,11 +685,12 @@ public class AntOrchard extends ModelTask {
                         Log.record("黑白名单🈲芭芭农场金豆任务自动设置: " + GoldenBeansTaskList.getValue());
                     } else {
                         Log.record("农场金豆任务黑白名单设置失败");
+                        Log.error("农场金豆任务黑白名单设置失败");
                     }
                 }
             }
         } catch (Throwable t) {
-            Log.i(TAG, "initAntOrchardTaskListMap err:");
+            Log.error(TAG, "initAntOrchardTaskListMap err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -709,7 +712,7 @@ public class AntOrchard extends ModelTask {
             }
             PlantSceneIdMap.save();
         } catch (Throwable t) {
-            Log.i(TAG, "initPlantScene err:");
+            Log.error(TAG, "initPlantScene err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -741,7 +744,7 @@ public class AntOrchard extends ModelTask {
                 }
             }
         } catch (Throwable t) {
-            Log.i(TAG, "handleEnableScenes err:");
+            Log.error(TAG, "handleEnableScenes err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -769,7 +772,7 @@ public class AntOrchard extends ModelTask {
                 fertilizerProgress = seedStage.getInt("totalValue");
             }
         } catch (Throwable t) {
-            Log.i(TAG, "handleTaoBaoData err:");
+            Log.error(TAG, "handleTaoBaoData err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -812,7 +815,7 @@ public class AntOrchard extends ModelTask {
                 }
             }
         } catch (Throwable t) {
-            Log.i(TAG, "orchardSpreadManure err:");
+            Log.error(TAG, "orchardSpreadManure err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -834,7 +837,7 @@ public class AntOrchard extends ModelTask {
             }
             return 200 - jo.getJSONObject("farmMainAccountInfo").optInt("wateringLeftTimes", 200);
         } catch (Throwable t) {
-            Log.i(TAG, "getTodayMainSpreadTimes err:");
+            Log.error(TAG, "getTodayMainSpreadTimes err:");
             Log.printStackTrace(TAG, t);
             return 0;
         }
@@ -943,7 +946,7 @@ public class AntOrchard extends ModelTask {
             }
 
         } catch (Throwable t) {
-            Log.i(TAG, "supportAgriDrawAndClaim err:");
+            Log.error(TAG, "supportAgriDrawAndClaim err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -1044,7 +1047,7 @@ public class AntOrchard extends ModelTask {
             }
             return true;
         } catch (Throwable t) {
-            Log.i(TAG, "doSpreadManure err:");
+            Log.error(TAG, "doSpreadManure err:");
             Log.printStackTrace(TAG, t);
             return false;
         }
@@ -1146,7 +1149,7 @@ public class AntOrchard extends ModelTask {
                     return false;
             }
         } catch (Throwable t) {
-            Log.i(TAG, "canSpreadManure err:");
+            Log.error(TAG, "canSpreadManure err:");
             Log.printStackTrace(TAG, t);
             return false;
         }
@@ -1161,7 +1164,7 @@ public class AntOrchard extends ModelTask {
             String result = AntOrchardRpcCall.switchPlantScene(sceneName);
             return MessageUtil.checkResultCode(TAG, new JSONObject(result));
         } catch (Throwable t) {
-            Log.i(TAG, "switchPlantScene err:");
+            Log.error(TAG, "switchPlantScene err:");
             Log.printStackTrace(TAG, t);
             return false;
         }
@@ -1186,7 +1189,7 @@ public class AntOrchard extends ModelTask {
                 }
             }
         } catch (Throwable t) {
-            Log.i(TAG, "querySpreadManureActivity err:");
+            Log.error(TAG, "querySpreadManureActivity err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -1215,7 +1218,7 @@ public class AntOrchard extends ModelTask {
             triggerTbTask(taskArray);
             handleTaskList(taskArray);
         } catch (Throwable t) {
-            Log.i(TAG, "orchardListTask err:");
+            Log.error(TAG, "orchardListTask err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -1247,7 +1250,7 @@ public class AntOrchard extends ModelTask {
                 Status.flagToday("orchardSign", userId);
             }
         } catch (Throwable t) {
-            Log.i(TAG, "handleSignTask err:");
+            Log.error(TAG, "handleSignTask err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -1331,7 +1334,7 @@ public class AntOrchard extends ModelTask {
                                     }
                                 }
                             } catch (Throwable t) {
-                                Log.i(TAG, "orchardListTask回查领奖 err:");
+                                Log.error(TAG, "orchardListTask回查领奖 err:");
                                 Log.printStackTrace(TAG, t);
                             }
                             return false;
@@ -1339,7 +1342,7 @@ public class AntOrchard extends ModelTask {
                         delegatedKeys, 3, 1500);
             }
         } catch (Throwable t) {
-            Log.i(TAG, "handleTaskList err:");
+            Log.error(TAG, "handleTaskList err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -1393,6 +1396,7 @@ public class AntOrchard extends ModelTask {
                                 + TaskAlternative.rightsProgressText(rightsTimes, rightsTimesLimit, cnt));
                     } else {
                         Log.record("失败：芭芭农场广告任务📺[" + title + "] " + finishResponse.optString("desc"));
+                        Log.error("失败：芭芭农场广告任务📺[" + title + "] " + finishResponse.optString("desc"));
                         break;
                     }
                     TimeUtil.sleep(500);
@@ -1434,7 +1438,7 @@ public class AntOrchard extends ModelTask {
             }
             return true;
         } catch (Throwable t) {
-            Log.i(TAG, "finishOrchardTask err:");
+            Log.error(TAG, "finishOrchardTask err:");
             Log.printStackTrace(TAG, t);
             return false;
         }
@@ -1465,7 +1469,7 @@ public class AntOrchard extends ModelTask {
                 }
             }
         } catch (Throwable t) {
-            Log.i(TAG, "triggerTbTask err:");
+            Log.error(TAG, "triggerTbTask err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -1615,7 +1619,7 @@ public class AntOrchard extends ModelTask {
                                     }
                                 }
                             } catch (Throwable t) {
-                                Log.i(TAG, "orchardDrawListTask回查领奖 err:");
+                                Log.error(TAG, "orchardDrawListTask回查领奖 err:");
                                 Log.printStackTrace(TAG, t);
                             }
                             return false;
@@ -1654,7 +1658,7 @@ public class AntOrchard extends ModelTask {
                 Toast.show("农场寻宝🎁抽中[" + prizeName + "*" + prizeNum + "]");
             }
         } catch (Throwable t) {
-            Log.i(TAG, "orchardDrawListTask err:");
+            Log.error(TAG, "orchardDrawListTask err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -1704,7 +1708,7 @@ public class AntOrchard extends ModelTask {
                 }
             }
         } catch (Throwable t) {
-            Log.i(TAG, "drawLotteryPlus err:");
+            Log.error(TAG, "drawLotteryPlus err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -1728,7 +1732,7 @@ public class AntOrchard extends ModelTask {
                 }
             }
         } catch (Throwable t) {
-            Log.i(TAG, "extraInfoGet err:");
+            Log.error(TAG, "extraInfoGet err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -1771,7 +1775,7 @@ public class AntOrchard extends ModelTask {
                 TimeUtil.sleep(5000);
             }
         } catch (Throwable t) {
-            Log.i(TAG, "orchardAssistFriend err:");
+            Log.error(TAG, "orchardAssistFriend err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -1803,7 +1807,7 @@ public class AntOrchard extends ModelTask {
                 }
             }
         } catch (Throwable t) {
-            Log.i(TAG, "querySubplotsActivity err:");
+            Log.error(TAG, "querySubplotsActivity err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -1841,7 +1845,7 @@ public class AntOrchard extends ModelTask {
                 Log.farm("农场比赛🥊PK" + resultText + "结果");
             }
         } catch (Throwable t) {
-            Log.i(TAG, "handleBattleV2 err:");
+            Log.error(TAG, "handleBattleV2 err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -1888,7 +1892,7 @@ public class AntOrchard extends ModelTask {
                 }
             }
         } catch (Throwable t) {
-            Log.i(TAG, "handleWishActivity err:");
+            Log.error(TAG, "handleWishActivity err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -1926,7 +1930,7 @@ public class AntOrchard extends ModelTask {
                 querySubplotsActivity("CAMP_TAKEOVER"); // 重新查询状态
             }
         } catch (Throwable t) {
-            Log.i(TAG, "handleCampTakeoverActivity err:");
+            Log.error(TAG, "handleCampTakeoverActivity err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -1958,7 +1962,7 @@ public class AntOrchard extends ModelTask {
                 }
             }
         } catch (Throwable t) {
-            Log.i(TAG, "queryYebRevenueDetail err:");
+            Log.error(TAG, "queryYebRevenueDetail err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -1997,13 +2001,14 @@ public class AntOrchard extends ModelTask {
 
                 } else {
                     Log.record("砸金蛋失败: " + jo.optString("resultDesc", "未知错误"));
+                    Log.error("砸金蛋失败: " + jo.optString("resultDesc", "未知错误"));
                 }
 
                 // 每次砸蛋后等待一下
                 TimeUtil.sleep(500);
             }
         } catch (Throwable t) {
-            Log.i(TAG, "smashedGoldenEgg err:");
+            Log.error(TAG, "smashedGoldenEgg err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -2018,12 +2023,14 @@ public class AntOrchard extends ModelTask {
 
             if (!jo.optBoolean("success", false)) {
                 Log.record("领取回访奖励失败: " + response);
+                Log.error("领取回访奖励失败: " + response);
                 return;
             }
 
             JSONArray awardList = jo.optJSONArray("orchardVisitAwardList");
             if (awardList == null || awardList.length() == 0) {
                 Log.record("领取回访奖励失败: 无奖励，可能已领取过");
+                Log.error("领取回访奖励失败: 无奖励，可能已领取过");
                 Status.flagToday("orchardWidgetDailyAward", userId);
                 return;
             }
@@ -2041,7 +2048,7 @@ public class AntOrchard extends ModelTask {
             }
             Status.flagToday("orchardWidgetDailyAward", userId);
         } catch (Throwable t) {
-            Log.i(TAG, "receiveOrchardVisitAward err:");
+            Log.error(TAG, "receiveOrchardVisitAward err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -2057,6 +2064,7 @@ public class AntOrchard extends ModelTask {
 
             if (!MessageUtil.checkResultCode(TAG, root)) {
                 Log.record("orchardSyncIndex 查询失败: " + response);
+                Log.error("orchardSyncIndex 查询失败: " + response);
                 return;
             }
 
@@ -2104,6 +2112,7 @@ public class AntOrchard extends ModelTask {
                 } else {
                     String desc = joo.optString("desc", "未知错误");
                     Log.record("芭芭农场 限时任务 错误：" + desc);
+                    Log.error("芭芭农场 限时任务 错误：" + desc);
                 }
                 return;
             }
@@ -2153,6 +2162,7 @@ public class AntOrchard extends ModelTask {
                                 JSONObject resultJson = new JSONObject(spreadResultStr);
                                 if (!MessageUtil.checkResultCode(TAG, resultJson)) {
                                     Log.record("芭芭农场 orchardSpreadManure 错误：" + resultJson.optString("resultDesc"));
+                                    Log.error("芭芭农场 orchardSpreadManure 错误：" + resultJson.optString("resultDesc"));
                                     return;
                                 }
                             }
@@ -2167,6 +2177,7 @@ public class AntOrchard extends ModelTask {
                             Log.record("游戏任务触发成功 → 子任务应当自动完成");
                         } else {
                             Log.record("游戏任务触发失败，返回: " + r);
+                            Log.error("游戏任务触发失败，返回: " + r);
                         }
                         break;
 
@@ -2186,6 +2197,7 @@ public class AntOrchard extends ModelTask {
                             Log.record("广告任务触发成功");
                         } else {
                             Log.record("广告任务触发失败: " + finishResult);
+                            Log.error("广告任务触发失败: " + finishResult);
                         }
                         break;
 
@@ -2195,7 +2207,7 @@ public class AntOrchard extends ModelTask {
                 }
             }
         } catch (Throwable t) {
-            Log.i(TAG, "limitedTimeChallenge err:");
+            Log.error(TAG, "limitedTimeChallenge err:");
             Log.printStackTrace(TAG, t);
         }
     }

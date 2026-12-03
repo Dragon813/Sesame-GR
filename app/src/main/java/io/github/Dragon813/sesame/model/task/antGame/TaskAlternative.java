@@ -546,7 +546,7 @@ public final class TaskAlternative {
             try {
                 tasks = fetch.get();
             } catch (Throwable t) {
-                Log.i("游戏任务🔄回查异常: " + t.getMessage());
+                Log.error("游戏任务🔄回查异常: " + t.getMessage());
                 return;
             }
             if (tasks == null) {
@@ -581,7 +581,7 @@ public final class TaskAlternative {
                         it.remove();
                     }
                 } catch (Throwable t) {
-                    Log.i("游戏任务🔄回查领奖异常: " + t.getMessage());
+                    Log.error("游戏任务🔄回查领奖异常: " + t.getMessage());
                 }
             }
         }
@@ -610,14 +610,14 @@ public final class TaskAlternative {
             }
             String appId = urlParam(task.targetUrl, "appId");
             if (appId.isEmpty()) {
-                Log.i("游戏任务⏭️[" + task.name() + "]#跳转链接无 appId，无法模拟完成");
+                Log.error("游戏任务⏭️[" + task.name() + "]#跳转链接无 appId，无法模拟完成");
                 return false;
             }
             if (task.beforeGameLink != null && !isThirdPartyJumpTask(task)) {
                 try {
                     task.beforeGameLink.run();
                 } catch (Throwable t) {
-                    Log.i(TAG, "游戏任务🔗前置伪申报异常[" + task.name() + "]");
+                    Log.error(TAG, "游戏任务🔗前置伪申报异常[" + task.name() + "]");
                     Log.printStackTrace(TAG, t);
                 }
             }
@@ -778,7 +778,7 @@ public final class TaskAlternative {
                     vendorOk = okGc > 0;
                 }
             }
-            Log.i("游戏任务🔗链接模拟[" + task.name() + "]来源["
+            Log.error("游戏任务🔗链接模拟[" + task.name() + "]来源["
                     + MessageUtil.getTaskListName(task.listTitle) + "]#appId=" + appId + " 提交数据"
                     + " | queryGameComponent: [" + query + "] => " + componentResp
                     + " | submitUserAction: " + submit[0] + " => " + submit[1]
@@ -797,7 +797,7 @@ public final class TaskAlternative {
             //进一次就计 1 次：推满、没进度可推、厂商未适配不能上报，都算一次执行
             return true;
         } catch (Throwable t) {
-            Log.i(TAG, "completeByLink err:");
+            Log.error(TAG, "completeByLink err:");
             Log.printStackTrace(TAG, t);
             return false;
         }
@@ -887,7 +887,7 @@ public final class TaskAlternative {
                         + jo.optString("desc") + ")");
             }
         } catch (Throwable t) {
-            Log.i(TAG, "drawGameCenterAward err: " + t.getMessage());
+            Log.error(TAG, "drawGameCenterAward err: " + t.getMessage());
         }
     }
 
@@ -947,7 +947,7 @@ public final class TaskAlternative {
                         "[" + prize + "]");
             }
         } catch (Throwable t) {
-            Log.i(TAG, "queryHomePage err: " + t.getMessage());
+            Log.error(TAG, "queryHomePage err: " + t.getMessage());
         }
     }
 
@@ -995,7 +995,7 @@ public final class TaskAlternative {
                 enterGameOnly(appId, chInfo, sceneId);
             }
         } catch (Throwable t) {
-            Log.i(TAG, "queryRecommendGames err: " + t.getMessage());
+            Log.error(TAG, "queryRecommendGames err: " + t.getMessage());
         }
     }
 
@@ -1023,7 +1023,7 @@ public final class TaskAlternative {
             MessageUtil.logByTaskList(listTitle, "游戏任务▶️频道浮动球[" + appId + "]#trafficDriverId=" + trafficDriverId
                     + "，响应=" + response);
         } catch (Throwable t) {
-            Log.i(TAG, "channeltask.floatingball err: " + t.getMessage());
+            Log.error(TAG, "channeltask.floatingball err: " + t.getMessage());
         }
     }
 
@@ -1040,7 +1040,7 @@ public final class TaskAlternative {
             TimeUtil.sleep(300);
             submitEnterAndFirstFrame(appId, chInfo, sceneId);
         } catch (Throwable t) {
-            Log.i(TAG, "enterGameOnly err: " + t.getMessage());
+            Log.error(TAG, "enterGameOnly err: " + t.getMessage());
         }
     }
 
@@ -1181,7 +1181,7 @@ public final class TaskAlternative {
             Log.i("跳转任务↗️[" + task.name() + "]#sceneCode=" + sceneCode + " 未取到 userToken，改用链接 token");
             return finishByTaobaoLife(task);
         } catch (Throwable t) {
-            Log.i(TAG, "completeThirdPartyJump err:");
+            Log.error(TAG, "completeThirdPartyJump err:");
             Log.printStackTrace(TAG, t);
             return false;
         }
@@ -1225,7 +1225,7 @@ public final class TaskAlternative {
             taskType = externalTaskParam(task.targetUrl, "iepTaskType");
         }
         if (userToken.isEmpty() || sceneCode.isEmpty() || taskType.isEmpty()) {
-            Log.i("跳转任务↗️[" + task.name() + "]#链接缺少 userToken/sceneCode/taskType，无法模拟第三方跳转");
+            Log.error("跳转任务↗️[" + task.name() + "]#链接缺少 userToken/sceneCode/taskType，无法模拟第三方跳转");
             return false;
         }
         JSONObject bizParam = new JSONObject();
@@ -1496,7 +1496,7 @@ public final class TaskAlternative {
                 Log.i("游戏任务🎁组件领奖[" + appId + "]#已发起=" + claimed);
             }
         } catch (Throwable t) {
-            Log.i(TAG, "receiveComponentPrizes err: " + t.getMessage());
+            Log.error(TAG, "receiveComponentPrizes err: " + t.getMessage());
         }
     }
 

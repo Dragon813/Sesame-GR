@@ -35,7 +35,7 @@ import io.github.Dragon813.sesame.util.Log;
  *
  * 1. 列表入口 a(BaseAccountManagerActivity, List)：按字段组清空待删除集合并写入完整列表，setResult(null)；
  * 2. processAccountList(List)：清空 mNeedDeleteAccountList 并重写 queryAccountList，setResult(null)；
- * 3. getCount：读取 d / c / queryAccountList，取不到列表时返回 0；
+ * 3. getCount：读取 d / c / queryAccountList，取不到列表时保留原方法；
  * 4. deleteMoreUserInfo：整方法置空；
  * 5. queryAccountList 查询入口与 V2 d() 作为额外保护保留。
  *
@@ -108,6 +108,9 @@ public final class AccountLimitHook {
     private static boolean installed;
     private static boolean sAdapterHookInstalled;
     private static volatile List<Class<?>> sCountClasses;
+    /** 同一适配器类的原方法回退只记录一次，避免 getCount 刷屏。 */
+    private static final Set<String> sOriginalFallbackLogs =
+            Collections.synchronizedSet(new HashSet<String>());
 
     private AccountLimitHook() {
     }
@@ -117,11 +120,14 @@ public final class AccountLimitHook {
             return;
         }
         installed = true;
+        Log.i(TAG, "[AccountCompat] event=install_begin hostVersion=" + hostVersion());
         hookBaseActivity(classLoader);
         hookCountClasses(classLoader);
         hookV2Activity(classLoader);
         hookListAdapter(classLoader);
         hookPageDiagnostics(classLoader);
+        Log.i(TAG, "[AccountCompat] event=install_end status=completed hostVersion="
+                + hostVersion());
     }
 
     private static void hookBaseActivity(ClassLoader classLoader) {
@@ -129,9 +135,8 @@ public final class AccountLimitHook {
             Class<?> activityClass = XposedHelpers.findClass(BASE_ACTIVITY, classLoader);
             int[] counts = hookAccountListMethods(activityClass);
             int queryCount = hookQueryAccountList(activityClass);
-            Log.i(TAG, "BaseAccountManagerActivity 列表 Hook: " + counts[0]
-                    + ", processAccountList: " + counts[1]
-                    + ", queryAccountList: " + queryCount);
+            Log.i(TAG, "[AccountCompat] event=class_hook target=base list=" + counts[0]
+                    + " processAccountList=" + counts[1] + " queryAccountList=" + queryCount);
             if (counts[0] == 0 && counts[1] == 0 && queryCount == 0) {
                 dumpClassStructure(activityClass);
             }
@@ -156,8 +161,8 @@ public final class AccountLimitHook {
             }
             int queryCount = hookQueryAccountList(clazz);
             hookDeleteMoreUserInfo(clazz);
-            Log.i(TAG, clazz.getName() + " getCount Hook: " + count
-                    + ", queryAccountList: " + queryCount);
+            Log.i(TAG, "[AccountCompat] event=class_hook target=count class="
+                    + clazz.getName() + " getCount=" + count + " queryAccountList=" + queryCount);
         }
     }
 
@@ -364,9 +369,8 @@ public final class AccountLimitHook {
             Class<?> activityClass = XposedHelpers.findClass(V2_ACTIVITY, classLoader);
             int[] counts = hookAccountListMethods(activityClass);
             int queryCount = hookQueryAccountList(activityClass);
-            Log.i(TAG, "AccountManagerV2Activity 列表 Hook: " + counts[0]
-                    + ", processAccountList: " + counts[1]
-                    + ", queryAccountList: " + queryCount);
+            Log.i(TAG, "[AccountCompat] event=class_hook target=v2 list=" + counts[0]
+                    + " processAccountList=" + counts[1] + " queryAccountList=" + queryCount);
             if (counts[0] == 0 && counts[1] == 0 && queryCount == 0) {
                 dumpClassStructure(activityClass);
             }
@@ -413,14 +417,15 @@ public final class AccountLimitHook {
                     }
                 });
                 hooked++;
-                Log.i(TAG, "适配器定位入口已挂载: " + clazz.getName() + ".setAdapter");
+                Log.i(TAG, "[AccountCompat] event=adapter_hook result=matched class="
+                        + clazz.getName() + ".setAdapter");
             } catch (NoSuchMethodException ignored) {
                 // 该类未声明 setAdapter，继续尝试下一个。
             } catch (Throwable t) {
                 Log.printStackTrace(TAG + "#挂载 setAdapter 失败: " + className, t);
             }
         }
-        Log.i(TAG, "账号适配器运行时定位 Hook: " + hooked);
+        Log.i(TAG, "[AccountCompat] event=adapter_hook result=completed count=" + hooked);
     }
 
     /** 仅处理账号管理页的适配器，避免影响宿主其他 ListView。 */
@@ -462,10 +467,13 @@ public final class AccountLimitHook {
         List<?> full = sLastFullList;
         if (full == null || full.isEmpty()
                 || System.currentTimeMillis() - sLastFullListTime > 60_000L) {
+            Log.i(TAG, "[AccountCompat] event=adapter_skip reason=no_fresh_full_list class="
+                    + adapter.getClass().getName());
             return;
         }
         Field field = findAdapterListField(adapter);
         Object value = field != null ? readFieldValue(adapter, field) : null;
+        int previousCount = value instanceof List ? ((List<?>) value).size() : -1;
         boolean replaced = false;
         if (field != null) {
             if (value instanceof List && ((List<?>) value).size() >= full.size()) {
@@ -476,10 +484,12 @@ public final class AccountLimitHook {
             }
         }
         hookAdapterGetCount(adapter, field);
-        Log.i(TAG, "账号适配器已接管: " + adapter.getClass().getName()
-                + "，列表字段: " + (field == null ? "未找到"
-                : field.getName() + ":" + field.getType().getSimpleName())
-                + "，替换: " + replaced + "，完整数量: " + full.size());
+        Log.i(TAG, "[AccountCompat] event=adapter_attach class="
+                + adapter.getClass().getName()
+                + " field=" + (field == null ? "none" : field.getName())
+                + " previousCount=" + previousCount + " fullCount=" + full.size()
+                + " replaced=" + replaced
+                + " action=" + (field == null ? "original" : "hook_getCount"));
         if (replaced) {
             try {
                 XposedHelpers.callMethod(adapter, "notifyDataSetChanged");
@@ -576,6 +586,8 @@ public final class AccountLimitHook {
                         }
                         if (accounts != null) {
                             param.setResult(accounts.size());
+                        } else {
+                            logOriginalMethodOnce(param.thisObject, "adapter_list_not_found");
                         }
                     }
                 });
@@ -766,7 +778,7 @@ public final class AccountLimitHook {
         return count;
     }
 
-    /** 取不到列表时返回 0。 */
+    /** 仅识别到账号列表时接管；识别失败走原方法，避免账号页空白。 */
     private static void hookGetCount(Method method) {
         XpCompatEngine.hookMethod(method, new XC_MethodHook() {
             @Override
@@ -775,7 +787,11 @@ public final class AccountLimitHook {
                     return;
                 }
                 List<?> accounts = findAccountList(param.thisObject);
-                param.setResult(accounts != null ? accounts.size() : 0);
+                if (accounts != null) {
+                    param.setResult(accounts.size());
+                } else {
+                    logOriginalMethodOnce(param.thisObject, "list_not_found");
+                }
             }
         });
     }
@@ -839,8 +855,8 @@ public final class AccountLimitHook {
                 Log.printStackTrace(TAG + "#写入账号列表失败: " + pair[1], t);
                 return null;
             }
-            Log.i(TAG, "应用字段组 " + pair[0] + "/" + pair[1]
-                    + "，数量: " + fullList.size());
+            Log.i(TAG, "[AccountCompat] event=field_match result=matched pending="
+                    + pair[0] + " current=" + pair[1] + " count=" + fullList.size());
             sLastFullList = fullList;
             sLastFullListTime = System.currentTimeMillis();
             // 适配器可能先于列表入口创建，捕获到完整列表后回填一次。
@@ -850,7 +866,8 @@ public final class AccountLimitHook {
             }
             return fullList;
         }
-        Log.i(TAG, "未匹配到账号字段组，保留原流程");
+        Log.i(TAG, "[AccountCompat] event=field_match result=unmatched action=original class="
+                + target.getClass().getName() + " fields=" + describeListFields(target.getClass()));
         return null;
     }
 
@@ -916,6 +933,28 @@ public final class AccountLimitHook {
             }
         }
         return null;
+    }
+
+    private static void logOriginalMethodOnce(Object target, String reason) {
+        if (target == null) {
+            return;
+        }
+        String className = target.getClass().getName();
+        if (sOriginalFallbackLogs.add(className + '#' + reason)) {
+            Log.i(TAG, "[AccountCompat] event=original_method reason=" + reason
+                    + " action=original class=" + className);
+        }
+    }
+
+    private static String hostVersion() {
+        try {
+            if (ApplicationHook.getAlipayVersion() != null) {
+                return ApplicationHook.getAlipayVersion().getVersionString();
+            }
+        } catch (Throwable ignored) {
+            // 版本读取失败不阻断 Hook 安装。
+        }
+        return "unknown";
     }
 
     private static Class<?> findClassQuietly(String className, ClassLoader classLoader) {

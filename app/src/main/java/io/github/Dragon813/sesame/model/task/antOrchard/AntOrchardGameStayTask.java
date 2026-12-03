@@ -56,7 +56,7 @@ public final class AntOrchardGameStayTask {
                 Log.i(TAG, "本次扫描的所有任务均已在之前完成");
             }
         } catch (Throwable t) {
-            Log.i(TAG, "execute err:");
+            Log.error(TAG, "execute err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -92,7 +92,7 @@ public final class AntOrchardGameStayTask {
                 }
             }
         } catch (Throwable t) {
-            Log.i(TAG, "scanIndexFeeds err:");
+            Log.error(TAG, "scanIndexFeeds err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -122,7 +122,7 @@ public final class AntOrchardGameStayTask {
                         bizInfo == null ? 60 : bizInfo.optInt("floatBallDuration", 60));
             }
         } catch (Throwable t) {
-            Log.i(TAG, "scanIndexDelivery err:");
+            Log.error(TAG, "scanIndexDelivery err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -199,6 +199,7 @@ public final class AntOrchardGameStayTask {
             JSONObject finishJo = new JSONObject(finishResponse);
             if (!finishJo.optBoolean("success") && !"100000000".equals(finishJo.optString("code"))) {
                 Log.record(TAG + "[" + taskInfo.name + "]任务结项失败: " + finishJo.optString("desc"));
+                Log.error(TAG + "[" + taskInfo.name + "]任务结项失败: " + finishJo.optString("desc"));
                 return -1;
             }
             JSONObject awardVo = finishJo.optJSONObject("finishAwardResultVO");
@@ -206,7 +207,7 @@ public final class AntOrchardGameStayTask {
             Log.farm(TAG + "完成[" + taskInfo.name + "]任务获得肥料" + manure + "g");
             return manure;
         } catch (Throwable t) {
-            Log.i(TAG, "[" + taskInfo.name + "]执行异常:");
+            Log.error(TAG, "[" + taskInfo.name + "]执行异常:");
             Log.printStackTrace(TAG, t);
             return -1;
         }
@@ -222,7 +223,7 @@ public final class AntOrchardGameStayTask {
             body.put("source", "gameFramework");
             requestString("com.alipay.gamecenteruprod.biz.rpc.v3.submitUserAction", "[" + body + "]");
         } catch (Throwable t) {
-            Log.i(TAG, "submitUserAction err:");
+            Log.error(TAG, "submitUserAction err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -237,7 +238,7 @@ public final class AntOrchardGameStayTask {
             body.put("statisticTag", "");
             requestString("com.alipay.gamecenteruprod.biz.rpc.v3.submitUserPlayDurationAction", "[" + body + "]");
         } catch (Throwable t) {
-            Log.i(TAG, "submitDuration err:");
+            Log.error(TAG, "submitDuration err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -269,7 +270,7 @@ public final class AntOrchardGameStayTask {
             body.put("source", source);
             requestString("com.alipay.gameevent.biz.rpc.submitEvent", "[" + body + "]");
         } catch (Throwable t) {
-            Log.i(TAG, "submitEvent err:");
+            Log.error(TAG, "submitEvent err:");
             Log.printStackTrace(TAG, t);
         }
     }

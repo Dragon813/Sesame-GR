@@ -237,7 +237,7 @@ public class ConfigV2 {
             if (configV2File != null && restoreFromBackup(userId, configV2File, userName)) {
                 Log.record("配置损坏恢复♻️已从备份恢复: " + userName);
             } else {
-                Log.i(TAG, "重置配置: " + userName);
+                Log.error(TAG, "重置配置: " + userName);
                 Log.system(TAG, "重置配置: " + userName);
                 INSTANCE.setModelFieldsMap(null);
                 unload();
@@ -301,7 +301,7 @@ public class ConfigV2 {
                 } catch (Throwable parseError) {
                     // 最新备份也损坏：删掉它让下次循环取到上一份备份
                     Log.printStackTrace(TAG, parseError);
-                    Log.i(TAG, "备份损坏，尝试上一份: " + backupFile.getName());
+                    Log.error(TAG, "备份损坏，尝试上一份: " + backupFile.getName());
                     backupFile.delete();
                 }
             }

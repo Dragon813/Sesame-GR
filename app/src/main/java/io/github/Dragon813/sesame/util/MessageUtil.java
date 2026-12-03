@@ -44,7 +44,7 @@ public class MessageUtil {
         try {
             return new JSONObject(str);
         } catch (Throwable t) {
-            Log.i(TAG, "newJSONObject err:");
+            Log.error(TAG, "newJSONObject err:");
             Log.printStackTrace(TAG, t);
         }
         return null;
@@ -54,9 +54,9 @@ public class MessageUtil {
         try {
             String errMsg = tag + " error:";
             Log.record(errMsg + jo.getString(errorMessageField));
-            Log.i(jo.getString(errorMessageField), jo.toString());
+            Log.error(jo.getString(errorMessageField), jo.toString());
         } catch (Throwable t) {
-            Log.i(TAG, "printErrorMessage err:");
+            Log.error(TAG, "printErrorMessage err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -79,7 +79,7 @@ public class MessageUtil {
             }
             return true;
         } catch (Throwable t) {
-            Log.i(TAG, "checkMemo err:");
+            Log.error(TAG, "checkMemo err:");
             Log.printStackTrace(TAG, t);
         }
         return false;
@@ -114,7 +114,7 @@ public class MessageUtil {
             Log.i(tag, jo.toString());
             return false;
         } catch (Throwable t) {
-            Log.i(TAG, "checkResultCode err:");
+            Log.error(TAG, "checkResultCode err:");
             Log.printStackTrace(TAG, t);
         }
         return false;
@@ -135,7 +135,7 @@ public class MessageUtil {
             }
             return true;
         } catch (Throwable t) {
-            Log.i(TAG, "checkResultCodeString err:");
+            Log.error(TAG, "checkResultCodeString err:");
             Log.printStackTrace(TAG, t);
         }
         return false;
@@ -154,7 +154,7 @@ public class MessageUtil {
             }
             return true;
         } catch (Throwable t) {
-            Log.i(TAG, "checkResultCodeInteger err:");
+            Log.error(TAG, "checkResultCodeInteger err:");
             Log.printStackTrace(TAG, t);
         }
         return false;
@@ -184,7 +184,7 @@ public class MessageUtil {
             }
             return true;
         } catch (Throwable t) {
-            Log.i(TAG, "checkSuccess err:");
+            Log.error(TAG, "checkSuccess err:");
             Log.printStackTrace(TAG, t);
         }
         return false;
@@ -441,7 +441,7 @@ public class MessageUtil {
 
             }
         } catch (Throwable t) {
-            Log.i(TAG, "checkSuccess err:");
+            Log.error(TAG, "checkSuccess err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -452,6 +452,7 @@ public class MessageUtil {
         SelectModelField TaskSelectModelField = (SelectModelField) TaskModelFields.get(listTitle);
         if (TaskSelectModelField == null) {
             Log.record("添加" + TaskListName + "黑名单失败：" + taskTitle);
+            Log.error("添加" + TaskListName + "黑名单失败：" + taskTitle);
             return;
         }
         if (!TaskSelectModelField.contains(taskTitle)) {
@@ -461,6 +462,7 @@ public class MessageUtil {
             Log.record("自动拉黑🏴在[" + TaskListName + "]中添加[" + taskTitle + "]黑名单:" + TaskSelectModelField.getValue());
         } else {
             Log.record("添加" + TaskListName + "黑名单失败：" + taskTitle);
+            Log.error("添加" + TaskListName + "黑名单失败：" + taskTitle);
         }
     }
 

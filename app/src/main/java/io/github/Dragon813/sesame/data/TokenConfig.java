@@ -177,7 +177,7 @@ public class TokenConfig {
             }
         } catch (Throwable t) {
             Log.printStackTrace(TAG, t);
-            Log.i(TAG, "重置Token配置");
+            Log.error(TAG, "重置Token配置");
             Log.system(TAG, "重置Token配置");
             try {
                 unload();

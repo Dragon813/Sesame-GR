@@ -145,7 +145,7 @@ public class ParcelJourney extends ModelTask {
             RuntimeInfo.getInstance().put(INFO_KEY, info);
             Log.info(info);
         } catch (Throwable t) {
-            Log.i(TAG + " 包裹游历执行异常:" + t);
+            Log.error(TAG + " 包裹游历执行异常:" + t);
         }
     }
 
@@ -192,7 +192,7 @@ public class ParcelJourney extends ModelTask {
             Log.other("包裹游历📦[一键领包裹奖励]" + (round > 1 ? "(第" + round + "次补领)" : "") + "#成功");
             return true;
         }
-        Log.i("包裹游历📦[一键领包裹奖励]#未成功:" + response.optString("errorCode") + response.optString("msg"));
+        Log.error("包裹游历📦[一键领包裹奖励]#未成功:" + response.optString("errorCode") + response.optString("msg"));
         return false;
     }
 
@@ -233,7 +233,7 @@ public class ParcelJourney extends ModelTask {
     private boolean doPromoTasks() {
         JSONObject response = rpc(RPC_LIST, json("consultAccessFlag", true, "taskCenInfo", TASK_CEN_INFO));
         if (response == null || !response.optBoolean("success")) {
-            Log.i("包裹游历📦[攒芝麻粒]任务列表查询失败");
+            Log.error("包裹游历📦[攒芝麻粒]任务列表查询失败");
             return false;
         }
         listQueryOk = true;
@@ -330,7 +330,7 @@ public class ParcelJourney extends ModelTask {
         if (raw.length() > 400) {
             raw = raw.substring(0, 400);
         }
-        Log.i("包裹游历📦[攒芝麻粒]" + appletId + " " + stageCode + " 失败:" + status + subMsg + " 响应=" + raw);
+        Log.error("包裹游历📦[攒芝麻粒]" + appletId + " " + stageCode + " 失败:" + status + subMsg + " 响应=" + raw);
         return false;
     }
 
@@ -410,7 +410,7 @@ public class ParcelJourney extends ModelTask {
         try {
             return new JSONObject(ApplicationHook.requestString(method, new JSONArray().put(requestData).toString()));
         } catch (Throwable t) {
-            Log.i(TAG + " RPC异常 " + method + ":" + t);
+            Log.error(TAG + " RPC异常 " + method + ":" + t);
             try {
                 return new JSONObject("{\"success\":false}");
             } catch (JSONException ignored) {

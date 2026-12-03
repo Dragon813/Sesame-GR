@@ -431,16 +431,22 @@ public class NewSettingsActivity extends BaseActivity {
             awaitConfig();
             awaitLists();
             String cacheKey = modelCode + "\u0000" + fieldCode;
-            String cached = fieldJsonCache.get(cacheKey);
-            if (cached != null) {
-                return cached;
+            // 账号列表会被支付宝进程异步更新，不能复用本页面之前缓存的空列表。
+            boolean useCache = !"accountSwitchAccounts".equals(fieldCode);
+            if (useCache) {
+                String cached = fieldJsonCache.get(cacheKey);
+                if (cached != null) {
+                    return cached;
+                }
             }
             ModelConfig modelConfig = ModelTask.getModelConfigMap().get(modelCode);
             if (modelConfig != null) {
                 ModelField<?> modelField = modelConfig.getModelField(fieldCode);
                 if (modelField != null) {
                     String json = JsonUtil.toJsonString(ModelFieldInfoDto.toInfoDto(modelField));
-                    fieldJsonCache.put(cacheKey, json);
+                    if (useCache) {
+                        fieldJsonCache.put(cacheKey, json);
+                    }
                     return json;
                 }
             }

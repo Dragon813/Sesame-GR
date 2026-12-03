@@ -9,6 +9,7 @@ import io.github.Dragon813.sesame.data.RuntimeInfo;
 import io.github.Dragon813.sesame.model.base.TaskCommon;
 import io.github.Dragon813.sesame.util.Log;
 import io.github.Dragon813.sesame.util.RandomUtil;
+import io.github.Dragon813.sesame.util.Statistics;
 import io.github.Dragon813.sesame.util.StringUtil;
 
 public class AntBookRead extends ModelTask {
@@ -47,7 +48,7 @@ public class AntBookRead extends ModelTask {
             queryTask();
             queryTreasureBox();
         } catch (Throwable t) {
-            Log.i(TAG, "start.run err:");
+            Log.error(TAG, "start.run err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -73,6 +74,7 @@ public class AntBookRead extends ModelTask {
                         if (jo.optBoolean("success")) {
                             String nextChapterId = jo.getJSONObject("data").getString("nextChapterId");
                             String name = jo.getJSONObject("data").getJSONObject("readerHomePageVO").getString("name");
+                            int lastEnergy = 0;
                             for (int i = 0; i < 17; i++) {
                                 int energy = 0;
                                 jo = new JSONObject(AntBookReadRpcCall.syncUserReadInfo(bookId, nextChapterId));
@@ -84,6 +86,10 @@ public class AntBookRead extends ModelTask {
                                             energy = Integer.parseInt(StringUtil.getSubString(tips, "已得", "g"));
                                         }
                                         Log.forest("阅读书籍📚[" + name + "]#累计能量" + energy + "g");
+                                        if (energy > lastEnergy) {
+                                            Statistics.addData(Statistics.DataType.COLLECTED, energy - lastEnergy);
+                                            lastEnergy = energy;
+                                        }
                                     }
                                 }
                                 if (energy >= 150) {
@@ -100,7 +106,7 @@ public class AntBookRead extends ModelTask {
                 Log.i(s);
             }
         } catch (Throwable t) {
-            Log.i(TAG, "queryTaskCenterPage err:");
+            Log.error(TAG, "queryTaskCenterPage err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -161,7 +167,7 @@ public class AntBookRead extends ModelTask {
                 Log.i(s);
             }
         } catch (Throwable t) {
-            Log.i(TAG, "queryTask err:");
+            Log.error(TAG, "queryTask err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -175,7 +181,7 @@ public class AntBookRead extends ModelTask {
                 Log.other("阅读任务📖[" + name + "]#" + coinNum);
             }
         } catch (Throwable t) {
-            Log.i(TAG, "collectTaskPrize err:");
+            Log.error(TAG, "collectTaskPrize err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -188,7 +194,7 @@ public class AntBookRead extends ModelTask {
 
             }
         } catch (Throwable t) {
-            Log.i(TAG, "taskFinish err:");
+            Log.error(TAG, "taskFinish err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -211,7 +217,7 @@ public class AntBookRead extends ModelTask {
                 }
             }
         } catch (Throwable t) {
-            Log.i(TAG, "queryTreasureBox err:");
+            Log.error(TAG, "queryTreasureBox err:");
             Log.printStackTrace(TAG, t);
         }
     }

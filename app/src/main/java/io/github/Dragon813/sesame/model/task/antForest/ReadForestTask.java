@@ -15,6 +15,7 @@ import io.github.Dragon813.sesame.hook.AlipayMiniMarkHelper;
 import io.github.Dragon813.sesame.hook.ApplicationHook;
 import io.github.Dragon813.sesame.hook.AuthCodeHelper;
 import io.github.Dragon813.sesame.util.Log;
+import io.github.Dragon813.sesame.util.Statistics;
 import io.github.Dragon813.sesame.util.Status;
 import io.github.Dragon813.sesame.util.TimeUtil;
 import io.github.Dragon813.sesame.util.idMap.UserIdMap;
@@ -41,6 +42,7 @@ public final class ReadForestTask {
             Context context = ApplicationHook.getContext();
             if (context == null) {
                 Log.record(TAG + "未获取到应用上下文，自动阅读任务失败");
+                Log.error(TAG + "未获取到应用上下文，自动阅读任务失败");
                 return;
             }
             if (Status.hasFlagToday(DONE_FLAG)) {
@@ -60,6 +62,7 @@ public final class ReadForestTask {
                 String authCode = AuthCodeHelper.getAuthCode(APP_ID);
                 if (isEmpty(authCode)) {
                     Log.record(TAG + "authCode为空，自动阅读任务失败");
+                    Log.error(TAG + "authCode为空，自动阅读任务失败");
                     return;
                 }
                 if (isEmpty(miniMark)) {
@@ -68,21 +71,25 @@ public final class ReadForestTask {
                 String loginResponse = ReadForestRpcCall.login(authCode, miniMark, VERSION);
                 if (isEmpty(loginResponse)) {
                     Log.record(TAG + "登录失败: 返回为空");
+                    Log.error(TAG + "登录失败: 返回为空");
                     return;
                 }
                 JSONObject loginJo = new JSONObject(loginResponse);
                 if (loginJo.optInt("code") != 2000) {
                     Log.record(TAG + "登录失败: " + loginJo.optString("msg"));
+                    Log.error(TAG + "登录失败: " + loginJo.optString("msg"));
                     return;
                 }
                 JSONObject loginData = loginJo.optJSONObject("data");
                 if (loginData == null) {
                     Log.record(TAG + "登录失败: 缺少token");
+                    Log.error(TAG + "登录失败: 缺少token");
                     return;
                 }
                 token = loginData.optString("token");
                 if (isEmpty(token)) {
                     Log.record(TAG + "登录失败: token为空");
+                    Log.error(TAG + "登录失败: token为空");
                     return;
                 }
                 saveCachedToken(context, token);
@@ -116,7 +123,7 @@ public final class ReadForestTask {
                 }
             }
         } catch (Throwable t) {
-            Log.i(TAG, "execute err:");
+            Log.error(TAG, "execute err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -173,6 +180,7 @@ public final class ReadForestTask {
                 EnergyProgress firstProgress = readEnergyProgress(token, bookId, chapterId);
                 if (!firstProgress.hasData) {
                     Log.record(TAG + "[" + bookName + "]初始进度查询失败,跳过此书");
+                    Log.error(TAG + "[" + bookName + "]初始进度查询失败,跳过此书");
                     return Boolean.FALSE;
                 }
                 if (firstProgress.current >= firstProgress.total) {
@@ -189,6 +197,7 @@ public final class ReadForestTask {
                 int gain = progress.current - lastEnergy;
                 if (gain > 0) {
                     Log.forest(TAG + "[" + bookName + "]进度(" + progress.current + "/"+ progress.total+")获得能量" + gain + "g");
+                    Statistics.addData(Statistics.DataType.COLLECTED, gain);
                     noGainCount = 0;
                 } else {
                     Log.record(TAG+"[" + bookName + "]进度同步: " + progress.current + "/" + progress.total);
@@ -206,8 +215,10 @@ public final class ReadForestTask {
                 // 下次成功查询时 gain=新进度-旧lastEnergy 会自然补记本次已上报时长的能量,避免记录丢失
                 noDataCount++;
                 Log.record(TAG + "[" + bookName + "]进度查询失败,继续阅读下一章(能量累计到下次记录)");
+                Log.error(TAG + "[" + bookName + "]进度查询失败,继续阅读下一章(能量累计到下次记录)");
                 if (noDataCount >= 5) {
                     Log.record(TAG + "[" + bookName + "]连续5章进度查询失败,网络异常,跳过");
+                    Log.error(TAG + "[" + bookName + "]连续5章进度查询失败,网络异常,跳过");
                     return Boolean.FALSE;
                 }
             }

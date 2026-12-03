@@ -14,7 +14,7 @@ public class ThreadUtil {
                 try {
                     thread.join(unit.toMillis(timeout));
                 } catch (InterruptedException e) {
-                    Log.i(TAG, "thread shutdownAndWait err:");
+                    Log.error(TAG, "thread shutdownAndWait err:");
                     Log.printStackTrace(TAG, e);
                 }
             }
@@ -31,7 +31,7 @@ public class ThreadUtil {
         try {
             shutdownAndAwaitTermination(pool, 30, TimeUnit.SECONDS);
         } catch (Exception e) {
-            Log.i(TAG, "thread shutdownAndWait err:");
+            Log.error(TAG, "thread shutdownAndWait err:");
             Log.printStackTrace(TAG, e);
             return false;
         }

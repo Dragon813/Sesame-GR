@@ -217,6 +217,13 @@ public final class AccountSwitchController {
                 return;
             }
             AccountSwitchConfig.Snapshot config = AccountSwitchConfig.read();
+            long now = System.currentTimeMillis();
+            // 账号列表读取与自动切号开关解耦：首次同步失败且列表仍为空时，关闭切号也允许补试。
+            if (config.getAccountSwitchAccounts().isEmpty()
+                    && (processStartAt <= 0 || now - processStartAt >= STARTUP_SYNC_DELAY_MILLIS)
+                    && now - lastAccountSync >= ACCOUNT_SYNC_INTERVAL_MILLIS) {
+                syncAccountsFromHost();
+            }
             if (!config.isAccountSwitchEnabled()) {
                 scheduledSwitchAt = 0;
                 // 开关关闭期间不参与时间点判定，重新开启后也不补触发关闭期间错过的时间点
@@ -231,7 +238,6 @@ public final class AccountSwitchController {
                 }
                 return;
             }
-            long now = System.currentTimeMillis();
             // 定时切号优先：不管当前处于什么状态，到点立即终止任务，20 秒后切到保持账号
             if (checkScheduleTrigger(config, now)) {
                 beginScheduledSwitch(currentHost);
@@ -392,6 +398,7 @@ public final class AccountSwitchController {
             if (StringUtil.isEmpty(currentUid)) {
                 // 读不到当前账号时不能盲目切号，避免切到错误账号或把登录态切丢
                 Log.record("自动切号🔄️ 读取当前登录账号失败，稍后重试");
+                Log.error("自动切号🔄️ 读取当前登录账号失败，稍后重试");
                 nextAttemptAt = System.currentTimeMillis() + FAILED_RETRY_MILLIS;
                 return;
             }
@@ -526,6 +533,7 @@ public final class AccountSwitchController {
                 completed = currentHost.initialize(target.getUid(), true);
                 if (!completed) {
                     Log.record("自动切号🔄️ 切换到最终保持账号后加载账号失败");
+                    Log.error("自动切号🔄️ 切换到最终保持账号后加载账号失败");
                 } else {
                     Log.record("自动切号🔄️ 已切换到最终保持账号 " + label(target) + "，开始执行");
                 }
@@ -537,6 +545,7 @@ public final class AccountSwitchController {
                         + config.getAccountSwitchRoundIntervalMinutes() * 60_000L;
                 if (!sameAccount && !currentHost.initialize(target.getUid(), false)) {
                     Log.record("自动切号🔄️ 切换后加载账号失败");
+                    Log.error("自动切号🔄️ 切换后加载账号失败");
                     return;
                 }
                 completed = true;
@@ -556,6 +565,7 @@ public final class AccountSwitchController {
                 completed = currentHost.initialize(target.getUid(), true);
                 if (!completed) {
                     Log.record("自动切号🔄️ 切换后加载账号失败");
+                    Log.error("自动切号🔄️ 切换后加载账号失败");
                 }
                 Log.record("自动切号🔄️ 已切换到账号: " + label(target));
                 if (currentIsHold) {
@@ -649,6 +659,7 @@ public final class AccountSwitchController {
                 Log.record("自动切号🔄️ 已切换到账号: " + label(targetUid));
             } else {
                 Log.record("自动切号🔄️ 切换后加载账号失败");
+                Log.error("自动切号🔄️ 切换后加载账号失败");
             }
         } catch (Throwable t) {
             Log.printStackTrace(TAG + "#轮次切号失败", t);
@@ -749,6 +760,7 @@ public final class AccountSwitchController {
             String currentUid = AlipayAccountSwitchBridge.currentUid();
             if (StringUtil.isEmpty(currentUid)) {
                 Log.record("自动切号🔄️ 读取当前登录账号失败，取消定时切号");
+                Log.error("自动切号🔄️ 读取当前登录账号失败，取消定时切号");
                 return;
             }
             LinkedHashMap<String, AlipayAccountSwitchBridge.HostAccount> hostMap =
@@ -810,6 +822,7 @@ public final class AccountSwitchController {
                 Log.record("自动切号🔄️ 定时切号完成，已切换到 " + label(targetUid) + " 并开始执行");
             } else {
                 Log.record("自动切号🔄️ 切换后加载账号失败");
+                Log.error("自动切号🔄️ 切换后加载账号失败");
             }
         } catch (Throwable t) {
             Log.printStackTrace(TAG + "#定时切号失败", t);
@@ -832,6 +845,8 @@ public final class AccountSwitchController {
                         scheduledRetryCount++;
                         scheduledSwitchAt = System.currentTimeMillis() + FAILED_RETRY_MILLIS;
                         Log.record("自动切号🔄️ 定时切号失败，60 秒后重试（第 "
+                                + scheduledRetryCount + " 次）");
+                        Log.error("自动切号🔄️ 定时切号失败，60 秒后重试（第 "
                                 + scheduledRetryCount + " 次）");
                     } else if (retryable) {
                         scheduledRetryCount = 0;

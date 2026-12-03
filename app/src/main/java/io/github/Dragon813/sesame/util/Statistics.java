@@ -139,7 +139,7 @@ public class Statistics {
         }
         catch (Throwable t) {
             Log.printStackTrace(TAG, t);
-            Log.i(TAG, "统计文件格式有误，已重置统计文件");
+            Log.error(TAG, "统计文件格式有误，已重置统计文件");
             Log.system(TAG, "统计文件格式有误，已重置统计文件");
             try {
                 JsonUtil.copyMapper().updateValue(INSTANCE, new Statistics());

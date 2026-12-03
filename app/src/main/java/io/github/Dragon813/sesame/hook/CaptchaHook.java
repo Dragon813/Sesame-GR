@@ -78,7 +78,7 @@ public class CaptchaHook {
     public static void updateHooks(boolean enableUI) {
         ClassLoader classLoader = savedClassLoader;
         if (classLoader == null) {
-            Log.i("❌ ClassLoader未初始化，请先调用setupHook()");
+            Log.error("❌ ClassLoader未初始化，请先调用setupHook()");
             return;
         }
         
@@ -131,7 +131,7 @@ public class CaptchaHook {
                     // 获取Dialog实例
                     Dialog dialog = getDialogInstance(dialogObj);
                     if (dialog == null) {
-                        Log.i(TAG + "无法获取Dialog实例，关闭失败");
+                        Log.error(TAG + "无法获取Dialog实例，关闭失败");
                         return;
                     }
                     
@@ -149,7 +149,7 @@ public class CaptchaHook {
                 }
             });
         } catch (Throwable e) {
-            Log.i("❌ Hook CaptchaDialog.show() 失败");
+            Log.error("❌ Hook CaptchaDialog.show() 失败");
             Log.printStackTrace(TAG, e);
             return null;
         }
@@ -168,7 +168,7 @@ public class CaptchaHook {
             dialogField.setAccessible(true);
             return (Dialog) dialogField.get(dialogObj);
         } catch (Exception e) {
-            Log.i("反射获取Dialog实例失败：" + e.getMessage());
+            Log.error("反射获取Dialog实例失败：" + e.getMessage());
             return null;
         }
     }

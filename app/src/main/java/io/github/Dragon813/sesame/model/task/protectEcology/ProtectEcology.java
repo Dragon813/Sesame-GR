@@ -194,7 +194,7 @@ public class ProtectEcology extends ModelTask {
             IconRegistry.saveAndPrefetch();
 
         } catch (Throwable t) {
-            Log.i(TAG, "initForest err:");
+            Log.error(TAG, "initForest err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -223,7 +223,7 @@ public class ProtectEcology extends ModelTask {
             BeachIdMap.save();
             IconRegistry.saveAndPrefetch();
         } catch (Throwable t) {
-            Log.i(TAG, "initOcean err:");
+            Log.error(TAG, "initOcean err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -259,7 +259,7 @@ public class ProtectEcology extends ModelTask {
             IconRegistry.saveAndPrefetch();
             CooperationIdMap.save(userId);
         } catch (Throwable t) {
-            Log.i(TAG, "cooperateWater err:");
+            Log.error(TAG, "cooperateWater err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -288,7 +288,7 @@ public class ProtectEcology extends ModelTask {
                 }
             }
         } catch (Throwable t) {
-            Log.i(TAG, "queryCooperatePlant err:");
+            Log.error(TAG, "queryCooperatePlant err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -304,7 +304,7 @@ public class ProtectEcology extends ModelTask {
             checkForestRestrict(jo.optString("resultDesc"));
             recordCooperateWaterSkip();
         } catch (Throwable t) {
-            Log.i(TAG, "cooperateWater err:");
+            Log.error(TAG, "cooperateWater err:");
             Log.printStackTrace(TAG, t);
         }
         return false;
@@ -338,7 +338,7 @@ public class ProtectEcology extends ModelTask {
                 }
             }
         } catch (Throwable t) {
-            Log.i(TAG, "getEnergySummation err:");
+            Log.error(TAG, "getEnergySummation err:");
             Log.printStackTrace(TAG, t);
         }
         return 0;
@@ -414,7 +414,7 @@ public class ProtectEcology extends ModelTask {
                 return jo.getJSONArray("treeItems");
             }
         } catch (Throwable t) {
-            Log.i(TAG, "queryTreeItemsForExchange err:");
+            Log.error(TAG, "queryTreeItemsForExchange err:");
             Log.printStackTrace(TAG, t);
         }
         return null;
@@ -459,7 +459,7 @@ public class ProtectEcology extends ModelTask {
                 exchangeableTree.canExchange = true;
             }
         } catch (Throwable t) {
-            Log.i(TAG, "queryTreeForExchange err:");
+            Log.error(TAG, "queryTreeForExchange err:");
             Log.printStackTrace(TAG, t);
         }
         return exchangeableTree;
@@ -483,7 +483,7 @@ public class ProtectEcology extends ModelTask {
             Log.forest("生态保护🏕️保护[" + projectName + "]" + str);
             return true;
         } catch (Throwable t) {
-            Log.i(TAG, "exchangeTree err:");
+            Log.error(TAG, "exchangeTree err:");
             Log.printStackTrace(TAG, t);
         }
         return false;
@@ -498,7 +498,7 @@ public class ProtectEcology extends ModelTask {
             jo = jo.getJSONObject("goldAnimalCertVO");
             Log.record("生态保护🏕️点亮[" + jo.getString("name") + "]");
         } catch (Throwable t) {
-            Log.i(TAG, "applyGoldAnimalCert err:");
+            Log.error(TAG, "applyGoldAnimalCert err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -536,7 +536,7 @@ public class ProtectEcology extends ModelTask {
             NewAncientTreeIdMap.save();
             IconRegistry.saveAndPrefetch();
         } catch (Throwable t) {
-            Log.i(TAG, "protectCarbon err:");
+            Log.error(TAG, "protectCarbon err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -591,6 +591,7 @@ public class ProtectEcology extends ModelTask {
             JSONObject jo = new JSONObject(ProtectTreeRpcCall.pkQueryTreeMap(pkSeasonActivityId));
             if (!"SUCCESS".equals(jo.optString("resultCode"))) {
                 Log.record("古树保护🌳PK赛查询古树地图失败: " + jo.optString("resultDesc"));
+                Log.error("古树保护🌳PK赛查询古树地图失败: " + jo.optString("resultDesc"));
                 return;
             }
             JSONObject actionData = jo.optJSONObject("actionData");
@@ -649,13 +650,14 @@ public class ProtectEcology extends ModelTask {
                 JSONObject waterJo = new JSONObject(waterRes);
                 if (!MessageUtil.checkResultCode(TAG, waterJo)) {
                     Log.record("古树保护🌳PK赛[LV" + level + "]浇水失败: " + waterJo.optString("resultDesc"));
+                    Log.error("古树保护🌳PK赛[LV" + level + "]浇水失败: " + waterJo.optString("resultDesc"));
                     continue;
                 }
                 Log.forest("古树保护🌳PK赛领取证书[LV" + level + "·" + treeName + "]消耗能量" + donateNum + "g");
                 TimeUtil.sleep(500);
             }
         } catch (Throwable t) {
-            Log.i(TAG, "protectAncientMinNum err:");
+            Log.error(TAG, "protectAncientMinNum err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -694,7 +696,7 @@ public class ProtectEcology extends ModelTask {
                 carbonCharityActivity("marathonWater", activityId, donateNumber);
             }
         } catch (Throwable t) {
-            Log.i(TAG, "marathonQueryActivity err:");
+            Log.error(TAG, "marathonQueryActivity err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -733,7 +735,7 @@ public class ProtectEcology extends ModelTask {
                 carbonCharityActivity("carbonWater", activityId, donateNumber);
             }
         } catch (Throwable t) {
-            Log.i(TAG, "carbonQueryActivity err:");
+            Log.error(TAG, "carbonQueryActivity err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -753,7 +755,7 @@ public class ProtectEcology extends ModelTask {
             Log.forest("生态保护🏕️助力[" + name + "]#累计[" + energy + "g能量]");
             return true;
         } catch (Throwable t) {
-            Log.i(TAG, "carbonCharityActivity err:");
+            Log.error(TAG, "carbonCharityActivity err:");
             Log.printStackTrace(TAG, t);
         }
         return false;
@@ -770,7 +772,7 @@ public class ProtectEcology extends ModelTask {
                 return jo.getJSONArray("cultivationItemVOList");
             }
         } catch (Throwable t) {
-            Log.i(TAG, "queryCultivationList err:");
+            Log.error(TAG, "queryCultivationList err:");
             Log.printStackTrace(TAG, t);
         }
         return null;
@@ -811,7 +813,7 @@ public class ProtectEcology extends ModelTask {
                     }
                 }
             } catch (Throwable t) {
-                Log.i(TAG, "protectReserveMinNum err:");
+                Log.error(TAG, "protectReserveMinNum err:");
                 Log.printStackTrace(TAG, t);
             }
         }
@@ -843,7 +845,7 @@ public class ProtectEcology extends ModelTask {
                     }
                 }
             } catch (Throwable t) {
-                Log.i(TAG, "protectBeachMinNum err:");
+                Log.error(TAG, "protectBeachMinNum err:");
                 Log.printStackTrace(TAG, t);
             }
         }
@@ -875,7 +877,7 @@ public class ProtectEcology extends ModelTask {
                 }
             }
         } catch (Throwable t) {
-            Log.i(TAG, "protectBeach err:");
+            Log.error(TAG, "protectBeach err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -901,7 +903,7 @@ public class ProtectEcology extends ModelTask {
             Log.forest("保护海洋🏖️申请[" + cultivationName + "]#第" + count + "次");
             return oceanExchangeTree(cultivationCode, projectCode, cultivationName);
         } catch (Throwable t) {
-            Log.i(TAG, "queryCultivationDetail err:");
+            Log.error(TAG, "queryCultivationDetail err:");
             Log.printStackTrace(TAG, t);
         }
         return false;
@@ -925,7 +927,7 @@ public class ProtectEcology extends ModelTask {
             Log.forest("保护海洋🏖️保护[" + cultivationName + "]#获得[" + award + "]");
             return true;
         } catch (Throwable t) {
-            Log.i(TAG, "oceanExchangeTree err:");
+            Log.error(TAG, "oceanExchangeTree err:");
             Log.printStackTrace(TAG, t);
         }
         return false;

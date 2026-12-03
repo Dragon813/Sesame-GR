@@ -114,6 +114,7 @@ public class AnswerAI extends Model {
         if (doubleCheckAnswer != null && !Objects.equals(answerStr, doubleCheckAnswer)) {
             answerStr = doubleCheckAnswer;
             Log.record("检测即将提交错误的回答，已自动纠正!新回答:" + answerStr);
+            Log.error("检测即将提交错误的回答，已自动纠正!新回答:" + answerStr);
         }
         return answerStr;
     }

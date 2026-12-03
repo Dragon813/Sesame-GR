@@ -103,7 +103,7 @@ public class BaseTaskRpcCall {
                 Log.other(name + "[" + JsonUtil.getValueByPath(taskDetail, "taskExtProps.TASK_MORPHO_DETAIL.title") + "]任务完成");
             }
         } catch (Throwable th) {
-            Log.i(tag, "doTask err:");
+            Log.error(tag, "doTask err:");
             Log.printStackTrace(tag, th);
         }
     }

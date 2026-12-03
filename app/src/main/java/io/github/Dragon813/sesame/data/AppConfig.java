@@ -65,7 +65,7 @@ public class AppConfig {
             }
         } catch (Throwable t) {
             Log.printStackTrace(TAG, t);
-            Log.i(TAG, "重置APP配置");
+            Log.error(TAG, "重置APP配置");
             Log.system(TAG, "重置APP配置");
             try {
                 unload();

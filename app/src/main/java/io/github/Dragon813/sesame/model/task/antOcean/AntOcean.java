@@ -149,7 +149,7 @@ public class AntOcean extends ModelTask {
             }
 
         } catch (Throwable t) {
-            Log.i(TAG, "AntOcean.start.run err:");
+            Log.error(TAG, "AntOcean.start.run err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -166,7 +166,7 @@ public class AntOcean extends ModelTask {
                 return true;
             }
         } catch (Throwable t) {
-            Log.i(TAG, "queryOceanStatus err:");
+            Log.error(TAG, "queryOceanStatus err:");
             Log.printStackTrace(TAG, t);
         }
         return false;
@@ -234,6 +234,7 @@ public class AntOcean extends ModelTask {
                         Log.record("黑白名单🈲海洋普通任务自动设置: " + AntOceanAntiepTaskList.getValue());
                     } else {
                         Log.record("神奇海洋普通任务黑白名单设置失败");
+                        Log.error("神奇海洋普通任务黑白名单设置失败");
                     }
                 }
             }
@@ -303,11 +304,12 @@ public class AntOcean extends ModelTask {
                         Log.record("黑白名单🈲海洋去摸鱼任务自动设置: " + AntOceanFishBlackList.getValue());
                     } else {
                         Log.record("海洋去摸鱼任务黑白名单设置失败");
+                        Log.error("海洋去摸鱼任务黑白名单设置失败");
                     }
                 }
             }
         } catch (Throwable t) {
-            Log.i(TAG, "initAntOceanAntiepTaskListMap err:");
+            Log.error(TAG, "initAntOceanAntiepTaskListMap err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -338,7 +340,7 @@ public class AntOcean extends ModelTask {
 
             queryMiscInfo();
         } catch (Throwable t) {
-            Log.i(TAG, "queryHomePage err:");
+            Log.error(TAG, "queryHomePage err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -371,7 +373,7 @@ public class AntOcean extends ModelTask {
                 }
             }
         } catch (Throwable t) {
-            Log.i(TAG, "collectEnergy err:");
+            Log.error(TAG, "collectEnergy err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -387,7 +389,7 @@ public class AntOcean extends ModelTask {
                 }
             }
         } catch (Throwable t) {
-            Log.i(TAG, "cleanOcean err:");
+            Log.error(TAG, "cleanOcean err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -408,7 +410,7 @@ public class AntOcean extends ModelTask {
                 Log.record("神奇海洋🐳蹲添加蹲点在[" + TimeUtil.getCommonDate(canCleanLaterTime) + "]执行清理海洋#[" + UserIdMap.getShowName(UserIdMap.getCurrentUid()) + "]");
             }
         } catch (Throwable t) {
-            Log.i(TAG, "queryHomePage err:");
+            Log.error(TAG, "queryHomePage err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -421,7 +423,7 @@ public class AntOcean extends ModelTask {
                 checkReward(rewardVOS);
             }
         } catch (Throwable t) {
-            Log.i(TAG, "ipOpenSurprise err:");
+            Log.error(TAG, "ipOpenSurprise err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -437,7 +439,7 @@ public class AntOcean extends ModelTask {
             //检测是否能开启限时挑战
             createSeaAreaExtraCollect();
         } catch (Throwable t) {
-            Log.i(TAG, "combineFish err:");
+            Log.error(TAG, "combineFish err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -465,7 +467,7 @@ public class AntOcean extends ModelTask {
                 }
             }
         } catch (Throwable t) {
-            Log.i(TAG, "checkReward err:");
+            Log.error(TAG, "checkReward err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -494,7 +496,7 @@ public class AntOcean extends ModelTask {
 
             queryReplicaTaskList();
         } catch (Throwable t) {
-            Log.i(TAG, "queryReplicaHome err:");
+            Log.error(TAG, "queryReplicaHome err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -508,7 +510,7 @@ public class AntOcean extends ModelTask {
                 }
             }
         } catch (Throwable t) {
-            Log.i(TAG, "collectReplicaAsset err:");
+            Log.error(TAG, "collectReplicaAsset err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -521,7 +523,7 @@ public class AntOcean extends ModelTask {
                 Log.forest("神奇海洋🐳迎回[" + name + "]");
             }
         } catch (Throwable t) {
-            Log.i(TAG, "unLockReplicaPhase err:");
+            Log.error(TAG, "unLockReplicaPhase err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -545,7 +547,7 @@ public class AntOcean extends ModelTask {
                 receiveReplicaTaskAward(taskType, taskTitle);
             }
         } catch (Throwable t) {
-            Log.i(TAG, "queryReplicaTaskList err:");
+            Log.error(TAG, "queryReplicaTaskList err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -558,7 +560,7 @@ public class AntOcean extends ModelTask {
                 Log.forest("神奇海洋🐳领取[" + taskTitle + "]奖励#获得[潘多拉能量*" + incAwardCount + "]");
             }
         } catch (Throwable t) {
-            Log.i(TAG, "receiveReplicaTaskAward err:");
+            Log.error(TAG, "receiveReplicaTaskAward err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -576,7 +578,7 @@ public class AntOcean extends ModelTask {
             }
             switchOceanChapter();
         } catch (Throwable t) {
-            Log.i(TAG, "queryMiscInfo err:");
+            Log.error(TAG, "queryMiscInfo err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -598,7 +600,7 @@ public class AntOcean extends ModelTask {
                 }
             }
         } catch (Throwable t) {
-            Log.i(TAG, "createSeaAreaExtraCollect err:");
+            Log.error(TAG, "createSeaAreaExtraCollect err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -657,7 +659,7 @@ public class AntOcean extends ModelTask {
                 }
             }
         } catch (Throwable t) {
-            Log.i(TAG, "querySeaAreaDetailList err:");
+            Log.error(TAG, "querySeaAreaDetailList err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -688,7 +690,7 @@ public class AntOcean extends ModelTask {
                 AntOceanRpcCall.repairSeaArea();
             }
         } catch (Throwable t) {
-            Log.i(TAG, "querySeaAreaDetailList err:");
+            Log.error(TAG, "querySeaAreaDetailList err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -700,7 +702,7 @@ public class AntOcean extends ModelTask {
                 AntOceanRpcCall.repairSeaArea();
             }
         } catch (Throwable t) {
-            Log.i(TAG, "queryOceanPropList err:");
+            Log.error(TAG, "queryOceanPropList err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -737,7 +739,7 @@ public class AntOcean extends ModelTask {
                 }
             }
         } catch (Throwable t) {
-            Log.i(TAG, "switchOceanChapter err:");
+            Log.error(TAG, "switchOceanChapter err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -805,7 +807,7 @@ public class AntOcean extends ModelTask {
                 }
             }
         } catch (Throwable t) {
-            Log.i(TAG, "queryUserRanking err:");
+            Log.error(TAG, "queryUserRanking err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -827,7 +829,7 @@ public class AntOcean extends ModelTask {
                 TimeUtil.sleep(1000);
             }
         } catch (Throwable t) {
-            Log.i(TAG, "cleanFriendOcean err:");
+            Log.error(TAG, "cleanFriendOcean err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -856,7 +858,7 @@ public class AntOcean extends ModelTask {
                 return true;
             }
         } catch (Throwable t) {
-            Log.i(TAG, "cleanFriendOcean err:");
+            Log.error(TAG, "cleanFriendOcean err:");
             Log.printStackTrace(TAG, t);
         }
         return false;
@@ -930,7 +932,7 @@ public class AntOcean extends ModelTask {
                     },
                     delegatedKeys, 3, 1500);
         } catch (Throwable t) {
-            Log.i(TAG, "queryTaskList err:");
+            Log.error(TAG, "queryTaskList err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -943,7 +945,7 @@ public class AntOcean extends ModelTask {
             }
             return jo.optJSONArray("antOceanTaskVOList");
         } catch (Throwable t) {
-            Log.i(TAG, "queryAntOceanTaskVOList err:");
+            Log.error(TAG, "queryAntOceanTaskVOList err:");
             Log.printStackTrace(TAG, t);
         }
         return null;
@@ -969,7 +971,7 @@ public class AntOcean extends ModelTask {
                 return true;
             }
         } catch (Throwable t) {
-            Log.i(TAG, "receiveTaskAward err:");
+            Log.error(TAG, "receiveTaskAward err:");
             Log.printStackTrace(TAG, t);
         }
         return false;
@@ -1022,7 +1024,7 @@ public class AntOcean extends ModelTask {
                 }
             }
         } catch (Throwable t) {
-            Log.i(TAG, "finishOceanTask err:");
+            Log.error(TAG, "finishOceanTask err:");
             Log.printStackTrace(TAG, t);
         }
         return false;
@@ -1049,7 +1051,7 @@ public class AntOcean extends ModelTask {
                 return true;
             }
         } catch (Throwable t) {
-            Log.i(TAG, "answerQuestion err:");
+            Log.error(TAG, "answerQuestion err:");
             Log.printStackTrace(TAG, t);
         }
         return false;
@@ -1075,7 +1077,7 @@ public class AntOcean extends ModelTask {
                 duplicatePieceNum -= exchangeNum * 10;
             }
         } catch (Throwable t) {
-            Log.i(TAG, "exchangeUniversalPiece error:");
+            Log.error(TAG, "exchangeUniversalPiece error:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -1090,7 +1092,7 @@ public class AntOcean extends ModelTask {
                 return true;
             }
         } catch (Throwable t) {
-            Log.i(TAG, "exchangeUniversalPiece error:");
+            Log.error(TAG, "exchangeUniversalPiece error:");
             Log.printStackTrace(TAG, t);
         }
         return false;
@@ -1131,7 +1133,7 @@ public class AntOcean extends ModelTask {
                 }
             }
         } catch (Throwable t) {
-            Log.i(TAG, "useUniversalPiece error:");
+            Log.error(TAG, "useUniversalPiece error:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -1147,7 +1149,7 @@ public class AntOcean extends ModelTask {
                 count += useUniversalPiece(fishVO, holdsNum - count);
             }
         } catch (Throwable t) {
-            Log.i(TAG, "useUniversalPiece error:");
+            Log.error(TAG, "useUniversalPiece error:");
             Log.printStackTrace(TAG, t);
         }
         return count;
@@ -1179,7 +1181,7 @@ public class AntOcean extends ModelTask {
                 return assetsDetails.length();
             }
         } catch (Throwable t) {
-            Log.i(TAG, "useUniversalPiece error:");
+            Log.error(TAG, "useUniversalPiece error:");
             Log.printStackTrace(TAG, t);
         }
         return 0;
@@ -1197,7 +1199,7 @@ public class AntOcean extends ModelTask {
                 return true;
             }
         } catch (Throwable t) {
-            Log.i(TAG, "useUniversalPiece error:");
+            Log.error(TAG, "useUniversalPiece error:");
             Log.printStackTrace(TAG, t);
         }
         return false;
@@ -1244,7 +1246,7 @@ public class AntOcean extends ModelTask {
 
 
         } catch (Throwable t) {
-            Log.i(TAG, "antfishRun err:");
+            Log.error(TAG, "antfishRun err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -1266,7 +1268,7 @@ public class AntOcean extends ModelTask {
                 return true;
             }
         } catch (Throwable t) {
-            Log.i(TAG, "antfishQueryStatus err:");
+            Log.error(TAG, "antfishQueryStatus err:");
             Log.printStackTrace(TAG, t);
         }
         return false;
@@ -1292,6 +1294,8 @@ public class AntOcean extends ModelTask {
                 int touchEnergy = 0;
                 int touchTotal = 0;
                 int remainTouchChance = 0;
+                String ownerDisplayName = "";
+                String myUserId = "";
                 JSONObject currentSeasonInfo = jo.optJSONObject("currentSeasonInfo");
                 if (currentSeasonInfo != null) {
                     seasonId = currentSeasonInfo.optString("seasonId", "");
@@ -1316,6 +1320,7 @@ public class AntOcean extends ModelTask {
                 if (myFish != null) {
                     nickName = myFish.optString("nickName", "");
                     touchEnergy = myFish.optInt("touchEnergy", 0);
+                    myUserId = myFish.optString("userId", "");
 
                     // 获取鱼等级信息
                     JSONObject currentLevel = myFish.optJSONObject("currentLevel");
@@ -1328,13 +1333,15 @@ public class AntOcean extends ModelTask {
                         fishInteractStatus = interactVO.optString("fishInteractStatus", "");
                         remainTouchChance = interactVO.optInt("remainTouchChance", 0);
 
-                        // 解析鱼主人信息
+                        // 解析鱼主人（被抓走时即为抓走的人）
                         JSONObject owner = interactVO.optJSONObject("owner");
                         if (owner != null) {
                             String ownerNickName = owner.optString("nickName", "");
                             String ownerUserId = owner.optString("userId", "");
-                            if (!ownerNickName.isEmpty()) {
-                                Log.record("海洋摸鱼🐟当前鱼状态[" + fishInteractStatus + "]主人[" + ownerNickName + "](" + ownerUserId + ")");
+                            ownerDisplayName = ownerNickName.isEmpty() ? ownerUserId : ownerNickName;
+                            if (!ownerDisplayName.isEmpty()) {
+                                String ownerDesc = ownerNickName.isEmpty() ? "[" + ownerUserId + "]" : "[" + ownerNickName + "](" + ownerUserId + ")";
+                                Log.record("海洋摸鱼🐟当前鱼状态[" + fishInteractStatus + "]主人" + ownerDesc);
                             }
                         }
                     }
@@ -1342,11 +1349,13 @@ public class AntOcean extends ModelTask {
                 Log.info("海洋摸鱼🐟[" + UserIdMap.getShowName(UserIdMap.getCurrentUid()) + "]当前赛季[" + seasonTitle + "](" + seasonId + ")项目[" + projectName + "](" + region + ")用户[" + nickName + "]鱼状态[" + fishInteractStatus + "]等级[" + fishLevelName + "]可摸鱼" + remainTouchChance + "累计摸" + touchTotal + "累计获得能量" + touchEnergy + "g(总" + energy + "g)");
                 //鱼被困了，解救鱼
                 if ("CAPTURED".equals(fishInteractStatus)) {
-                    rescueFish();
+                    rescueFish(ownerDisplayName);
                 }
+                //收取鱼被点赞的能量
+                collectFishAppraiseEnergy(jo, myUserId);
             }
         } catch (Throwable t) {
-            Log.i(TAG, "antfishQueryHomePage err:");
+            Log.error(TAG, "antfishQueryHomePage err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -1372,18 +1381,19 @@ public class AntOcean extends ModelTask {
                 return true;
             }
         } catch (Throwable t) {
-            Log.i(TAG, "antfishFinishTask err:");
+            Log.error(TAG, "antfishFinishTask err:");
             Log.printStackTrace(TAG, t);
         }
         return false;
     }
 
     //解救鱼
-    private boolean rescueFish() {
+    private boolean rescueFish(String captorName) {
         try {
             String result = AntOceanRpcCall.rescueFish();
             JSONObject jo = new JSONObject(result);
             if (MessageUtil.checkResultCode(TAG, jo)) {
+                String fromDesc = (captorName == null || captorName.trim().isEmpty()) ? "" : "从[" + captorName + "]";
                 // 解析解救后的状态
                 JSONObject myFish = jo.optJSONObject("myFish");
                 if (myFish != null) {
@@ -1393,21 +1403,97 @@ public class AntOcean extends ModelTask {
                         int remainChance = interactVO.optInt("remainTouchChance", 0);
                         int touchTotal = interactVO.optInt("touchTotal", 0);
 
-                        Log.forest("摸鱼解救🐟解救成功[" + fishInteractStatus + "]可摸鱼次数" + remainChance + "累计摸鱼" + touchTotal);
-                        Toast.show("摸鱼解救🐟解救成功[" + fishInteractStatus + "]");
+                        Log.forest("摸鱼解救🐟" + fromDesc + "解救成功[" + fishInteractStatus + "]可摸鱼次数" + remainChance + "累计摸鱼" + touchTotal);
+                        Toast.show("摸鱼解救🐟" + fromDesc + "解救成功[" + fishInteractStatus + "]");
                     } else {
-                        Log.forest("摸鱼任务🐟解救成功");
+                        Log.forest("摸鱼任务🐟" + fromDesc + "解救成功");
                     }
                 } else {
-                    Log.forest("摸鱼任务🐟解救成功");
+                    Log.forest("摸鱼任务🐟" + fromDesc + "解救成功");
                 }
                 return true;
             }
         } catch (Throwable t) {
-            Log.i(TAG, "rescueFish err:");
+            Log.error(TAG, "rescueFish err:");
             Log.printStackTrace(TAG, t);
         }
         return false;
+    }
+
+    /**
+     * 收取鱼被点赞的能量（鱼被赞气泡，每个1g）
+     */
+    private void collectFishAppraiseEnergy(JSONObject homeJo, String userId) {
+        try {
+            JSONArray bubbleList = homeJo.optJSONArray("bubbleList");
+            StringBuilder bubbleIds = new StringBuilder();
+            for (int i = 0; bubbleList != null && i < bubbleList.length(); i++) {
+                JSONObject bubble = bubbleList.optJSONObject(i);
+                if (bubble == null || !"yubeizan".equals(bubble.optString("bizType"))) {
+                    continue;
+                }
+                if (bubbleIds.length() > 0) {
+                    bubbleIds.append(",");
+                }
+                bubbleIds.append(bubble.optLong("id"));
+            }
+            boolean collectOk = true;
+            if (bubbleIds.length() > 0) {
+                if (userId == null || userId.isEmpty()) {
+                    userId = UserIdMap.getCurrentUid();
+                }
+                String result = AntOceanRpcCall.collectFishAppraiseEnergy(bubbleIds.toString(), userId);
+                JSONObject jo = new JSONObject(result);
+                collectOk = MessageUtil.checkResultCode(TAG, jo);
+                if (collectOk) {
+                    int collected = 0;
+                    int likeCount = 0;
+                    JSONArray bubbles = jo.optJSONArray("bubbles");
+                    for (int i = 0; bubbles != null && i < bubbles.length(); i++) {
+                        JSONObject bubble = bubbles.optJSONObject(i);
+                        if (bubble != null) {
+                            int collectedEnergy = bubble.optInt("collectedEnergy", 0);
+                            if (collectedEnergy > 0) {
+                                likeCount++;
+                                collected += collectedEnergy;
+                            }
+                        }
+                    }
+                    if (collected > 0) {
+                        Log.forest("海洋摸鱼🐟心动小鱼被点赞（" + likeCount + "次，+" + collected + "g能量）");
+                        Statistics.addData(Statistics.DataType.COLLECTED, collected);
+                        Statistics.save();
+                    }
+                }
+            }
+            //收取成功后清理心动小鱼被点赞红点
+            if (collectOk) {
+                clearFishAppraiseNotice(homeJo);
+            }
+        } catch (Throwable t) {
+            Log.error(TAG, "collectFishAppraiseEnergy err:");
+            Log.printStackTrace(TAG, t);
+        }
+    }
+
+    /**
+     * 清理心动小鱼被点赞红点
+     */
+    private void clearFishAppraiseNotice(JSONObject homeJo) {
+        try {
+            JSONObject appraiseInfo = homeJo.optJSONObject("appraiseInfo");
+            int newAppraiseCount = appraiseInfo != null ? appraiseInfo.optInt("receiveNewAppraiseCount", 0) : 0;
+            if (newAppraiseCount <= 0) {
+                return;
+            }
+            JSONObject jo = new JSONObject(AntOceanRpcCall.antfishClearAppraiseNotice());
+            if (MessageUtil.checkResultCode(TAG, jo)) {
+                Log.record("海洋摸鱼🐟清理心动小鱼被点赞红点(" + newAppraiseCount + ")");
+            }
+        } catch (Throwable t) {
+            Log.error(TAG, "clearFishAppraiseNotice err:");
+            Log.printStackTrace(TAG, t);
+        }
     }
 
     /**
@@ -1460,6 +1546,7 @@ public class AntOcean extends ModelTask {
                     JSONObject likeJo = new JSONObject(AntOceanRpcCall.antfishAppraise(fishImageId, fishSeasonId, receiverUserId));
                     if (!MessageUtil.checkResultCode(TAG, likeJo)) {
                         Log.forest("海洋摸鱼🐟点赞失败");
+                        Log.error("海洋摸鱼🐟点赞失败");
                         break likeLoop;
                     }
                     JSONArray rewards = likeJo.optJSONArray("appraiseRewardList");
@@ -1505,7 +1592,7 @@ public class AntOcean extends ModelTask {
                 Log.record("海洋摸鱼🐟今日无可点赞次数");
             }
         } catch (Throwable t) {
-            Log.i(TAG, "antfishLikeFish err:");
+            Log.error(TAG, "antfishLikeFish err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -1609,7 +1696,7 @@ public class AntOcean extends ModelTask {
                     },
                     delegatedKeys, 3, 1500);
         } catch (Throwable t) {
-            Log.i(TAG, "antfishHandleTasks err:");
+            Log.error(TAG, "antfishHandleTasks err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -1622,7 +1709,7 @@ public class AntOcean extends ModelTask {
             }
             return jo.optJSONArray("taskInfoList");
         } catch (Throwable t) {
-            Log.i(TAG, "queryAntfishTaskInfoList err:");
+            Log.error(TAG, "queryAntfishTaskInfoList err:");
             Log.printStackTrace(TAG, t);
         }
         return null;
@@ -1641,7 +1728,7 @@ public class AntOcean extends ModelTask {
                 return true;
             }
         } catch (Throwable t) {
-            Log.i(TAG, "antfishFinishTask err:");
+            Log.error(TAG, "antfishFinishTask err:");
             Log.printStackTrace(TAG, t);
         }
         return false;
@@ -1665,7 +1752,7 @@ public class AntOcean extends ModelTask {
                 return true;
             }
         } catch (Throwable t) {
-            Log.i(TAG, "antfishReceiveTaskAward err:");
+            Log.error(TAG, "antfishReceiveTaskAward err:");
             Log.printStackTrace(TAG, t);
         }
         return false;
@@ -1714,6 +1801,7 @@ public class AntOcean extends ModelTask {
 
                 if (!MessageUtil.checkResultCode(TAG, touchJo)) {
                     Log.record("海洋摸鱼🐟摸鱼失败");
+                    Log.error("海洋摸鱼🐟摸鱼失败");
                     break;
                 }
 
@@ -1758,7 +1846,9 @@ public class AntOcean extends ModelTask {
                         Log.forest("海洋摸鱼🐟[" + popup.optString("name", "") + "]" + popup.optInt("rightsNums", 0) + "g");
                         Toast.show("海洋摸鱼🐟获得" + popup.optInt("rightsNums", 0) + "g能量");
                     }
+                }
 
+                if (energyGain > 0) {
                     totalEnergy += energyGain;
                     Statistics.addData(Statistics.DataType.COLLECTED, energyGain);
                 }
@@ -1779,7 +1869,7 @@ public class AntOcean extends ModelTask {
             }
 
         } catch (Throwable t) {
-            Log.i(TAG, "antfishDrawFish err:");
+            Log.error(TAG, "antfishDrawFish err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -1790,6 +1880,7 @@ public class AntOcean extends ModelTask {
             JSONObject jo = new JSONObject(result);
             if (!MessageUtil.checkResultCode(TAG, jo)) {
                 Log.record("海洋摸鱼查询证书状态失败");
+                Log.error("海洋摸鱼查询证书状态失败");
             }
             JSONObject project = jo.optJSONObject("project");
             if (project != null) {
@@ -1806,6 +1897,7 @@ public class AntOcean extends ModelTask {
                             JSONObject exchangeJo = new JSONObject(exchangeResult);
                             if (!MessageUtil.checkResultCode(TAG, exchangeJo)) {
                                 Log.record("海洋摸鱼证书兑换失败");
+                                Log.error("海洋摸鱼证书兑换失败");
                             }
                             JSONObject properties = exchangeJo.optJSONObject("properties");
                             String protectContent = properties.optString("protectContent");
@@ -1818,7 +1910,7 @@ public class AntOcean extends ModelTask {
                 }
             }
         } catch (Throwable t) {
-            Log.i(TAG, "exchangeProject err:");
+            Log.error(TAG, "exchangeProject err:");
             Log.printStackTrace(TAG, t);
         }
     }

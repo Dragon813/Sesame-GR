@@ -182,6 +182,7 @@ public class Privilege {
 
         if (!RPC_SUCCESS.equals(result.optString("resultCode"))) {
             Log.record(PREFIX_SIGN + " 查询失败：" + result.optString("resultDesc"));
+            Log.error(PREFIX_SIGN + " 查询失败：" + result.optString("resultDesc"));
             return;
         }
 

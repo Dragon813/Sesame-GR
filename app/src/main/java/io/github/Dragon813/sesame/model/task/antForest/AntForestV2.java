@@ -399,6 +399,7 @@ public class AntForestV2 extends ModelTask {
     public Boolean check() {
         if (RuntimeInfo.getInstance().getLong(RuntimeInfo.RuntimeInfoKey.ForestPauseTime) > System.currentTimeMillis()) {
             Log.record("异常等待中，暂不执行检测！");
+            Log.error("异常等待中，暂不执行检测！");
             return false;
         }
         return true;
@@ -496,7 +497,7 @@ public class AntForestV2 extends ModelTask {
                 }
                 selfHomeObject = collectSelfEnergy();
             } catch (Throwable t) {
-                Log.i(TAG, "queryEnergyRanking err:");
+                Log.error(TAG, "queryEnergyRanking err:");
                 Log.printStackTrace(TAG, t);
             }
 
@@ -540,6 +541,7 @@ public class AntForestV2 extends ModelTask {
                                                 Statistics.addData(Statistics.DataType.COLLECTED, collected);
                                             } else {
                                                 Log.record("收取[我]的浇水金球失败");
+                                                Log.error("收取[我]的浇水金球失败");
                                             }
                                         }
                                         break;
@@ -571,6 +573,7 @@ public class AntForestV2 extends ModelTask {
                                                 Statistics.addData(Statistics.DataType.COLLECTED, collected);
                                             } else {
                                                 Log.record("收取[" + friendShowName + "]的复活回赠金球失败");
+                                                Log.error("收取[" + friendShowName + "]的复活回赠金球失败");
                                             }
                                         }
                                         break;
@@ -628,6 +631,8 @@ public class AntForestV2 extends ModelTask {
                             jo = new JSONObject(AntForestRpcCall.collectAnimalRobEnergy(propId, propType, shortDay));
                             if (MessageUtil.checkResultCode(TAG, jo)) {
                                 Log.forest("动物能量🦩派遣" + animalName + "收取能量[" + energy + "g]");
+                                totalCollected += energy;
+                                Statistics.addData(Statistics.DataType.COLLECTED, energy);
                             }
                             TimeUtil.sleep(500);
                             break;
@@ -765,7 +770,7 @@ public class AntForestV2 extends ModelTask {
 
             }
         } catch (Throwable t) {
-            Log.i(TAG, "AntForestV2.run err:");
+            Log.error(TAG, "AntForestV2.run err:");
             Log.printStackTrace(TAG, t);
         } finally {
             try {
@@ -784,7 +789,7 @@ public class AntForestV2 extends ModelTask {
                     }
                 }
             } catch (InterruptedException ie) {
-                Log.i(TAG, "执行中断-蚂蚁森林");
+                Log.error(TAG, "执行中断-蚂蚁森林");
             }
             Statistics.save();
             FriendWatch.save();
@@ -835,7 +840,7 @@ public class AntForestV2 extends ModelTask {
                 }
             }
         } catch (Throwable th) {
-            Log.i(TAG, "ForestEnergyInfo 首页查询失败, 相关数据按空格处理:");
+            Log.error(TAG, "ForestEnergyInfo 首页查询失败, 相关数据按空格处理:");
             Log.printStackTrace(TAG, th);
         }
 
@@ -854,7 +859,7 @@ public class AntForestV2 extends ModelTask {
                 }
             }
         } catch (Throwable th) {
-            Log.i(TAG, "ForestEnergyInfo 活力值查询失败, 按空格处理:");
+            Log.error(TAG, "ForestEnergyInfo 活力值查询失败, 按空格处理:");
             Log.printStackTrace(TAG, th);
         }
 
@@ -877,7 +882,7 @@ public class AntForestV2 extends ModelTask {
                 }
             }
         } catch (Throwable th) {
-            Log.i(TAG, "ForestEnergyInfo 动态首页查询失败, 相关数据按空格处理:");
+            Log.error(TAG, "ForestEnergyInfo 动态首页查询失败, 相关数据按空格处理:");
             Log.printStackTrace(TAG, th);
         }
 
@@ -892,7 +897,7 @@ public class AntForestV2 extends ModelTask {
                 }
             }
         } catch (Throwable th) {
-            Log.i(TAG, "ForestEnergyInfo 能量日榜查询失败, 按空格处理:");
+            Log.error(TAG, "ForestEnergyInfo 能量日榜查询失败, 按空格处理:");
             Log.printStackTrace(TAG, th);
         }
 
@@ -907,7 +912,7 @@ public class AntForestV2 extends ModelTask {
                 }
             }
         } catch (Throwable th) {
-            Log.i(TAG, "ForestEnergyInfo 能量周榜查询失败, 按空格处理:");
+            Log.error(TAG, "ForestEnergyInfo 能量周榜查询失败, 按空格处理:");
             Log.printStackTrace(TAG, th);
         }
 
@@ -922,7 +927,7 @@ public class AntForestV2 extends ModelTask {
                 }
             }
         } catch (Throwable th) {
-            Log.i(TAG, "ForestEnergyInfo 能量总榜查询失败, 按空格处理:");
+            Log.error(TAG, "ForestEnergyInfo 能量总榜查询失败, 按空格处理:");
             Log.printStackTrace(TAG, th);
         }
 
@@ -947,7 +952,7 @@ public class AntForestV2 extends ModelTask {
                 }
             }
         } catch (Throwable th) {
-            Log.i(TAG, "ForestEnergyInfo 偷我日榜查询失败, 按空处理:");
+            Log.error(TAG, "ForestEnergyInfo 偷我日榜查询失败, 按空处理:");
             Log.printStackTrace(TAG, th);
         }
 
@@ -972,7 +977,7 @@ public class AntForestV2 extends ModelTask {
                 }
             }
         } catch (Throwable th) {
-            Log.i(TAG, "ForestEnergyInfo 偷我周榜查询失败, 按空处理:");
+            Log.error(TAG, "ForestEnergyInfo 偷我周榜查询失败, 按空处理:");
             Log.printStackTrace(TAG, th);
         }
 
@@ -1054,7 +1059,7 @@ public class AntForestV2 extends ModelTask {
                 }
             }
         } catch (Throwable th) {
-            Log.i(TAG, "ForestEnergyInfo PK榜查询失败, 回退首页段位:");
+            Log.error(TAG, "ForestEnergyInfo PK榜查询失败, 回退首页段位:");
             Log.printStackTrace(TAG, th);
         }
         if (pkInfo.isEmpty() && homeJo != null) {
@@ -1262,6 +1267,7 @@ public class AntForestV2 extends ModelTask {
                                 Log.record("6秒拼手速关闭成功");
                             } else {
                                 Log.record("6秒拼手速关闭失败");
+                                Log.error("6秒拼手速关闭失败");
                             }
                         }
                     }
@@ -1459,7 +1465,7 @@ public class AntForestV2 extends ModelTask {
 
             return userHomeObject;
         } catch (Throwable t) {
-            Log.i(TAG, "collectUserEnergy err:");
+            Log.error(TAG, "collectUserEnergy err:");
             Log.printStackTrace(TAG, t);
         }
         return null;
@@ -1560,7 +1566,7 @@ public class AntForestV2 extends ModelTask {
                         }
                     }
                 } catch (Exception t) {
-                    Log.i(TAG, "collectFriendEnergy err:");
+                    Log.error(TAG, "collectFriendEnergy err:");
                     Log.printStackTrace(TAG, t);
                 }
             }
@@ -1701,6 +1707,7 @@ public class AntForestV2 extends ModelTask {
                             RuntimeInfo.getInstance().put(RuntimeInfo.RuntimeInfoKey.ForestPauseTime, waitTime);
                             NotificationUtil.updateStatusText("异常");
                             Log.record("触发异常,等待至" + TimeUtil.getCommonDate(waitTime));
+                            Log.error("触发异常,等待至" + TimeUtil.getCommonDate(waitTime));
                             hasErrorWait = true;
                             return;
                         }
@@ -1717,6 +1724,7 @@ public class AntForestV2 extends ModelTask {
                 if (!"SUCCESS".equalsIgnoreCase(resultCode)) {
                     if ("PARAM_ILLEGAL2".equals(resultCode)) {
                         Log.record("[" + username + "]" + "能量已被收取,取消重试 错误:" + jo.getString("resultDesc"));
+                        Log.error("[" + username + "]" + "能量已被收取,取消重试 错误:" + jo.getString("resultDesc"));
                         return;
                     }
                     Log.record("[" + username + "]" + jo.getString("resultDesc"));
@@ -1768,6 +1776,7 @@ public class AntForestV2 extends ModelTask {
                         Statistics.addData(Statistics.DataType.COLLECTED, collected);
                     } else {
                         Log.record("一键收取[" + username + "]的能量失败" + " " + "，UserID：" + userId + "，BubbleId：" + newBubbleIdList);
+                        Log.error("一键收取[" + username + "]的能量失败" + " " + "，UserID：" + userId + "，BubbleId：" + newBubbleIdList);
                     }
                     if (!newBubbleIdList.isEmpty()) {
                         collectEnergyEntity.setRpcEntity(AntForestRpcCall.getCollectBatchEnergyRpcEntity(userId, newBubbleIdList));
@@ -1803,6 +1812,7 @@ public class AntForestV2 extends ModelTask {
                         Statistics.addData(Statistics.DataType.COLLECTED, collected);
                     } else {
                         Log.record("收取[" + username + "]的能量失败");
+                        Log.error("收取[" + username + "]的能量失败");
                         Log.i("，UserID：" + userId + "，BubbleId：" + bubble.getLong("id"));
                     }
                     if (bubble.getBoolean("canBeRobbedAgain")) {
@@ -1832,7 +1842,7 @@ public class AntForestV2 extends ModelTask {
                     }
                 }
             } catch (Exception e) {
-                Log.i("collectEnergy err:");
+                Log.error("collectEnergy err:");
                 Log.printStackTrace(e);
             } finally {
                 Statistics.save();
@@ -1873,7 +1883,7 @@ public class AntForestV2 extends ModelTask {
             }
             forestExtensions();
         } catch (Throwable th) {
-            Log.i(TAG, "updateUsingPropsEndTime err:");
+            Log.error(TAG, "updateUsingPropsEndTime err:");
             Log.printStackTrace(TAG, th);
         }
     }
@@ -1891,7 +1901,7 @@ public class AntForestV2 extends ModelTask {
                 collectRobExpandEnergy(propId, propType);
             }
         } catch (Throwable th) {
-            Log.i(TAG, "collectRobExpandEnergy err:");
+            Log.error(TAG, "collectRobExpandEnergy err:");
             Log.printStackTrace(TAG, th);
         }
     }
@@ -1906,7 +1916,7 @@ public class AntForestV2 extends ModelTask {
                 Statistics.addData(Statistics.DataType.COLLECTED, collectEnergy);
             }
         } catch (Throwable th) {
-            Log.i(TAG, "collectRobExpandEnergy err:");
+            Log.error(TAG, "collectRobExpandEnergy err:");
             Log.printStackTrace(TAG, th);
         }
     }
@@ -1931,7 +1941,7 @@ public class AntForestV2 extends ModelTask {
                 TimeUtil.sleep(1000);
             }
         } catch (Throwable th) {
-            Log.i(TAG, "queryForestEnergy err:");
+            Log.error(TAG, "queryForestEnergy err:");
             Log.printStackTrace(TAG, th);
         }
     }
@@ -1950,7 +1960,7 @@ public class AntForestV2 extends ModelTask {
                 }
             }
         } catch (Throwable th) {
-            Log.i(TAG, "produceForestEnergy err:");
+            Log.error(TAG, "produceForestEnergy err:");
             Log.printStackTrace(TAG, th);
         }
         return energyGeneratedList;
@@ -1972,7 +1982,7 @@ public class AntForestV2 extends ModelTask {
                 return true;
             }
         } catch (Throwable th) {
-            Log.i(TAG, "harvestForestEnergy err:");
+            Log.error(TAG, "harvestForestEnergy err:");
             Log.printStackTrace(TAG, th);
         }
         return false;
@@ -1996,7 +2006,7 @@ public class AntForestV2 extends ModelTask {
                 }
             }
         } catch (Throwable t) {
-            Log.i(TAG, "whackMole err:");
+            Log.error(TAG, "whackMole err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -2144,6 +2154,7 @@ public class AntForestV2 extends ModelTask {
                         Log.record("黑白名单🈲森林活力值任务自动设置: " + AntForestVitalityTaskList.getValue());
                     } else {
                         Log.record("森林活力值任务黑白名单设置失败");
+                        Log.error("森林活力值任务黑白名单设置失败");
                     }
                 }
             }
@@ -2217,6 +2228,7 @@ public class AntForestV2 extends ModelTask {
                         Log.record("黑白名单🈲森林抽抽乐任务自动设置: " + AntForestHuntTaskList.getValue());
                     } else {
                         Log.record("森林抽抽乐任务黑白名单设置失败");
+                        Log.error("森林抽抽乐任务黑白名单设置失败");
                     }
                 }
 
@@ -2281,12 +2293,13 @@ public class AntForestV2 extends ModelTask {
                             Log.record("黑白名单🈲森林保护地任务自动设置: " + MonopolyTaskList.getValue());
                         } else {
                             Log.record("森林保护地任务黑白名单设置失败");
+                            Log.error("森林保护地任务黑白名单设置失败");
                         }
                     }
                 }
             }
         } catch (Throwable t) {
-            Log.i(TAG, "initAntForestTaskListMap err:");
+            Log.error(TAG, "initAntForestTaskListMap err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -2320,7 +2333,7 @@ public class AntForestV2 extends ModelTask {
             Log.forest("绿色租赁🛍️完成[线上逛街]#产生[" + zulinshangpinliulan + "g能量]");
             Toast.show("绿色租赁🛍️完成[线上逛街]#产生[" + zulinshangpinliulan + "g能量]");
         } catch (Throwable t) {
-            Log.i(TAG, "greenRent err:");
+            Log.error(TAG, "greenRent err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -2362,7 +2375,7 @@ public class AntForestV2 extends ModelTask {
             }
             Log.forest("森林集市🛍️打卡[坚持" + numberOfDaysCompleted + "天]" + award);
         } catch (Throwable t) {
-            Log.i(TAG, "retrieveCurrentActivity err:");
+            Log.error(TAG, "retrieveCurrentActivity err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -2386,7 +2399,7 @@ public class AntForestV2 extends ModelTask {
                 }
             }
         } catch (Throwable t) {
-            Log.i(TAG, "sendEnergyByAction err:");
+            Log.error(TAG, "sendEnergyByAction err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -2411,7 +2424,9 @@ public class AntForestV2 extends ModelTask {
                             if (!signRecord.getBoolean("signed")) {
                                 JSONObject resData2 = new JSONObject(AntForestRpcCall.antiepSign(signId, "ANTFOREST_ENERGY_SIGN", UserIdMap.getCurrentUid()));
                                 if (MessageUtil.checkSuccess(TAG, resData2)) {
-                                    Log.forest("过期能量💊[" + signRecord.getInt("awardCount") + "g]");
+                                    int awardCount = signRecord.getInt("awardCount");
+                                    Log.forest("过期能量💊[" + awardCount + "g]");
+                                    Statistics.addData(Statistics.DataType.COLLECTED, awardCount);
                                 }
                             }
                             break;
@@ -2420,7 +2435,7 @@ public class AntForestV2 extends ModelTask {
                 }
             }
         } catch (Throwable t) {
-            Log.i(TAG, "popupTask err:");
+            Log.error(TAG, "popupTask err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -2470,7 +2485,7 @@ public class AntForestV2 extends ModelTask {
                         }
                     }
                 } catch (Throwable t) {
-                    Log.i(TAG, "waterFriendEnergy err:");
+                    Log.error(TAG, "waterFriendEnergy err:");
                     Log.printStackTrace(TAG, t);
                 }
             }
@@ -2531,7 +2546,7 @@ public class AntForestV2 extends ModelTask {
                 }
             }
         } catch (Throwable t) {
-            Log.i(TAG, "returnFriendWater err:");
+            Log.error(TAG, "returnFriendWater err:");
             Log.printStackTrace(TAG, t);
         }
         return new KVNode<>(wateredTimes, isContinue);
@@ -2596,7 +2611,7 @@ public class AntForestV2 extends ModelTask {
         try {
             ExtensionsHandle.handleAlphaRequest("antForest", "extensions", usingProps);
         } catch (Throwable t) {
-            Log.i(TAG, "forestExtensions err:");
+            Log.error(TAG, "forestExtensions err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -2619,7 +2634,7 @@ public class AntForestV2 extends ModelTask {
                 }
             }
         } catch (Throwable t) {
-            Log.i(TAG, "vitalityExchangeBenefit err:");
+            Log.error(TAG, "vitalityExchangeBenefit err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -2652,7 +2667,7 @@ public class AntForestV2 extends ModelTask {
                 }
             }
         } catch (Throwable t) {
-            Log.i(TAG, "vitalitySign err:");
+            Log.error(TAG, "vitalitySign err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -2696,7 +2711,7 @@ public class AntForestV2 extends ModelTask {
                 }
             }
         } catch (Throwable t) {
-            Log.i(TAG, "vitalitySign err:");
+            Log.error(TAG, "vitalitySign err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -2711,7 +2726,7 @@ public class AntForestV2 extends ModelTask {
                 Log.forest("森林任务📆签到[" + continuousCount + "天]奖励[" + signAwardCount + "活力值]");
             }
         } catch (Throwable t) {
-            Log.i(TAG, "vitalitySign err:");
+            Log.error(TAG, "vitalitySign err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -2763,7 +2778,7 @@ public class AntForestV2 extends ModelTask {
                         this::claimForestTaskForPoll, vitalityDelegatedKeys, 3, 1500);
             }
         } catch (Throwable t) {
-            Log.i(TAG, "queryTaskList err:");
+            Log.error(TAG, "queryTaskList err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -2847,7 +2862,7 @@ public class AntForestV2 extends ModelTask {
             //可能是触发限时挑战奖励的
             AntForestRpcCall.batchQueryAndTouchopengreen();
         } catch (Throwable t) {
-            Log.i(TAG, "doForsetTaskList err:");
+            Log.error(TAG, "doForsetTaskList err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -2879,7 +2894,7 @@ public class AntForestV2 extends ModelTask {
             }
             return result;
         } catch (Throwable t) {
-            Log.i(TAG, "fetchForestTaskInfosForPoll err:");
+            Log.error(TAG, "fetchForestTaskInfosForPoll err:");
             Log.printStackTrace(TAG, t);
             return null;
         }
@@ -2894,7 +2909,7 @@ public class AntForestV2 extends ModelTask {
             }
             return jo.optJSONArray("taskInfoList");
         } catch (Throwable t) {
-            Log.i(TAG, "fetchVitalityTaskInfosForPoll err:");
+            Log.error(TAG, "fetchVitalityTaskInfosForPoll err:");
             Log.printStackTrace(TAG, t);
             return null;
         }
@@ -2935,7 +2950,7 @@ public class AntForestV2 extends ModelTask {
             }
             return receiveTaskAward(sceneCode, taskType, taskTitle);
         } catch (Throwable t) {
-            Log.i(TAG, "claimForestTaskForPoll err:");
+            Log.error(TAG, "claimForestTaskForPoll err:");
             Log.printStackTrace(TAG, t);
             return false;
         }
@@ -2985,7 +3000,7 @@ public class AntForestV2 extends ModelTask {
                 return;
             }
         } catch (Throwable t) {
-            Log.i(TAG, "queryTaskList err:");
+            Log.error(TAG, "queryTaskList err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -3008,7 +3023,7 @@ public class AntForestV2 extends ModelTask {
                 return true;
             }
         } catch (Throwable t) {
-            Log.i(TAG, "receiveTaskAward err:");
+            Log.error(TAG, "receiveTaskAward err:");
             Log.printStackTrace(TAG, t);
         }
         return false;
@@ -3030,8 +3045,9 @@ public class AntForestV2 extends ModelTask {
                 return true;
             }
             Log.record("完成任务[" + taskTitle + "]失败");
+            Log.error("完成任务[" + taskTitle + "]失败");
         } catch (Throwable t) {
-            Log.i(TAG, "finishTask err:");
+            Log.error(TAG, "finishTask err:");
             Log.printStackTrace(TAG, t);
         }
         return false;
@@ -3054,7 +3070,7 @@ public class AntForestV2 extends ModelTask {
                 }
             }
         } catch (Throwable th) {
-            Log.i(TAG, "doChildTask err:");
+            Log.error(TAG, "doChildTask err:");
             Log.printStackTrace(TAG, th);
         }
     }
@@ -3085,7 +3101,7 @@ public class AntForestV2 extends ModelTask {
             }
             TimeUtil.sleep(500);
         } catch (Throwable th) {
-            Log.i(TAG, "startEnergyRain err:");
+            Log.error(TAG, "startEnergyRain err:");
             Log.printStackTrace(TAG, th);
         }
     }
@@ -3112,7 +3128,7 @@ public class AntForestV2 extends ModelTask {
                 // 使用能量雨卡
             } while (consumeProp(jo));
         } catch (Throwable th) {
-            Log.i(TAG, "useEnergyRainCard err:");
+            Log.error(TAG, "useEnergyRainCard err:");
             Log.printStackTrace(TAG, th);
         }
     }
@@ -3174,7 +3190,7 @@ public class AntForestV2 extends ModelTask {
                 startEnergyRain();
             }
         } catch (Throwable th) {
-            Log.i(TAG, "energyRain err:");
+            Log.error(TAG, "energyRain err:");
             Log.printStackTrace(TAG, th);
         }
     }
@@ -3379,7 +3395,7 @@ public class AntForestV2 extends ModelTask {
                         delegatedKeys, 3, 1500);
             }
         } catch (Throwable th) {
-            Log.i(TAG, "queryOptionalPlay err:");
+            Log.error(TAG, "queryOptionalPlay err:");
             Log.printStackTrace(TAG, th);
         }
     }
@@ -3394,7 +3410,7 @@ public class AntForestV2 extends ModelTask {
             JSONObject taskTriggerPlayInfo = jo.optJSONObject("taskTriggerPlayInfo");
             return taskTriggerPlayInfo == null ? null : taskTriggerPlayInfo.optJSONArray("taskList");
         } catch (Throwable t) {
-            Log.i(TAG, "fetchOptionalPlayTaskInfosForPoll err:");
+            Log.error(TAG, "fetchOptionalPlayTaskInfosForPoll err:");
             Log.printStackTrace(TAG, t);
             return null;
         }
@@ -3447,7 +3463,7 @@ public class AntForestV2 extends ModelTask {
             }
             return true;
         } catch (Throwable t) {
-            Log.i(TAG, "claimOptionalPlayTaskForPoll err:");
+            Log.error(TAG, "claimOptionalPlayTaskForPoll err:");
             Log.printStackTrace(TAG, t);
             return false;
         }
@@ -3586,7 +3602,7 @@ public class AntForestV2 extends ModelTask {
                 }
             }
         } catch (Throwable th) {
-            Log.i(TAG, "continuousUseAndExchangeCard err:");
+            Log.error(TAG, "continuousUseAndExchangeCard err:");
             Log.printStackTrace(TAG, th);
         }
     }
@@ -3649,7 +3665,7 @@ public class AntForestV2 extends ModelTask {
             }
             return 0;
         } catch (Throwable th) {
-            Log.i(TAG, "useDoubleCard err:");
+            Log.error(TAG, "useDoubleCard err:");
             Log.printStackTrace(TAG, th);
         }
         return -1;
@@ -3687,7 +3703,7 @@ public class AntForestV2 extends ModelTask {
             }
             return null;
         } catch (Throwable th) {
-            Log.i(TAG, "UserobExpandCardFactor err:");
+            Log.error(TAG, "UserobExpandCardFactor err:");
             Log.printStackTrace(TAG, th);
         }
         return null;
@@ -3754,7 +3770,7 @@ public class AntForestV2 extends ModelTask {
             }
             return rightCard;
         } catch (Throwable th) {
-            Log.i(TAG, "useDoubleCard err:");
+            Log.error(TAG, "useDoubleCard err:");
             Log.printStackTrace(TAG, th);
         }
         return null;
@@ -3819,7 +3835,7 @@ public class AntForestV2 extends ModelTask {
                 }
             }
         } catch (Throwable th) {
-            Log.i(TAG, "useDoubleCard err:");
+            Log.error(TAG, "useDoubleCard err:");
             Log.printStackTrace(TAG, th);
         }
     }
@@ -3869,7 +3885,7 @@ public class AntForestV2 extends ModelTask {
                 break;
             } while (true);
         } catch (Throwable th) {
-            Log.i(TAG, "giveProp err:");
+            Log.error(TAG, "giveProp err:");
             Log.printStackTrace(TAG, th);
         }
     }
@@ -3909,7 +3925,7 @@ public class AntForestV2 extends ModelTask {
                 ecoLifeTick(actionListVO, dayPoint);
             }
         } catch (Throwable th) {
-            Log.i(TAG, "ecoLife err:");
+            Log.error(TAG, "ecoLife err:");
             Log.printStackTrace(TAG, th);
         }
     }
@@ -3943,7 +3959,7 @@ public class AntForestV2 extends ModelTask {
                 }
             }
         } catch (Throwable th) {
-            Log.i(TAG, "ecoLifeTick err:");
+            Log.error(TAG, "ecoLifeTick err:");
             Log.printStackTrace(TAG, th);
         }
     }
@@ -4006,7 +4022,7 @@ public class AntForestV2 extends ModelTask {
             Toast.show("光盘行动💿打卡完成#" + toastMsg);
             Log.forest("光盘行动💿打卡完成#" + toastMsg + "[" + UserIdMap.getShowName(UserIdMap.getCurrentUid()) + "]");
         } catch (Throwable t) {
-            Log.i(TAG, "photoGuangPan err:");
+            Log.error(TAG, "photoGuangPan err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -4072,7 +4088,7 @@ public class AntForestV2 extends ModelTask {
                 break;
             } while (true);
         } catch (Throwable t) {
-            Log.i(TAG, "queryUserPatrol err:");
+            Log.error(TAG, "queryUserPatrol err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -4113,7 +4129,7 @@ public class AntForestV2 extends ModelTask {
                 TimeUtil.sleep(100);
             } while (true);
         } catch (Throwable t) {
-            Log.i(TAG, "patrolKeepGoing err:");
+            Log.error(TAG, "patrolKeepGoing err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -4456,7 +4472,7 @@ public class AntForestV2 extends ModelTask {
                 monopolyRunRegions(regionList, originalRegionCode, originalMapCode, tasksEnabled, patrolEnabled, exchangeEnabled, preExchangeEnabled);
             }
         } catch (Throwable t) {
-            Log.i(TAG, "monopolyRegionMain err:");
+            Log.error(TAG, "monopolyRegionMain err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -4595,7 +4611,7 @@ public class AntForestV2 extends ModelTask {
                 }
             }
         } catch (Throwable t) {
-            Log.i(TAG, "monopolyDiceLoop err:");
+            Log.error(TAG, "monopolyDiceLoop err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -4682,7 +4698,7 @@ public class AntForestV2 extends ModelTask {
                 } else {
                     JSONObject switchJo = new JSONObject(AntForestRpcCall.switchMonopolyRegion(region));
                     if (!MessageUtil.checkResultCode(TAG, switchJo)) {
-                        Log.i("新保护地🌲区域处理：切换到[" + region + "]失败，跳过");
+                        Log.error("新保护地🌲区域处理：切换到[" + region + "]失败，跳过");
                         continue;
                     }
                     switched = true;
@@ -4734,7 +4750,7 @@ public class AntForestV2 extends ModelTask {
                 }
             }
         } catch (Throwable t) {
-            Log.i(TAG, "monopolyRunRegions err:");
+            Log.error(TAG, "monopolyRunRegions err:");
             Log.printStackTrace(TAG, t);
         } finally {
             if (switched) {
@@ -4764,12 +4780,12 @@ public class AntForestV2 extends ModelTask {
         try {
             JSONObject restoreRegionJo = new JSONObject(AntForestRpcCall.switchMonopolyRegion(regionCode));
             if (!MessageUtil.checkResultCode(TAG, restoreRegionJo)) {
-                Log.i("新保护地🌲分区域前进完成，但恢复原区域[" + regionCode + "]失败");
+                Log.error("新保护地🌲分区域前进完成，但恢复原区域[" + regionCode + "]失败");
                 return;
             }
             JSONObject restoreMapJo = new JSONObject(AntForestRpcCall.queryMonopolyMapPage());
             if (!MessageUtil.checkResultCode(TAG, restoreMapJo)) {
-                Log.i("新保护地🌲分区域前进完成，已恢复原区域[" + regionCode + "]，但查询地图页失败");
+                Log.error("新保护地🌲分区域前进完成，已恢复原区域[" + regionCode + "]，但查询地图页失败");
                 return;
             }
             String nowRegionCode = restoreMapJo.optString("currentRegionCode");
@@ -4781,7 +4797,7 @@ public class AntForestV2 extends ModelTask {
                 if (MessageUtil.checkResultCode(TAG, restoreJo)) {
                     Log.i("新保护地🌲分区域前进完成，已恢复原区域[" + regionCode + "]与原地图" + mapCode);
                 } else {
-                    Log.i("新保护地🌲分区域前进完成，已恢复原区域，但恢复原地图[" + mapCode + "]失败，当前地图" + nowMapCode);
+                    Log.error("新保护地🌲分区域前进完成，已恢复原区域，但恢复原地图[" + mapCode + "]失败，当前地图" + nowMapCode);
                 }
             } else {
                 Log.i("新保护地🌲分区域前进完成，已恢复原区域[" + regionCode + "]");
@@ -4842,7 +4858,7 @@ public class AntForestV2 extends ModelTask {
                 TimeUtil.sleep(500);
             }
         } catch (Throwable t) {
-            Log.i(TAG, "exchangeMonopolyRegionCertificates err:");
+            Log.error(TAG, "exchangeMonopolyRegionCertificates err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -4989,7 +5005,7 @@ public class AntForestV2 extends ModelTask {
                         delegatedKeys, 3, 1500);
             }
         } catch (Throwable t) {
-            Log.i(TAG, "monopolyTask err:");
+            Log.error(TAG, "monopolyTask err:");
             Log.printStackTrace(TAG, t);
         }
         return false;
@@ -5004,7 +5020,7 @@ public class AntForestV2 extends ModelTask {
             }
             return jo.optJSONArray("taskInfoList");
         } catch (Throwable t) {
-            Log.i(TAG, "fetchMonopolyTaskInfosForPoll err:");
+            Log.error(TAG, "fetchMonopolyTaskInfosForPoll err:");
             Log.printStackTrace(TAG, t);
             return null;
         }
@@ -5045,7 +5061,7 @@ public class AntForestV2 extends ModelTask {
             }
             return monopolyReceiveTaskAward(taskType, sceneCode, taskTitle);
         } catch (Throwable t) {
-            Log.i(TAG, "claimMonopolyTaskForPoll err:");
+            Log.error(TAG, "claimMonopolyTaskForPoll err:");
             Log.printStackTrace(TAG, t);
             return false;
         }
@@ -5086,7 +5102,7 @@ public class AntForestV2 extends ModelTask {
             }
             TimeUtil.sleep(500);
         } catch (Throwable t) {
-            Log.i(TAG, "monopolyVisitProtectExchange err:");
+            Log.error(TAG, "monopolyVisitProtectExchange err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -5108,7 +5124,7 @@ public class AntForestV2 extends ModelTask {
                 return true;
             }
         } catch (Throwable t) {
-            Log.i(TAG, "monopolyFinishTask err:");
+            Log.error(TAG, "monopolyFinishTask err:");
             Log.printStackTrace(TAG, t);
         }
         return false;
@@ -5125,7 +5141,7 @@ public class AntForestV2 extends ModelTask {
                 return true;
             }
         } catch (Throwable t) {
-            Log.i(TAG, "monopolyReceiveTaskAward err:");
+            Log.error(TAG, "monopolyReceiveTaskAward err:");
             Log.printStackTrace(TAG, t);
         }
         return false;
@@ -5178,7 +5194,7 @@ public class AntForestV2 extends ModelTask {
             }
             Log.forest("新版伙伴🦩[" + creature.optString("creatureName", creatureCode) + "]派遣能量[" + collected + "g]");
         } catch (Throwable t) {
-            Log.i(TAG, "collectMonopolyAnimalEnergy err:");
+            Log.error(TAG, "collectMonopolyAnimalEnergy err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -5291,7 +5307,7 @@ public class AntForestV2 extends ModelTask {
                 }
             }
         } catch (Throwable t) {
-            Log.i(TAG, "dispatchMonopolyAnimalNew err:");
+            Log.error(TAG, "dispatchMonopolyAnimalNew err:");
             Log.printStackTrace(TAG, t);
         } finally {
             if (switched && !originalRegion.isEmpty()) {
@@ -5323,7 +5339,7 @@ public class AntForestV2 extends ModelTask {
                 Log.forest("新版伙伴🦩派遣[" + candidate.creatureName + "][" + candidate.energy + "g/天]");
             }
         } catch (Throwable t) {
-            Log.i(TAG, "dispatchMonopolyCreature err:");
+            Log.error(TAG, "dispatchMonopolyCreature err:");
             Log.printStackTrace(TAG, t);
         }
         return switched;
@@ -5344,7 +5360,7 @@ public class AntForestV2 extends ModelTask {
             }
             MessageUtil.checkResultCode(TAG, jo);
         } catch (Throwable t) {
-            Log.i(TAG, "assignMonopolyCreatureWithConfirm err:");
+            Log.error(TAG, "assignMonopolyCreatureWithConfirm err:");
             Log.printStackTrace(TAG, t);
         }
         return null;
@@ -5415,7 +5431,7 @@ public class AntForestV2 extends ModelTask {
             JSONObject jo = new JSONObject(AntForestRpcCall.switchMonopolyRegion(regionCode));
             return MessageUtil.checkResultCode(TAG, jo);
         } catch (Throwable t) {
-            Log.i(TAG, "switchMonopolyRegionTo err:");
+            Log.error(TAG, "switchMonopolyRegionTo err:");
             Log.printStackTrace(TAG, t);
         }
         return false;
@@ -5426,7 +5442,7 @@ public class AntForestV2 extends ModelTask {
             JSONObject jo = new JSONObject(AntForestRpcCall.switchMonopolyMap(mapCode, regionCode));
             return MessageUtil.checkResultCode(TAG, jo);
         } catch (Throwable t) {
-            Log.i(TAG, "switchMonopolyMapTo err:");
+            Log.error(TAG, "switchMonopolyMapTo err:");
             Log.printStackTrace(TAG, t);
         }
         return false;
@@ -5470,7 +5486,7 @@ public class AntForestV2 extends ModelTask {
             }
             return consumeAnimalProp(animalProp);
         } catch (Throwable t) {
-            Log.i(TAG, "queryAnimalPropList err:");
+            Log.error(TAG, "queryAnimalPropList err:");
             Log.printStackTrace(TAG, t);
         }
         return false;
@@ -5491,7 +5507,7 @@ public class AntForestV2 extends ModelTask {
                 return true;
             }
         } catch (Throwable t) {
-            Log.i(TAG, "consumeAnimalProp err:");
+            Log.error(TAG, "consumeAnimalProp err:");
             Log.printStackTrace(TAG, t);
         }
         return false;
@@ -5521,7 +5537,7 @@ public class AntForestV2 extends ModelTask {
                 }
             }
         } catch (Throwable t) {
-            Log.i(TAG, "queryAnimalAndPiece err:");
+            Log.error(TAG, "queryAnimalAndPiece err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -5562,7 +5578,7 @@ public class AntForestV2 extends ModelTask {
                 break;
             } while (true);
         } catch (Throwable t) {
-            Log.i(TAG, "combineAnimalPiece err:");
+            Log.error(TAG, "combineAnimalPiece err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -5591,7 +5607,7 @@ public class AntForestV2 extends ModelTask {
                 Log.i(s);
             }
         } catch (Throwable t) {
-            Log.i(TAG, "forFriendCollectEnergy err:");
+            Log.error(TAG, "forFriendCollectEnergy err:");
             Log.printStackTrace(TAG, t);
         }
         return helped;
@@ -5629,7 +5645,7 @@ public class AntForestV2 extends ModelTask {
                 TimeUtil.sleep(300);
             }
         } catch (Throwable th) {
-            Log.i(TAG, "getForestPropVOList err:");
+            Log.error(TAG, "getForestPropVOList err:");
             Log.printStackTrace(TAG, th);
         }
         return forestPropVOList;
@@ -5672,7 +5688,7 @@ public class AntForestV2 extends ModelTask {
                 }
             });
         } catch (Throwable th) {
-            Log.i(TAG, "getPropGroup err:");
+            Log.error(TAG, "getPropGroup err:");
             Log.printStackTrace(TAG, th);
         }
         return list;
@@ -5692,7 +5708,7 @@ public class AntForestV2 extends ModelTask {
                 }
             }
         } catch (Throwable th) {
-            Log.i(TAG, "getForestPropVO err:");
+            Log.error(TAG, "getForestPropVO err:");
             Log.printStackTrace(TAG, th);
         }
         return null;
@@ -5712,7 +5728,7 @@ public class AntForestV2 extends ModelTask {
             String propName = prop.getJSONObject("propConfigVO").getString("propName");
             return consumeProp(propGroup, propId, propType, propName);
         } catch (Throwable th) {
-            Log.i(TAG, "consumeProp err:");
+            Log.error(TAG, "consumeProp err:");
             Log.printStackTrace(TAG, th);
         }
         return false;
@@ -5726,7 +5742,7 @@ public class AntForestV2 extends ModelTask {
                 return true;
             }
         } catch (Throwable th) {
-            Log.i(TAG, "consumeProp err:");
+            Log.error(TAG, "consumeProp err:");
             Log.printStackTrace(TAG, th);
         }
         return false;
@@ -5761,7 +5777,7 @@ public class AntForestV2 extends ModelTask {
                 TimeUtil.sleep(300);
             }
         } catch (Throwable th) {
-            Log.i(TAG, "getVitalityItemList err:");
+            Log.error(TAG, "getVitalityItemList err:");
             Log.printStackTrace(TAG, th);
         }
         return itemInfoVOList;
@@ -5781,7 +5797,7 @@ public class AntForestV2 extends ModelTask {
                 getSkuInfoByItemInfoVO(itemInfoVO);
             }
         } catch (Throwable th) {
-            Log.i(TAG, "getAllSkuInfo err:");
+            Log.error(TAG, "getAllSkuInfo err:");
             Log.printStackTrace(TAG, th);
         }
     }
@@ -5797,7 +5813,7 @@ public class AntForestV2 extends ModelTask {
             JSONObject spuItemInfoVo = jo.getJSONObject("spuItemInfoVO");
             getSkuInfoByItemInfoVO(spuItemInfoVo);
         } catch (Throwable th) {
-            Log.i(TAG, "getSkuInfoBySpuId err:");
+            Log.error(TAG, "getSkuInfoBySpuId err:");
             Log.printStackTrace(TAG, th);
         }
     }
@@ -5820,7 +5836,7 @@ public class AntForestV2 extends ModelTask {
             VitalityBenefitIdMap.save(UserIdMap.getCurrentUid());
             IconRegistry.saveAndPrefetch();
         } catch (Throwable th) {
-            Log.i(TAG, "getSkuInfoByItemInfoVO err:");
+            Log.error(TAG, "getSkuInfoByItemInfoVO err:");
             Log.printStackTrace(TAG, th);
         }
     }
@@ -5859,7 +5875,7 @@ public class AntForestV2 extends ModelTask {
             }
             getSkuInfoBySpuId(spuId);
         } catch (Throwable th) {
-            Log.i(TAG, "exchangeBenefit err:");
+            Log.error(TAG, "exchangeBenefit err:");
             Log.printStackTrace(TAG, th);
         }
         return false;
@@ -5874,7 +5890,7 @@ public class AntForestV2 extends ModelTask {
                 return true;
             }
         } catch (Throwable th) {
-            Log.i(TAG, "exchangeBenefit err:");
+            Log.error(TAG, "exchangeBenefit err:");
             Log.printStackTrace(TAG, th);
         }
         return false;
@@ -5892,7 +5908,7 @@ public class AntForestV2 extends ModelTask {
             }
             return MessageUtil.checkResultCode(TAG, jo);
         } catch (Throwable th) {
-            Log.i(TAG, "exchangeBenefit err:");
+            Log.error(TAG, "exchangeBenefit err:");
             Log.printStackTrace(TAG, th);
         }
         return false;
@@ -5944,6 +5960,7 @@ public class AntForestV2 extends ModelTask {
             JSONObject joTeamMemberList = new JSONObject(AntForestRpcCall.queryTeamMemberList(teamId));
             if (!MessageUtil.checkResultCode(TAG, joTeamMemberList)) {
                 Log.info("组队浇水👥[" + UserIdMap.getShowName(UserIdMap.getCurrentUid()) + "]查询队伍成员失败, 我的队伍种树" + n(treeCountForFlag) + "颗/前6万名种树" + n(targetPlantNums) + "颗(" + rankRewardStatus + ");");
+                Log.error("组队浇水👥[" + UserIdMap.getShowName(UserIdMap.getCurrentUid()) + "]查询队伍成员失败, 我的队伍种树" + n(treeCountForFlag) + "颗/前6万名种树" + n(targetPlantNums) + "颗(" + rankRewardStatus + ");");
                 return;
             }
             JSONObject teamDetail = joTeamMemberList.optJSONObject("teamDetail");
@@ -6118,7 +6135,7 @@ public class AntForestV2 extends ModelTask {
                 return true;
             }
         } catch (Throwable th) {
-            Log.i(TAG, "updateUserConfig err:");
+            Log.error(TAG, "updateUserConfig err:");
             Log.printStackTrace(TAG, th);
         }
         return false;
@@ -6218,7 +6235,7 @@ public class AntForestV2 extends ModelTask {
                     loveteamWater(loveTeamId, finalWaterAmount);
                 }
             } catch (Throwable th) {
-                Log.i(TAG, "loveteam err:");
+                Log.error(TAG, "loveteam err:");
                 Log.printStackTrace(TAG, th);
             }
         }
@@ -6232,7 +6249,7 @@ public class AntForestV2 extends ModelTask {
                 Toast.show("真爱浇水🚿给[" + loveteamWater + "]合种浇水" + loveteamWaterNum + "g");
             }
         } catch (Throwable th) {
-            Log.i(TAG, "loveteamWater err:");
+            Log.error(TAG, "loveteamWater err:");
             Log.printStackTrace(TAG, th);
         }
     }
@@ -6267,7 +6284,7 @@ public class AntForestV2 extends ModelTask {
             }
             return false;
         } catch (Throwable th) {
-            Log.i(TAG, "updateUserConfigEnergyPvp err:");
+            Log.error(TAG, "updateUserConfigEnergyPvp err:");
             Log.printStackTrace(TAG, th);
         }
         return false;
@@ -6316,7 +6333,7 @@ public class AntForestV2 extends ModelTask {
                 }
             }
         } catch (Throwable th) {
-            Log.i(TAG, "queryPvpHomeInfo err:");
+            Log.error(TAG, "queryPvpHomeInfo err:");
             Log.printStackTrace(TAG, th);
         }
 
@@ -6357,7 +6374,7 @@ public class AntForestV2 extends ModelTask {
                 }
             }
         } catch (Throwable th) {
-            Log.i(TAG, "receivePvpRewards err:");
+            Log.error(TAG, "receivePvpRewards err:");
             Log.printStackTrace(TAG, th);
         }
     }
@@ -6384,7 +6401,7 @@ public class AntForestV2 extends ModelTask {
                 dressDetail.put(position, batchType);
             }
         } catch (Throwable th) {
-            Log.i(TAG, "getDressDetail err:");
+            Log.error(TAG, "getDressDetail err:");
             Log.printStackTrace(TAG, th);
         }
         return dressDetail;
@@ -6421,7 +6438,7 @@ public class AntForestV2 extends ModelTask {
                 Log.forest("装扮保护🔐皮肤修改,芝麻粒已为你自动恢复!");
             }
         } catch (Throwable th) {
-            Log.i(TAG, "checkDressDetail err:");
+            Log.error(TAG, "checkDressDetail err:");
             Log.printStackTrace(TAG, th);
         }
     }
@@ -6453,7 +6470,7 @@ public class AntForestV2 extends ModelTask {
             }
             return isTakeOff;
         } catch (Throwable th) {
-            Log.i(TAG, "queryUserDressForBackpack err:");
+            Log.error(TAG, "queryUserDressForBackpack err:");
             Log.printStackTrace(TAG, th);
         }
         return false;
@@ -6464,7 +6481,7 @@ public class AntForestV2 extends ModelTask {
             JSONObject jo = new JSONObject(AntForestRpcCall.wearDress(dressType));
             return MessageUtil.checkResultCode(TAG, jo);
         } catch (Throwable th) {
-            Log.i(TAG, "wearDress err:");
+            Log.error(TAG, "wearDress err:");
             Log.printStackTrace(TAG, th);
         }
         return false;
@@ -6475,7 +6492,7 @@ public class AntForestV2 extends ModelTask {
             JSONObject jo = new JSONObject(AntForestRpcCall.takeOffDress(dressType, position));
             return MessageUtil.checkResultCode(TAG, jo);
         } catch (Throwable th) {
-            Log.i(TAG, "takeOffDress err:");
+            Log.error(TAG, "takeOffDress err:");
             Log.printStackTrace(TAG, th);
         }
         return false;
@@ -6548,7 +6565,7 @@ public class AntForestV2 extends ModelTask {
                     try {
                         Thread.sleep(readyTime);
                     } catch (InterruptedException e) {
-                        Log.i("终止[" + userName + "]蹲点收取任务, 任务ID[" + getId() + "]");
+                        Log.error("终止[" + userName + "]蹲点收取任务, 任务ID[" + getId() + "]");
                         return;
                     }
                 }

@@ -47,12 +47,14 @@ public class ReadingDada {
                     return true;
                 } else {
                     Log.record("答题失败");
+                    Log.error("答题失败");
                 }
             } else {
                 Log.record("获取问题失败");
+                Log.error("获取问题失败");
             }
         } catch (Throwable e) {
-            Log.i(TAG, "answerQuestion err:");
+            Log.error(TAG, "answerQuestion err:");
             Log.printStackTrace(TAG, e);
         }
         return false;

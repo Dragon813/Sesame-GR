@@ -143,6 +143,14 @@ public class AntOceanRpcCall {
     public static String collectEnergy(String bubbleId, String userId) {
         return ApplicationHook.requestString("alipay.antmember.forest.h5.collectEnergy", "[{\"bubbleIds\":[" + bubbleId + "],\"channel\":\"ocean\",\"source\":\"ANT_FOREST\",\"uniqueId\":\"" + getUniqueId() + "\",\"userId\":\"" + userId + "\",\"version\":\"" + VERSION + "\"}]");
     }
+
+    /**
+     * 收取鱼被点赞的能量（鱼被赞气泡，每个1g）
+     */
+    public static String collectFishAppraiseEnergy(String bubbleIds, String userId) {
+        return ApplicationHook.requestString("alipay.antmember.forest.h5.collectEnergy",
+            "[{\"bizType\":\"yubeizan\",\"bubbleIds\":[" + bubbleIds + "],\"channel\":\"aifish\",\"source\":\"ANT_OCEAN\",\"uniqueId\":\"" + getAntfishUniqueId() + "\",\"userId\":\"" + userId + "\"}]");
+    }
     
     public static String cleanFriendOcean(String userId) {
         return ApplicationHook.requestString("alipay.antocean.ocean.h5.cleanFriendOcean", "[{\"cleanedUserId\":\"" + userId + "\",\"source\":\"ANT_FOREST\",\"uniqueId\":\"" + getUniqueId() + "\"}]");
@@ -237,6 +245,14 @@ public class AntOceanRpcCall {
     public static String antfishNotice() {
         return ApplicationHook.requestString("alipay.antaifish.h5.notice", 
             "[{\"noticeReqList\":[{\"extInfo\":\"\",\"needDetail\":true,\"noticeType\":\"fish_rescued_or_restored\"}],\"source\":\"ANT_OCEAN\",\"uniqueId\":\"" + getAntfishUniqueId() + "\"}]");
+    }
+
+    /**
+     * 清理心动小鱼被点赞红点
+     */
+    public static String antfishClearAppraiseNotice() {
+        return ApplicationHook.requestString("alipay.antaifish.h5.notice.clear",
+            "[{\"noticeTypeList\":[\"receive_new_appraise\"],\"source\":\"ANT_OCEAN\",\"uniqueId\":\"" + getAntfishUniqueId() + "\"}]");
     }
     
     /**

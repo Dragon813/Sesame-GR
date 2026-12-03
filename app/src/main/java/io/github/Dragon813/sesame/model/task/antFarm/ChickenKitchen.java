@@ -98,7 +98,7 @@ public class ChickenKitchen {
                 }
             }
         } catch (Throwable t) {
-            Log.i(TAG, "collectDailyFoodMaterial err:");
+            Log.error(TAG, "collectDailyFoodMaterial err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -118,7 +118,7 @@ public class ChickenKitchen {
                 }
             }
         } catch (Throwable t) {
-            Log.i(TAG, "collectDailyLimitedFoodMaterial err:");
+            Log.error(TAG, "collectDailyLimitedFoodMaterial err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -141,7 +141,7 @@ public class ChickenKitchen {
                 }
             }
         } catch (Throwable t) {
-            Log.i(TAG, "cook err:");
+            Log.error(TAG, "cook err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -189,7 +189,7 @@ public class ChickenKitchen {
             TimeUtil.sleep(RandomUtil.delay());
             return true;
         } catch (Throwable t) {
-            Log.i(TAG, "makeSnackByFeed err:");
+            Log.error(TAG, "makeSnackByFeed err:");
             Log.printStackTrace(TAG, t);
         }
         return false;
@@ -226,7 +226,7 @@ public class ChickenKitchen {
                 }
             }
         } catch (Throwable t) {
-            Log.i(TAG, "useFarmFood err:");
+            Log.error(TAG, "useFarmFood err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -262,7 +262,7 @@ public class ChickenKitchen {
             }
             return true;
         } catch (Throwable t) {
-            Log.i(TAG, "useFarmFoodOne err:");
+            Log.error(TAG, "useFarmFoodOne err:");
             Log.printStackTrace(TAG, t);
         }
         return false;
@@ -446,7 +446,7 @@ public class ChickenKitchen {
                 TimeUtil.sleep(RandomUtil.delay());
             }
         } catch (Throwable t) {
-            Log.i(TAG, "chickenChefCook err:");
+            Log.error(TAG, "chickenChefCook err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -494,7 +494,7 @@ public class ChickenKitchen {
             Log.record("小鸡大厨👨🏻‍🍳风味手帐菜品" + dishes.size() + "道");
             return dishes;
         } catch (Throwable t) {
-            Log.i(TAG, "loadAiKitchenDishes err:");
+            Log.error(TAG, "loadAiKitchenDishes err:");
             Log.printStackTrace(TAG, t);
         }
         return null;
@@ -797,7 +797,7 @@ public class ChickenKitchen {
             }
             Log.info(info.toString());
         } catch (Throwable t) {
-            Log.i(TAG, "chickenChefCookbookInfo err:");
+            Log.error(TAG, "chickenChefCookbookInfo err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -930,7 +930,7 @@ public class ChickenKitchen {
                         delegatedKeys, 3, 1500);
             }
         } catch (Throwable t) {
-            Log.i(TAG, "chickenChefTask err:");
+            Log.error(TAG, "chickenChefTask err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -946,7 +946,7 @@ public class ChickenKitchen {
             TimeUtil.sleep(1000);
             return success;
         } catch (Throwable t) {
-            Log.i(TAG, "chickenChefTaskAward err:");
+            Log.error(TAG, "chickenChefTaskAward err:");
             Log.printStackTrace(TAG, t);
         }
         return false;
@@ -1007,7 +1007,7 @@ public class ChickenKitchen {
                 TimeUtil.sleep(1000);
             }
         } catch (Throwable t) {
-            Log.i(TAG, "chickenChefShareIngredient err:");
+            Log.error(TAG, "chickenChefShareIngredient err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -1062,11 +1062,12 @@ public class ChickenKitchen {
                         Log.record("黑白名单🈲小鸡大厨任务自动设置: " + blackListField.getValue());
                     } else {
                         Log.record("小鸡大厨任务黑白名单设置失败");
+                        Log.error("小鸡大厨任务黑白名单设置失败");
                     }
                 }
             }
         } catch (Throwable t) {
-            Log.i(TAG, "initChickenChefTaskListMap err:");
+            Log.error(TAG, "initChickenChefTaskListMap err:");
             Log.printStackTrace(TAG, t);
         }
     }

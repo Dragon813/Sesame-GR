@@ -63,7 +63,7 @@ public class SesameAlchemy {
                 pointTreasureBox();
             }
         } catch (Throwable t) {
-            Log.i(TAG, "run err:");
+            Log.error(TAG, "run err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -94,7 +94,7 @@ public class SesameAlchemy {
                 Log.other("芝麻积分🎁宝箱#获得[" + (openData != null ? openData.optInt("rewardAmount", data.optInt("rewardAmount", 0)) : data.optInt("rewardAmount", 0)) + "芝麻粒]");
             }
         } catch (Throwable t) {
-            Log.i(TAG, "pointTreasureBox err:");
+            Log.error(TAG, "pointTreasureBox err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -133,7 +133,7 @@ public class SesameAlchemy {
                 }
             }
         } catch (Throwable t) {
-            Log.i(TAG, "alchemy err:");
+            Log.error(TAG, "alchemy err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -179,7 +179,7 @@ public class SesameAlchemy {
             }
             return false;
         } catch (Throwable t) {
-            Log.i(TAG, "alchemySign err:");
+            Log.error(TAG, "alchemySign err:");
             Log.printStackTrace(TAG, t);
             return false;
         }
@@ -225,7 +225,7 @@ public class SesameAlchemy {
             }
             return true;
         } catch (Throwable t) {
-            Log.i(TAG, "timeLimitedTask err:");
+            Log.error(TAG, "timeLimitedTask err:");
             Log.printStackTrace(TAG, t);
             return false;
         }
@@ -322,7 +322,7 @@ public class SesameAlchemy {
                 Log.i(TAG, "已满级#本轮炼金[" + done + "次]后停止");
             }
         } catch (Throwable t) {
-            Log.i(TAG, "doAlchemyLoop err:");
+            Log.error(TAG, "doAlchemyLoop err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -359,7 +359,7 @@ public class SesameAlchemy {
                 }
             }
         } catch (Throwable t) {
-            Log.i(TAG, "useAlchemyItems err:");
+            Log.error(TAG, "useAlchemyItems err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -380,7 +380,7 @@ public class SesameAlchemy {
                     + (levelUpCount > 0 ? "#升级[" + levelUpCount + "级→lv" + level + "]" : "")
                     + "#金币余额[" + goldBalance + "]#芝麻粒余额[" + zmlBalance + "]");
         } catch (Throwable t) {
-            Log.i(TAG, "summaryAlchemy err:");
+            Log.error(TAG, "summaryAlchemy err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -420,7 +420,7 @@ public class SesameAlchemy {
             }
             return true;
         } catch (Throwable t) {
-            Log.i(TAG, "claimStageAward err:");
+            Log.error(TAG, "claimStageAward err:");
             Log.printStackTrace(TAG, t);
             return false;
         }
@@ -466,7 +466,7 @@ public class SesameAlchemy {
                 exchangeManure(index.optJSONObject("manureExchangeInfo"), dailyLimit, reserveZml);
             }
         } catch (Throwable t) {
-            Log.i(TAG, "goldenBean err:");
+            Log.error(TAG, "goldenBean err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -495,7 +495,7 @@ public class SesameAlchemy {
             Status.flagToday("BlackList::initAlchemyGB");
             Log.record("同步任务🉑炼金金豆任务列表(与农场金豆共用黑名单)");
         } catch (Throwable t) {
-            Log.i(TAG, "syncGoldenBeanTaskList err:");
+            Log.error(TAG, "syncGoldenBeanTaskList err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -536,7 +536,7 @@ public class SesameAlchemy {
             Log.other("炼金金豆🎁每日签到#获得[" + awardCount + "金豆]");
             return true;
         } catch (Throwable t) {
-            Log.i(TAG, "zhimaSign err:");
+            Log.error(TAG, "zhimaSign err:");
             Log.printStackTrace(TAG, t);
             return false;
         }
@@ -663,7 +663,7 @@ public class SesameAlchemy {
                 }
                 TimeUtil.sleep(500);
             } catch (Throwable t) {
-                Log.i(TAG, "doTaskList err:");
+                Log.error(TAG, "doTaskList err:");
                 Log.printStackTrace(TAG, t);
             }
         }
@@ -729,7 +729,7 @@ public class SesameAlchemy {
                     }
                 }
             } catch (Throwable t) {
-                Log.i(TAG, "pollAndReceiveDelegatedGames err:");
+                Log.error(TAG, "pollAndReceiveDelegatedGames err:");
                 Log.printStackTrace(TAG, t);
                 return;
             }
@@ -821,7 +821,7 @@ public class SesameAlchemy {
                 return true;
             }
         } catch (Throwable t) {
-            Log.i(TAG, "finishTask err:");
+            Log.error(TAG, "finishTask err:");
             Log.printStackTrace(TAG, t);
         }
         return false;
@@ -841,7 +841,7 @@ public class SesameAlchemy {
                 return true;
             }
         } catch (Throwable t) {
-            Log.i(TAG, "receiveTaskAward err:");
+            Log.error(TAG, "receiveTaskAward err:");
             Log.printStackTrace(TAG, t);
         }
         return false;
@@ -868,7 +868,7 @@ public class SesameAlchemy {
             int remainQuota = exchangeInfo.optInt("remainQuota", 0);
             // 服务端字段异常防御：折算比例/最低兑换额非法时不兑换（勿用默认值掩盖，避免超额消耗芝麻粒）
             if (beanReward <= 0 || minExchange <= 0) {
-                Log.i(TAG, "换金豆服务端字段异常#beanReward=" + beanReward + "#minExchangeAmount=" + minExchange + "，跳过");
+                Log.error(TAG, "换金豆服务端字段异常#beanReward=" + beanReward + "#minExchangeAmount=" + minExchange + "，跳过");
                 return;
             }
             if (currentManure <= 0 || remainQuota <= 0) {
@@ -920,7 +920,7 @@ public class SesameAlchemy {
             Log.other("炼金金豆💰芝麻粒换金豆#消耗[" + manureCost + "芝麻粒]获得[" + beanDelta + "金豆]"
                     + (newRemainQuota >= 0 ? "#今日剩余额度[" + newRemainQuota + "]" : ""));
         } catch (Throwable t) {
-            Log.i(TAG, "exchangeManure err:");
+            Log.error(TAG, "exchangeManure err:");
             Log.printStackTrace(TAG, t);
         }
     }

@@ -199,6 +199,10 @@ public class Log {
         runtimeLogger.i(s);  // 错误日志无条件写入 runtime，不受 recordRuntimeInfo 开关影响
     }
 
+    public static void error(String tag, String s) {
+        error(tag + ", " + s);
+    }
+
     public static void printStackTrace(Throwable t) {
         String str = android.util.Log.getStackTraceString(t);
         errorLogger.i(str);

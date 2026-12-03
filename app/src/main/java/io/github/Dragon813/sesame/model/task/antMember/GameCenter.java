@@ -265,7 +265,7 @@ public class GameCenter {
             return ok;
         } catch (Throwable t) {
             infoStepFailed.add(name);
-            Log.i(TAG, "enableGameCenter." + name + " err:");
+            Log.error(TAG, "enableGameCenter." + name + " err:");
             Log.printStackTrace(TAG, t);
             return false;
         }
@@ -277,7 +277,7 @@ public class GameCenter {
         JSONObject root = json(GameCenterRpcCall.querySignInBall());
         if (!ok(root)) {
             infoSignIn = "查询失败";
-            Log.i("游戏中心🎮[签到查询失败]#" + messageOf(root));
+            Log.error("游戏中心🎮[签到查询失败]#" + messageOf(root));
             return false;
         }
         JSONObject data = root.optJSONObject("data");
@@ -300,7 +300,7 @@ public class GameCenter {
         JSONObject sign = json(GameCenterRpcCall.continueSignIn());
         if (!ok(sign)) {
             infoSignIn = "签到失败";
-            Log.i("游戏中心🎮[签到失败]#" + messageOf(sign));
+            Log.error("游戏中心🎮[签到失败]#" + messageOf(sign));
             return false;
         }
         JSONObject signData = sign.optJSONObject("data");
@@ -330,7 +330,7 @@ public class GameCenter {
             return true;
         }
         infoSignIn = "签到失败";
-        Log.i("游戏中心🎮[签到失败]#" + (title.isEmpty() && desc.isEmpty() ? String.valueOf(sign) : title + " " + desc));
+        Log.error("游戏中心🎮[签到失败]#" + (title.isEmpty() && desc.isEmpty() ? String.valueOf(sign) : title + " " + desc));
         return false;
     }
 
@@ -354,7 +354,7 @@ public class GameCenter {
     private static boolean doPointBall() {
         JSONObject root = json(GameCenterRpcCall.queryPointBallList());
         if (!ok(root)) {
-            Log.i("游戏中心🎮[查询待收乐豆失败]#" + messageOf(root));
+            Log.error("游戏中心🎮[查询待收乐豆失败]#" + messageOf(root));
             return false;
         }
         JSONObject data = root.optJSONObject("data");
@@ -365,7 +365,7 @@ public class GameCenter {
         }
         JSONObject batch = json(GameCenterRpcCall.batchReceivePointBall());
         if (!ok(batch)) {
-            Log.i("游戏中心🎮[一键领取乐豆失败]#" + messageOf(batch));
+            Log.error("游戏中心🎮[一键领取乐豆失败]#" + messageOf(batch));
             return false;
         }
         JSONObject batchData = batch.optJSONObject("data");
@@ -418,7 +418,7 @@ public class GameCenter {
                 }
             }
             if (!homeOk && !taskOk) {
-                Log.i("游戏中心🎮[赚现金任务查询失败]");
+                Log.error("游戏中心🎮[赚现金任务查询失败]");
                 return round > 1;
             }
             // 2026-11-19（gc22）：浮球完成接口必须要模块级 gameModuleId，任务对象里没有这个字段。
@@ -561,7 +561,7 @@ public class GameCenter {
                         Log.other("游戏中心🎮赚现金任务[" + title
                                 + "]#提交浮球完成");
                     } else {
-                        Log.i("游戏中心🎮赚现金任务[" + title + "]#浮球链路失败，保留待办");
+                        Log.error("游戏中心🎮赚现金任务[" + title + "]#浮球链路失败，保留待办");
                     }
                     TimeUtil.sleep(waitMs);
                     continue;
@@ -585,7 +585,7 @@ public class GameCenter {
                             JSONObject signResp = json(GameCenterRpcCall.p2ePlatformTaskSignUp(taskId, taskToken,
                                     actionChannelOf(task), sourceOf(task)));
                             if (!ok(signResp)) {
-                                Log.i("游戏中心🎮赚现金任务[" + title + "]#报名失败#" + messageOf(signResp)
+                                Log.error("游戏中心🎮赚现金任务[" + title + "]#报名失败#" + messageOf(signResp)
                                         + "#原始=" + clip(String.valueOf(signResp)));
                                 TimeUtil.sleep(waitMs);
                                 continue;
@@ -626,7 +626,7 @@ public class GameCenter {
                         actedThisRound = true;
                         // 同上：受理不算进展。
                     } else {
-                        Log.i("游戏中心🎮赚现金任务[" + title + "]#完成失败#" + messageOf(jo));
+                        Log.error("游戏中心🎮赚现金任务[" + title + "]#完成失败#" + messageOf(jo));
                     }
                     TimeUtil.sleep(waitMs);
                     continue;
@@ -682,7 +682,7 @@ public class GameCenter {
         if (ok) {
             Log.other("游戏中心🎮赚现金任务[" + title + "]#厂商进度已上报");
         } else {
-            Log.i("游戏中心🎮赚现金任务[" + title + "]#厂商上报失败(通用表)，保留待办");
+            Log.error("游戏中心🎮赚现金任务[" + title + "]#厂商上报失败(通用表)，保留待办");
         }
         return ok;
     }
@@ -757,7 +757,7 @@ public class GameCenter {
             Status.flagToday(flagKey);
             return true;
         }
-        Log.i("游戏中心🎮赚现金任务[" + title + "]#领取失败#" + messageOf(jo));
+        Log.error("游戏中心🎮赚现金任务[" + title + "]#领取失败#" + messageOf(jo));
         return false;
     }
 
@@ -848,7 +848,7 @@ public class GameCenter {
             JSONObject ack = json(GameCenterRpcCall.submitUserPlayDurationAction(appId, chunk, source));
             if (ack != null && ack.has("errorCode")) {
                 ackOk = false;
-                Log.i("游戏中心🎮赚现金任务[" + title + "]#浏览时长上报失败#" + messageOf(ack));
+                Log.error("游戏中心🎮赚现金任务[" + title + "]#浏览时长上报失败#" + messageOf(ack));
                 break;
             }
             reported += chunk;
@@ -860,7 +860,7 @@ public class GameCenter {
         JSONObject complete = json(GameCenterRpcCall.p2eFloatingBallComplete(gameId, gameModuleId, oriChInfo,
                 source, trafficDriverId, types));
         if (!ok(complete)) {
-            Log.i("游戏中心🎮赚现金任务[" + title + "]#浮球完成失败#" + messageOf(complete));
+            Log.error("游戏中心🎮赚现金任务[" + title + "]#浮球完成失败#" + messageOf(complete));
             return false;
         }
         // 服务端把时长/完成受理后还要回查确认，不能直接当成功（gc19 的教训：受理 ≠ 记账）。
@@ -1119,7 +1119,7 @@ public class GameCenter {
         String exgStatus = exchangeData == null ? "" : upper(exchangeData.optString("exgStatus", ""));
         if (!ok(exchange) || !"SUCCESS".equals(exgStatus)) {
             boolean retryable = exchange != null && exchange.optBoolean("retryable");
-            Log.i("游戏中心🎮[赚现金提现]#" + (retryable ? "可重试失败:" : "提交未确认:") + messageOf(exchange));
+            Log.error("游戏中心🎮[赚现金提现]#" + (retryable ? "可重试失败:" : "提交未确认:") + messageOf(exchange));
             return false;
         }
         String amount = exchangeData.optString("amount", prize.optString("prizeAmount", ""));
@@ -1128,7 +1128,7 @@ public class GameCenter {
 
         JSONObject rePage = json(GameCenterRpcCall.queryP2eGoldExchangePrizePage());
         if (!ok(rePage)) {
-            Log.i("游戏中心🎮[赚现金提现]#提交成功但回查失败");
+            Log.error("游戏中心🎮[赚现金提现]#提交成功但回查失败");
             return false;
         }
         JSONObject reData = rePage.optJSONObject("data");
@@ -1211,7 +1211,7 @@ public class GameCenter {
             Log.i("游戏中心🎮[" + scene + "]#已处理过，跳过重复处理:" + message);
             return true;
         }
-        Log.i("游戏中心🎮[" + scene + "]#失败:" + message);
+        Log.error("游戏中心🎮[" + scene + "]#失败:" + message);
         return false;
     }
 
@@ -1459,7 +1459,7 @@ public class GameCenter {
         try {
             return new JSONObject(text);
         } catch (Throwable t) {
-            Log.i(TAG, "json parse err: " + (text.length() > 200 ? text.substring(0, 200) : text));
+            Log.error(TAG, "json parse err: " + (text.length() > 200 ? text.substring(0, 200) : text));
             return null;
         }
     }

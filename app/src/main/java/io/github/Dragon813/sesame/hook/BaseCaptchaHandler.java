@@ -57,6 +57,7 @@ public abstract class BaseCaptchaHandler {
             return handleSlideCaptcha(activity, root);
         } catch (Exception e) {
             Log.record("滑动验证🆘处理验证码页面时发生异常: " + e);
+            Log.error("滑动验证🆘处理验证码页面时发生异常: " + e);
             return false;
         }
     }
@@ -83,6 +84,7 @@ public abstract class BaseCaptchaHandler {
             return performSlideAndVerify(activity, slideTextInDialog);
         } catch (Exception e) {
             Log.record("滑动验证🆘处理滑动验证码时发生错误: " + e);
+            Log.error("滑动验证🆘处理滑动验证码时发生错误: " + e);
             return false;
         } finally {
             captchaProcessingMutex.unlock();
@@ -106,6 +108,7 @@ public abstract class BaseCaptchaHandler {
         SlideCoordinates coordinates = calculateSlideCoordinates(activity, sliderView);
         if (coordinates == null) {
             Log.record("滑动验证🆘计算滑动坐标失败，滑动无法执行。");
+            Log.error("滑动验证🆘计算滑动坐标失败，滑动无法执行。");
             return false;
         }
         
@@ -265,6 +268,7 @@ public abstract class BaseCaptchaHandler {
             return SimplePageManager.tryGetTopView(SLIDE_VERIFY_TEXT_XPATH);
         } catch (Exception e) {
             Log.record("滑动验证🆘由于异常导致查找验证码文本失败:"+e);
+            Log.error("滑动验证🆘由于异常导致查找验证码文本失败:"+e);
             return null;
         }
     }

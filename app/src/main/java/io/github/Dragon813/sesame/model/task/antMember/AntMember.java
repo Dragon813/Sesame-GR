@@ -319,6 +319,7 @@ public class AntMember extends ModelTask {
                     }
                     else {
                         Log.record("会员任务黑白名单设置失败");
+                        Log.error("会员任务黑白名单设置失败");
                     }
                 }
             }
@@ -442,11 +443,12 @@ public class AntMember extends ModelTask {
                 }
                 else {
                     Log.record("会员芝麻信用任务芝麻粒黑白名单设置失败");
+                    Log.error("会员芝麻信用任务芝麻粒黑白名单设置失败");
                 }
             }
         }
         catch (Throwable t) {
-            Log.i(TAG, "initMemberTaskListMap err:");
+            Log.error(TAG, "initMemberTaskListMap err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -465,7 +467,7 @@ public class AntMember extends ModelTask {
             }
         }
         catch (Throwable t) {
-            Log.i(TAG, "memberSign err:");
+            Log.error(TAG, "memberSign err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -498,7 +500,7 @@ public class AntMember extends ModelTask {
             }
         }
         catch (Throwable t) {
-            Log.i(TAG, "queryPointCert err:");
+            Log.error(TAG, "queryPointCert err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -538,7 +540,7 @@ public class AntMember extends ModelTask {
             while (true);
         }
         catch (Throwable t) {
-            Log.i(TAG, "signPageTaskList err:");
+            Log.error(TAG, "signPageTaskList err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -559,7 +561,7 @@ public class AntMember extends ModelTask {
             }
         }
         catch (Throwable t) {
-            Log.i(TAG, "queryAllStatusTaskList err:");
+            Log.error(TAG, "queryAllStatusTaskList err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -588,7 +590,7 @@ public class AntMember extends ModelTask {
             PromiseSimpleTemplateIdMap.save(UserIdMap.getCurrentUid());
         }
         catch (Throwable t) {
-            Log.i(TAG, "promise err:");
+            Log.error(TAG, "promise err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -628,7 +630,7 @@ public class AntMember extends ModelTask {
             return result;
         }
         catch (Throwable t) {
-            Log.i(TAG, "querySingleTemplate err:");
+            Log.error(TAG, "querySingleTemplate err:");
             Log.printStackTrace(TAG, t);
         }
         return null;
@@ -656,7 +658,7 @@ public class AntMember extends ModelTask {
             }
         }
         catch (Throwable t) {
-            Log.i(TAG, "promiseJoin err:");
+            Log.error(TAG, "promiseJoin err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -691,13 +693,13 @@ public class AntMember extends ModelTask {
                 }
                 catch (Throwable itemErr) {
                     // 单个任务字段异常(extInfo非数字等)不中断整批任务
-                    Log.i(TAG, "doBrowseTask item err:");
+                    Log.error(TAG, "doBrowseTask item err:");
                     Log.printStackTrace(TAG, itemErr);
                 }
             }
         }
         catch (Throwable t) {
-            Log.i(TAG, "doBrowseTask err:");
+            Log.error(TAG, "doBrowseTask err:");
             Log.printStackTrace(TAG, t);
         }
         return doubleCheck;
@@ -743,7 +745,7 @@ public class AntMember extends ModelTask {
             }
         }
         catch (Throwable t) {
-            Log.i(TAG, "doBrowseTask err:");
+            Log.error(TAG, "doBrowseTask err:");
             Log.printStackTrace(TAG, t);
         }
         return doubleCheck;
@@ -1015,7 +1017,7 @@ public class AntMember extends ModelTask {
                 }
             }
         } catch (Throwable th) {
-            Log.i(TAG, "sesameInfo 查询失败:");
+            Log.error(TAG, "sesameInfo 查询失败:");
             Log.printStackTrace(TAG, th);
         }
         StringBuilder info = new StringBuilder();
@@ -1065,7 +1067,7 @@ public class AntMember extends ModelTask {
             if (MessageUtil.checkResultCode(TAG, jo)) {
             }
         } catch (Throwable t) {
-            Log.i(TAG, "collectCreditFeedback err:");
+            Log.error(TAG, "collectCreditFeedback err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -1138,7 +1140,7 @@ public class AntMember extends ModelTask {
             Log.other("黄金票🏦本次总共获得[" + JsonUtil.getValueByPath(object, "collectedCamp.amount") + "]");
         }
         catch (Throwable th) {
-            Log.i(TAG, "signIn err:");
+            Log.error(TAG, "signIn err:");
             Log.printStackTrace(TAG, th);
         }
     }
@@ -1175,7 +1177,7 @@ public class AntMember extends ModelTask {
             }
         }
         catch (Throwable t) {
-            Log.i(TAG, "doTask err:");
+            Log.error(TAG, "doTask err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -1202,7 +1204,7 @@ public class AntMember extends ModelTask {
             }
         }
         catch (Throwable t) {
-            Log.i(TAG, "queryModularTaskList err:");
+            Log.error(TAG, "queryModularTaskList err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -1244,7 +1246,7 @@ public class AntMember extends ModelTask {
             MemberBenefitIdMap.save(userId);
         }
         catch (Throwable t) {
-            Log.i(TAG, "memberPointExchangeBenefit err:");
+            Log.error(TAG, "memberPointExchangeBenefit err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -1258,7 +1260,7 @@ public class AntMember extends ModelTask {
             }
         }
         catch (Throwable t) {
-            Log.i(TAG, "exchangeBenefit err:");
+            Log.error(TAG, "exchangeBenefit err:");
             Log.printStackTrace(TAG, t);
         }
         return false;
@@ -1437,7 +1439,7 @@ public class AntMember extends ModelTask {
             return data.optJSONArray("toCompleteVOS");
         }
         catch (Throwable t) {
-            Log.i(TAG, "querySesameTasks err:");
+            Log.error(TAG, "querySesameTasks err:");
             Log.printStackTrace(TAG, t);
         }
         return null;
@@ -1469,7 +1471,7 @@ public class AntMember extends ModelTask {
             return true;
         }
         catch (Throwable t) {
-            Log.i(TAG, "collectSesameCreditFeedback err:");
+            Log.error(TAG, "collectSesameCreditFeedback err:");
             Log.printStackTrace(TAG, t);
         }
         return false;
@@ -1696,7 +1698,7 @@ public class AntMember extends ModelTask {
             }
         }
         catch (Throwable th) {
-            Log.i(TAG, "RecommendTask err:");
+            Log.error(TAG, "RecommendTask err:");
             Log.printStackTrace(TAG, th);
         }
     }
@@ -1735,7 +1737,7 @@ public class AntMember extends ModelTask {
                             Log.other("我的快递💌完成[" + prizeName + "]");
                         }
                         else {
-                            Log.i(TAG, "sendtrigger failed for taskId: " + taskId);
+                            Log.error(TAG, "sendtrigger failed for taskId: " + taskId);
                         }
                         TimeUtil.sleep(1000);
                     }
@@ -1743,7 +1745,7 @@ public class AntMember extends ModelTask {
             }
         }
         catch (Throwable th) {
-            Log.i(TAG, "OrdinaryTask err:");
+            Log.error(TAG, "OrdinaryTask err:");
             Log.printStackTrace(TAG, th);
         }
     }
@@ -1766,7 +1768,7 @@ public class AntMember extends ModelTask {
             }
         }
         catch (Throwable t) {
-            Log.i(TAG, "signinCalendar err:");
+            Log.error(TAG, "signinCalendar err:");
             Log.printStackTrace(TAG, t);
         }
     }

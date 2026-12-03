@@ -48,7 +48,7 @@ public class AntInsurance {
                 }
             }
         } catch (Throwable t) {
-            Log.i(TAG, "gainSumInsured err:"); Log.printStackTrace(TAG, t);
+            Log.error(TAG, "gainSumInsured err:"); Log.printStackTrace(TAG, t);
         }
     }
 
@@ -63,7 +63,7 @@ public class AntInsurance {
             } jo = jo.getJSONObject("data").getJSONObject("gainSumInsuredDTO");
             Log.other("蚂蚁保障🛡️领取保障金#获得[" + jo.optString("gainSumInsuredYuan") + "元保额]");
         } catch (Throwable t) {
-            Log.i(TAG, "gainMyAndFamilySumInsured err:"); Log.printStackTrace(TAG, t);
+            Log.error(TAG, "gainMyAndFamilySumInsured err:"); Log.printStackTrace(TAG, t);
         }
     }
 
@@ -85,7 +85,7 @@ public class AntInsurance {
                 }
             } Status.flagToday("insurance::lotteryDraw");
         } catch (Throwable t) {
-            Log.i(TAG, "lotteryDraw err:"); Log.printStackTrace(TAG, t);
+            Log.error(TAG, "lotteryDraw err:"); Log.printStackTrace(TAG, t);
         }
     }
 
@@ -103,7 +103,7 @@ public class AntInsurance {
                 }
             }
         } catch (Throwable t) {
-            Log.i(TAG, "beanSignIn err:"); Log.printStackTrace(TAG, t);
+            Log.error(TAG, "beanSignIn err:"); Log.printStackTrace(TAG, t);
         }
     }
 
@@ -129,7 +129,7 @@ public class AntInsurance {
                 Log.other("蚂蚁保障🛡️安心豆兑换[" + itemName + "]#消耗[" + realConsumePointAmount + "安心豆]");
             }
         } catch (Throwable t) {
-            Log.i(TAG, "beanExchange err:"); Log.printStackTrace(TAG, t);
+            Log.error(TAG, "beanExchange err:"); Log.printStackTrace(TAG, t);
         }
     }
 }

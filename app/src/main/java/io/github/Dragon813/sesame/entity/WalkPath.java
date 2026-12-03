@@ -49,7 +49,7 @@ public class WalkPath extends IdAndName {
                 }
             }
         } catch (Throwable t) {
-            Log.i("WalkPath", "获取主题列表失败:");
+            Log.error("WalkPath", "获取主题列表失败:");
             Log.printStackTrace("WalkPath", t);
         }
         return list;

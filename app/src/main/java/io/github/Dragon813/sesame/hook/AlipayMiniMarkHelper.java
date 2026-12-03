@@ -82,6 +82,7 @@ public class AlipayMiniMarkHelper {
                 }
             } catch (Throwable t) {
                 Log.debug("getAlipayMiniMark 调用失败 " + method.getDeclaringClass().getSimpleName() + ": " + t);
+                Log.error("getAlipayMiniMark 调用失败 " + method.getDeclaringClass().getSimpleName() + ": " + t);
             }
         }
         Log.debug("getAlipayMiniMark 无可用候选 appId=" + appId);
@@ -184,7 +185,7 @@ public class AlipayMiniMarkHelper {
                 }
                 Log.i("minimark 方法名扫描完毕 scanned=" + scanned + " 候选=" + CANDIDATES.size());
             } catch (Throwable t) {
-                Log.i("minimark 扫描失败: " + t);
+                Log.error("minimark 扫描失败: " + t);
             }
         }, "sesame-minimark-scan").start();
     }

@@ -321,6 +321,7 @@ public class BaseModel extends Model {
                 e.printStackTrace();
                 // 可选：记录错误日志，或跳过当前无效的JSON字符串
                 Log.debug("JSON解析失败，字符串内容：" + taskRpcRequestMethodAndData);
+                Log.error("JSON解析失败，字符串内容：" + taskRpcRequestMethodAndData);
             }
         }
     }

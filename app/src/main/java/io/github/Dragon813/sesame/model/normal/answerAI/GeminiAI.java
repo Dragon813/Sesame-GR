@@ -67,7 +67,7 @@ public class GeminiAI implements AnswerAIInterface {
             String json = response.body().string();
             if (!response.isSuccessful()) {
                 Log.other("Gemini请求失败");
-                Log.i("Gemini接口异常：" + json);
+                Log.error("Gemini接口异常：" + json);
                 //可能key出错了
                 return result;
             }

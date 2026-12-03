@@ -138,7 +138,7 @@ public class FriendWatch extends IdAndName {
             joFriendWatch.put(id, joSingle);
             writeJo(userId, joFriendWatch);
         } catch (Throwable th) {
-            Log.i(TAG, "friendWatch err:");
+            Log.error(TAG, "friendWatch err:");
             Log.printStackTrace(TAG, th);
         }
     }
@@ -167,7 +167,7 @@ public class FriendWatch extends IdAndName {
             joFriendWatch.put(id, joSingle);
             writeJo(userId, joFriendWatch);
         } catch (Throwable th) {
-            Log.i(TAG, "waterFriendWatch err:");
+            Log.error(TAG, "waterFriendWatch err:");
             Log.printStackTrace(TAG, th);
         }
     }
@@ -222,7 +222,7 @@ public class FriendWatch extends IdAndName {
                 writeJo(userId, joFriendWatch);
             }
         } catch (Throwable t) {
-            Log.i(TAG, "updateEnergySummation err:");
+            Log.error(TAG, "updateEnergySummation err:");
             Log.printStackTrace(TAG, t);
         }
         return count;
@@ -264,7 +264,7 @@ public class FriendWatch extends IdAndName {
             JSONObject joFriendWatch = readJo(userId);
             if (joFriendWatch == null || joFriendWatch.length() == 0) {
                 // 读取失败或文件为空: 绝不写回空对象, 避免好友统计被清零
-                Log.i(TAG, "updateDay skip: 统计文件为空或读取失败, 不写回空数据");
+                Log.error(TAG, "updateDay skip: 统计文件为空或读取失败, 不写回空数据");
                 return;
             }
             String dateStr = TimeUtil.getDateStr();
@@ -286,7 +286,7 @@ public class FriendWatch extends IdAndName {
             }
             writeJo(userId, joFriendWatch);
         } catch (Throwable th) {
-            Log.i(TAG, "friendWatchNewWeek err:");
+            Log.error(TAG, "friendWatchNewWeek err:");
             Log.printStackTrace(TAG, th);
         }
     }
@@ -392,7 +392,7 @@ public class FriendWatch extends IdAndName {
                 return o2.dayGet - o1.dayGet;
             });
         } catch (Throwable t) {
-            Log.i(TAG, "FriendWatch getList: ");
+            Log.error(TAG, "FriendWatch getList: ");
             Log.printStackTrace(TAG, t);
         }
         return list;

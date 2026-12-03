@@ -220,7 +220,7 @@ public class Status {
                 }
             }
         } catch (Exception e) {
-            Log.i(TAG, "获取wateredFriendList配置失败:");
+            Log.error(TAG, "获取wateredFriendList配置失败:");
             Log.printStackTrace(TAG, e);
         }
         
@@ -297,7 +297,7 @@ public class Status {
                 }
             }
         } catch (Exception e) {
-            Log.i(TAG, "获取wateredFriendList配置失败:");
+            Log.error(TAG, "获取wateredFriendList配置失败:");
             Log.printStackTrace(TAG, e);
         }
 
@@ -357,7 +357,7 @@ public class Status {
                 }
             }
         } catch (Exception e) {
-            Log.i(TAG, "保存wateredFriendList配置失败:");
+            Log.error(TAG, "保存wateredFriendList配置失败:");
             Log.printStackTrace(TAG, e);
         }
     }
@@ -415,7 +415,7 @@ public class Status {
                 }
             }
         } catch (Exception e) {
-            Log.i(TAG, "获取waterFriendList配置失败:");
+            Log.error(TAG, "获取waterFriendList配置失败:");
             Log.printStackTrace(TAG, e);
         }
         
@@ -717,7 +717,7 @@ public class Status {
         String currentUid = UserIdMap.getCurrentUid();
         try {
             if (StringUtil.isEmpty(currentUid)) {
-                Log.i(TAG, "用户为空，状态加载失败");
+                Log.error(TAG, "用户为空，状态加载失败");
                 throw new RuntimeException("用户为空，状态加载失败");
             }
             File statusFile = FileUtil.getStatusFile(currentUid);
@@ -740,7 +740,7 @@ public class Status {
         }
         catch (Throwable t) {
             Log.printStackTrace(TAG, t);
-            Log.i(TAG, "状态文件格式有误，已重置");
+            Log.error(TAG, "状态文件格式有误，已重置");
             Log.system(TAG, "状态文件格式有误，已重置");
             try {
                 JsonUtil.copyMapper().updateValue(INSTANCE, new Status());
@@ -773,6 +773,7 @@ public class Status {
         String currentUid = UserIdMap.getCurrentUid();
         if (StringUtil.isEmpty(currentUid)) {
             Log.record("用户为空，状态保存失败");
+            Log.error("用户为空，状态保存失败");
             throw new RuntimeException("用户为空，状态保存失败");
         }
         if (updateDay(nowCalendar)) {

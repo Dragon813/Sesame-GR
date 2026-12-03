@@ -46,18 +46,18 @@ public class MtopCaller {
         try {
             Object svc = MtopHook.resolveInstance(loader);
             if (svc == null) {
-                Log.i(TAG, "call 失败：MtopService 为 null，api=" + apiName);
+                Log.error(TAG, "call 失败：MtopService 为 null，api=" + apiName);
                 return null;
             }
 
             Class<?> jsonCls = ensureJsonCls(loader);
             if (jsonCls == null) {
-                Log.i(TAG, "call 失败：fastjson JSONObject 不可用，api=" + apiName);
+                Log.error(TAG, "call 失败：fastjson JSONObject 不可用，api=" + apiName);
                 return null;
             }
             Method put = ensurePut(jsonCls);
             if (put == null) {
-                Log.i(TAG, "call 失败：JSONObject.put 不可用，api=" + apiName);
+                Log.error(TAG, "call 失败：JSONObject.put 不可用，api=" + apiName);
                 return null;
             }
 
@@ -106,7 +106,7 @@ public class MtopCaller {
             }
             return String.valueOf(ret);
         } catch (Throwable t) {
-            Log.i(TAG, "call 异常，api=" + apiName + " : " + t);
+            Log.error(TAG, "call 异常，api=" + apiName + " : " + t);
             Log.printStackTrace(TAG, t);
             return null;
         }
@@ -156,7 +156,7 @@ public class MtopCaller {
             }
             return parseObjectMethodCache.invoke(null, json);
         } catch (Throwable t) {
-            Log.i(TAG, "parseJson 失败: " + t);
+            Log.error(TAG, "parseJson 失败: " + t);
             return null;
         }
     }

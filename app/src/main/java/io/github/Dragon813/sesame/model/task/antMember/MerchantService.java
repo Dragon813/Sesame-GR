@@ -23,7 +23,7 @@ public class MerchantService {
                 return true;
             } Log.record("商家服务🏪未开通");
         } catch (Throwable t) {
-            Log.i(TAG, "transcodeCheck err:"); Log.printStackTrace(TAG, t);
+            Log.error(TAG, "transcodeCheck err:"); Log.printStackTrace(TAG, t);
         } return false;
     }
 
@@ -48,7 +48,7 @@ public class MerchantService {
                 Status.flagToday("zcj::signIn");
             }
         } catch (Throwable t) {
-            Log.i(TAG, "zcjSignIn err:"); Log.printStackTrace(TAG, t);
+            Log.error(TAG, "zcjSignIn err:"); Log.printStackTrace(TAG, t);
         }
     }
 
@@ -66,7 +66,7 @@ public class MerchantService {
                 } taskListProcessing(jo.getJSONArray("taskList"));
             }
         } catch (Throwable t) {
-            Log.i(TAG, "taskListQueryV2 err:"); Log.printStackTrace(TAG, t);
+            Log.error(TAG, "taskListQueryV2 err:"); Log.printStackTrace(TAG, t);
         } ballQueryV1();
     }
 
@@ -94,7 +94,7 @@ public class MerchantService {
                 }
             }
         } catch (Throwable t) {
-            Log.i(TAG, "taskListProcessing err:"); Log.printStackTrace(TAG, t);
+            Log.error(TAG, "taskListProcessing err:"); Log.printStackTrace(TAG, t);
         }
     }
 
@@ -107,7 +107,7 @@ public class MerchantService {
                 Log.other("商家服务🏪[" + title + "]#获得[" + reward + "商家积分]");
             }
         } catch (Throwable t) {
-            Log.i(TAG, "taskListProcessing err:"); Log.printStackTrace(TAG, t);
+            Log.error(TAG, "taskListProcessing err:"); Log.printStackTrace(TAG, t);
         }
     }
 
@@ -120,7 +120,7 @@ public class MerchantService {
                 actionCode = task.getString("taskCode") + "_VIEWED";
             }
         } catch (Throwable t) {
-            Log.i(TAG, "getActionCode err:"); Log.printStackTrace(TAG, t);
+            Log.error(TAG, "getActionCode err:"); Log.printStackTrace(TAG, t);
         } return actionCode;
     }
 
@@ -131,7 +131,7 @@ public class MerchantService {
             JSONObject jo = new JSONObject(MerchantServiceRpcCall.taskQueryByActionCode(actionCode));
             return MessageUtil.checkSuccess(TAG, jo);
         } catch (Throwable t) {
-            Log.i(TAG, "taskQueryByActionCode err:"); Log.printStackTrace(TAG, t);
+            Log.error(TAG, "taskQueryByActionCode err:"); Log.printStackTrace(TAG, t);
         } return false;
     }
 
@@ -141,7 +141,7 @@ public class MerchantService {
             JSONObject jo = new JSONObject(MerchantServiceRpcCall.taskReceive(taskCode));
             return MessageUtil.checkSuccess(TAG, jo);
         } catch (Throwable t) {
-            Log.i(TAG, "taskReceive err:"); Log.printStackTrace(TAG, t);
+            Log.error(TAG, "taskReceive err:"); Log.printStackTrace(TAG, t);
         } return false;
     }
 
@@ -158,7 +158,7 @@ public class MerchantService {
                 } TimeUtil.sleep(5000);
             }
         } catch (Throwable t) {
-            Log.i(TAG, "taskActionProduce err:"); Log.printStackTrace(TAG, t);
+            Log.error(TAG, "taskActionProduce err:"); Log.printStackTrace(TAG, t);
         }
     }
 
@@ -175,7 +175,7 @@ public class MerchantService {
                 ballReceive(jo.getString("id"), jo.getString("name"));
             }
         } catch (Throwable t) {
-            Log.i(TAG, "ballQueryV1 err:"); Log.printStackTrace(TAG, t);
+            Log.error(TAG, "ballQueryV1 err:"); Log.printStackTrace(TAG, t);
         }
     }
 
@@ -187,7 +187,7 @@ public class MerchantService {
                 Log.other("商家服务🏪领取[" + ballName + "]#获得[" + pointReceived + "商家积分]");
             }
         } catch (Throwable t) {
-            Log.i(TAG, "ballReceive err:"); Log.printStackTrace(TAG, t);
+            Log.error(TAG, "ballReceive err:"); Log.printStackTrace(TAG, t);
         }
     }
 
@@ -210,7 +210,7 @@ public class MerchantService {
                 }
             }
         } catch (Throwable t) {
-            Log.i(TAG, "merchantKMDKSignIn err:"); Log.printStackTrace(TAG, t);
+            Log.error(TAG, "merchantKMDKSignIn err:"); Log.printStackTrace(TAG, t);
         }
     }
 
@@ -239,7 +239,7 @@ public class MerchantService {
                 Status.flagToday("kmdk::signUp");
             }
         } catch (Throwable t) {
-            Log.i(TAG, "merchantKMDKSignUp err:"); Log.printStackTrace(TAG, t);
+            Log.error(TAG, "merchantKMDKSignUp err:"); Log.printStackTrace(TAG, t);
         }
     }
 }

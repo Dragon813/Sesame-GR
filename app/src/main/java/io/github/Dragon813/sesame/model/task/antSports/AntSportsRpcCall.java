@@ -166,6 +166,7 @@ public class AntSportsRpcCall {
         }
         catch (Throwable t) {
             Log.record("查询路线:[" + pathId + "]失败！");
+            Log.error("查询路线:[" + pathId + "]失败！");
         }
         return null;
     }

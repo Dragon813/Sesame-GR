@@ -15,6 +15,7 @@ import io.github.Dragon813.sesame.util.Status;
 import io.github.Dragon813.sesame.hook.Toast;
 import io.github.Dragon813.sesame.util.Log;
 import io.github.Dragon813.sesame.util.MessageUtil;
+import io.github.Dragon813.sesame.util.Statistics;
 import io.github.Dragon813.sesame.model.task.antForest.AntForestRpcCall;
 
 /**
@@ -150,6 +151,7 @@ public class WhackMole {
             JSONObject response = new JSONObject(startRespStr);
             if (!response.optBoolean("success")) {
                 Log.record(response.optString("resultDesc", "开始失败"));
+                Log.error(response.optString("resultDesc", "开始失败"));
                 return;
             }
             JSONArray moleInfoArray = response.optJSONArray("moleInfo");
@@ -213,9 +215,14 @@ public class WhackMole {
             if (MessageUtil.checkSuccess(TAG, settleResp)) {
                 int total = settleResp.optInt("totalEnergy", 0);
                 Log.forest("森林能量⚡️[兼容模式完成(打" + (remainingIds.size() + hitCount) + "个)总能量+" + total + "g]");
+                if (total > 0) {
+                    Statistics.addData(Statistics.DataType.COLLECTED, total);
+                    Statistics.save();
+                }
             }
         } catch (Throwable t) {
             Log.record("兼容模式出错:" + (t.getMessage() != null ? t.getMessage() : "未知错误"));
+            Log.error("兼容模式出错:" + (t.getMessage() != null ? t.getMessage() : "未知错误"));
         }
     }
     
@@ -272,6 +279,10 @@ public class WhackMole {
             }
         }
         Log.forest("森林能量⚡️[激进模式" + sessions.size() + "局#总计" + totalEnergy + "g]");
+        if (totalEnergy > 0) {
+            Statistics.addData(Statistics.DataType.COLLECTED, totalEnergy);
+            Statistics.save();
+        }
     }
     
     /**

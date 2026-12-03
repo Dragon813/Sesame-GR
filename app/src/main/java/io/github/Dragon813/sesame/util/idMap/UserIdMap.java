@@ -44,7 +44,7 @@ public class UserIdMap {
             try {
                 loader = ApplicationHook.getClassLoader();
             } catch (Exception e) {
-                Log.i("Error getting classloader");
+                Log.error("Error getting classloader");
                 return;
             }
             try {
@@ -89,7 +89,7 @@ public class UserIdMap {
                             }
                             UserIdMap.add(userEntity);
                         } catch (Throwable t) {
-                            Log.i("addUserObject err:");
+                            Log.error("addUserObject err:");
                             Log.printStackTrace(t);
                         }
                     }
@@ -108,7 +108,7 @@ public class UserIdMap {
                 } catch (Throwable ignored) {
                 }
             } catch (Throwable t) {
-                Log.i("checkUnknownId.run err:");
+                Log.error("checkUnknownId.run err:");
                 Log.printStackTrace(t);
             }
         });

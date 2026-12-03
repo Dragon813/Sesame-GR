@@ -63,7 +63,7 @@ public final class AlipayAccountSwitchBridge {
                 }
             }
         } catch (Throwable t) {
-            Log.i(TAG, "读取当前账号失败: " + t);
+            Log.error(TAG, "读取当前账号失败: " + t);
         }
         return ApplicationHook.getUserId();
     }
@@ -91,7 +91,7 @@ public final class AlipayAccountSwitchBridge {
                 } else if (!StringUtil.isEmpty(account.loginId)
                         && !account.loginId.equals(existing.loginId)) {
                     // 同一 uid 存在多个登录记录时保留第一条可用记录
-                    Log.i(TAG, "账号存在多条登录记录，已保留首条: " + uid);
+                    Log.i(TAG, "账号存在多条登录记录，已保留首条: " + maskUid(uid));
                 }
             }
         }
@@ -116,11 +116,14 @@ public final class AlipayAccountSwitchBridge {
     public static boolean switchTo(String uid, String loginId) throws Throwable {
         manualLoginRequired = false;
         if (!isValidUid(uid) || StringUtil.isEmpty(loginId)) {
-            Log.record("自动切号🔄️ 缺少账号登录标识，无法切换: " + uid);
+            Log.record("自动切号🔄️ 缺少账号登录标识，无法切换: " + maskUid(uid));
             return false;
         }
         Object loginService = service("LoginService");
         Method login = findLoginMethod(loginService.getClass());
+        Log.i(TAG, "[AccountCompat] event=login_method result="
+                + (login == null ? "unmatched" : "matched")
+                + " class=" + loginService.getClass().getName());
         if (login == null) {
             Log.record("自动切号🔄️ 当前支付宝版本未找到切换账号方法");
             return false;
@@ -132,11 +135,13 @@ public final class AlipayAccountSwitchBridge {
             result = login.invoke(loginService, loginId, null, "switchAccount", null, null, true, bundle);
         } catch (Throwable t) {
             Log.record("自动切号🔄️ 调用切号接口异常: " + t);
+            Log.error("自动切号🔄️ 调用切号接口异常: " + t);
             throw t;
         }
         // 切号被拒时没有更多信息，把支付宝返回的状态打出来便于定位（尤其是从主账号切出失败时）
-        Log.record("自动切号🔄️ 切号接口返回: " + describeResult(result)
-                + "，当前=" + currentUid() + "，目标=" + maskLoginId(loginId) + "(" + uid + ")");
+        Log.record("自动切号🔄️ [AccountCompat] event=switch_result result=" + describeResult(result)
+                + " currentUid=" + maskUid(currentUid())
+                + " target=" + maskLoginId(loginId) + "(" + maskUid(uid) + ")");
         if (result == null) {
             return false;
         }
@@ -286,6 +291,16 @@ public final class AlipayAccountSwitchBridge {
                     ? displayName : displayName + "(" + maskedLoginId + ")";
         }
         return maskedLoginId;
+    }
+
+    private static String maskUid(String uid) {
+        if (StringUtil.isEmpty(uid)) {
+            return "null";
+        }
+        if (uid.length() <= 4) {
+            return "****";
+        }
+        return uid.substring(0, 2) + "****" + uid.substring(uid.length() - 2);
     }
 
     private static String maskLoginId(String loginId) {

@@ -539,7 +539,7 @@ public class MainActivity extends BaseActivity {
             intent.setPackage("com.eg.android.AlipayGphone");
             sendBroadcast(intent);
         } catch (Throwable th) {
-            Log.i("view sendBroadcast status err:");
+            Log.error("view sendBroadcast status err:");
             Log.printStackTrace(th);
         }
     }
@@ -638,7 +638,7 @@ public class MainActivity extends BaseActivity {
                     updateSubTitle(displayedRunType);
                 });
             } catch (Throwable t) {
-                Log.i("check update failed: " + t.getMessage());
+                Log.error("check update failed: " + t.getMessage());
             }
         }, "check-update").start();
     }

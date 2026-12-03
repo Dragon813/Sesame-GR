@@ -45,18 +45,16 @@ public class ForestChouChouLe {
                 long endTime = drawActivity.optLong("endTime", 0L);
                 boolean lastDay = endTime > 0 && Boolean.TRUE.equals(TimeUtil.isToday(endTime));
                 boolean autoDraw = Boolean.TRUE.equals(ForestHuntDraw);
-                if (lastDay && !autoDraw) {
-                    Log.forest("森林寻宝🎰️[" + drawScenename + "]活动最后一天，强制抽奖");
-                }
+                boolean forcedDraw = lastDay && !autoDraw;
 
-                chouChouLescene(autoDraw || lastDay, activityId, drawScenename, sceneCode, ForestHuntHelp, shareIds, NORMALForestHuntHelp, ACTIVITYForestHuntHelp, AntForestHuntTaskList);
+                chouChouLescene(autoDraw || lastDay, forcedDraw, activityId, drawScenename, sceneCode, ForestHuntHelp, shareIds, NORMALForestHuntHelp, ACTIVITYForestHuntHelp, AntForestHuntTaskList);
             }
         } catch (Exception e) {
             Log.printStackTrace(e);
         }
     }
 
-    void chouChouLescene(Boolean ForestHuntDraw, String activityId, String drawScenename, String sceneCode, Boolean ForestHuntHelp, Set<String> shareIds, Boolean NORMALForestHuntHelp, Boolean ACTIVITYForestHuntHelp, Set<String> AntForestHuntTaskList) {
+    void chouChouLescene(Boolean ForestHuntDraw, Boolean forcedDraw, String activityId, String drawScenename, String sceneCode, Boolean ForestHuntHelp, Set<String> shareIds, Boolean NORMALForestHuntHelp, Boolean ACTIVITYForestHuntHelp, Set<String> AntForestHuntTaskList) {
         String taskUid = UserIdMap.getCurrentUid();
         try {
             Set<String> presetBad = new LinkedHashSet<>();
@@ -171,7 +169,7 @@ public class ForestChouChouLe {
                             JSONObject userVitalityInfo = jo.getJSONObject("userVitalityInfoVO");
                             totalVitalityAmount = userVitalityInfo.optInt("totalVitalityAmount", 0);
                         } catch (Throwable th) {
-                            Log.i(TAG, "chouChouLesceneEXCHANGE err:");
+                            Log.error(TAG, "chouChouLesceneEXCHANGE err:");
                             Log.printStackTrace(TAG, th);
                         }
                         if (totalVitalityAmount < 20) {
@@ -242,6 +240,10 @@ public class ForestChouChouLe {
                     JSONObject drawAsset = jo.getJSONObject("drawAsset");
                     int blance = drawAsset.getInt("blance");
 
+                    if (Boolean.TRUE.equals(forcedDraw) && blance > 0) {
+                        Log.forest("森林寻宝🎰️[" + drawScenename + "]活动最后一天，剩余抽奖" + blance + "次，强制抽奖");
+                    }
+
                     while (blance > 0) {
                         jo = new JSONObject(AntForestRpcCall.drawopengreen(activityId, sceneCode, "task_entry", UserIdMap.getCurrentUid()));
                         if (MessageUtil.checkSuccess(TAG, jo)) {
@@ -278,7 +280,7 @@ public class ForestChouChouLe {
             }
             return jo.optJSONArray("taskInfoList");
         } catch (Throwable t) {
-            Log.i(TAG, "fetchHuntTaskInfosForPoll err:");
+            Log.error(TAG, "fetchHuntTaskInfosForPoll err:");
             Log.printStackTrace(TAG, t);
             return null;
         }
@@ -325,7 +327,7 @@ public class ForestChouChouLe {
             Log.forest("森林寻宝🎖️[" + taskName + "]获得抽奖*" + sginRes.optInt("incAwardCount", 0));
             return true;
         } catch (Throwable t) {
-            Log.i(TAG, "claimHuntTaskForPoll err:");
+            Log.error(TAG, "claimHuntTaskForPoll err:");
             Log.printStackTrace(TAG, t);
             return false;
         }
@@ -351,6 +353,7 @@ public class ForestChouChouLe {
                     shareId = shareUserId + "4O7FEYDgn0xx0OehP5jt9" + "bxgpIW643h4FnWRjs9uZzng" + "77VUJcjlcZsjGio6MsAtmwxkxkx";
                 } else {
                     Log.forest("森林寻宝🎰️存在错误usershareUserId:" + shareUserId);
+                    Log.error("森林寻宝🎰️存在错误usershareUserId:" + shareUserId);
                     continue;
                 }
                 String userId = shareComponentRecall(p2pSceneCode, shareId);
@@ -386,7 +389,7 @@ public class ForestChouChouLe {
                 Log.forest("森林寻宝🎖️[" + taskName + "]获得抽奖*" + sginRes.optInt("incAwardCount", 0));
             }
         } catch (Throwable t) {
-            Log.i(TAG, "receiveHuntTaskAward err:");
+            Log.error(TAG, "receiveHuntTaskAward err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -402,7 +405,7 @@ public class ForestChouChouLe {
                 return jo.getString("userId");
             }
         } catch (Throwable t) {
-            Log.i(TAG, "shareComponentRecall err:");
+            Log.error(TAG, "shareComponentRecall err:");
             Log.printStackTrace(TAG, t);
         }
         return "解析userID失败";
@@ -413,7 +416,7 @@ public class ForestChouChouLe {
             JSONObject jo = new JSONObject(AntForestRpcCall.confirmShareRecall(activityId, p2pSceneCode, shareId, userId));
             return jo.getString("desc");
         } catch (Throwable t) {
-            Log.i(TAG, "confirmShareRecall err:");
+            Log.error(TAG, "confirmShareRecall err:");
             Log.printStackTrace(TAG, t);
         }
         return "FALSE end";

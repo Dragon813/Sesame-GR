@@ -305,7 +305,7 @@ public class SimplePageManager {
     private static void triggerPendingActivityHandler(String source) {
         final Activity activity = topActivity;
         if (activity == null) {
-            Log.i(TAG, "无法从 " + source + " 触发处理器，未找到顶层 Activity");
+            Log.e(TAG, "无法从 " + source + " 触发处理器，未找到顶层 Activity");
             return;
         }
         

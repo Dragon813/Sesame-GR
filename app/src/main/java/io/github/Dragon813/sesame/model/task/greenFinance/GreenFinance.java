@@ -100,7 +100,7 @@ public class GreenFinance extends ModelTask {
                 batchSelfCollect(bsnIds);
             }
         } catch (Throwable th) {
-            Log.i(TAG, "index err:");
+            Log.error(TAG, "index err:");
             Log.printStackTrace(TAG, th);
         }
 
@@ -138,7 +138,7 @@ public class GreenFinance extends ModelTask {
                 Log.i(TAG + ".batchSelfCollect", joSelfCollect.optString("resultDesc"));
             }
         } catch (Throwable th) {
-            Log.i(TAG, "batchSelfCollect err:");
+            Log.error(TAG, "batchSelfCollect err:");
             Log.printStackTrace(TAG, th);
         }
     }
@@ -169,7 +169,7 @@ public class GreenFinance extends ModelTask {
                 Log.i(TAG + ".signIn.signInTrigger", jo.optString("resultDesc"));
             }
         } catch (Throwable th) {
-            Log.i(TAG, "signIn err:");
+            Log.error(TAG, "signIn err:");
             Log.printStackTrace(TAG, th);
         }
     }
@@ -235,12 +235,13 @@ public class GreenFinance extends ModelTask {
                 if (!object.optBoolean("success")
                         || !String.valueOf(true).equals(JsonUtil.getValueByPath(object, "result.result"))) {
                     Log.other("绿色经营📊[" + jsonObject.getString("title") + "]打卡失败");
+                    Log.error("绿色经营📊[" + jsonObject.getString("title") + "]打卡失败");
                     break;
                 }
                 Log.other("绿色经营📊[" + jsonObject.getString("title") + "]打卡成功");
             }
         } catch (Throwable th) {
-            Log.i(TAG, "doTick err:");
+            Log.error(TAG, "doTick err:");
             Log.printStackTrace(TAG, th);
         }
     }
@@ -309,7 +310,7 @@ public class GreenFinance extends ModelTask {
                 Log.other("绿色经营📊成功捐助[" + name + "]" + am + "金币");
             }
         } catch (Throwable th) {
-            Log.i(TAG, "donation err:");
+            Log.error(TAG, "donation err:");
             Log.printStackTrace(TAG, th);
         }
     }
@@ -356,7 +357,7 @@ public class GreenFinance extends ModelTask {
             }
             Log.other("绿色经营🍬评级奖品[" + object.getString("prizeName") + "]" + object.getString("price"));
         } catch (Throwable th) {
-            Log.i(TAG, "prizes err:");
+            Log.error(TAG, "prizes err:");
             Log.printStackTrace(TAG, th);
         }
     }
@@ -377,6 +378,7 @@ public class GreenFinance extends ModelTask {
                     JSONObject jsonObject = new JSONObject(str);
                     if (!jsonObject.optBoolean("success")) {
                         Log.other("绿色经营🙋，好友金币巡查失败");
+                        Log.error("绿色经营🙋，好友金币巡查失败");
                         break;
                     }
                     JSONObject result = jsonObject.getJSONObject("result");
@@ -433,7 +435,7 @@ public class GreenFinance extends ModelTask {
                 }
             }
         } catch (Throwable th) {
-            Log.i(TAG, "batchStealFriend err:");
+            Log.error(TAG, "batchStealFriend err:");
             Log.printStackTrace(TAG, th);
         }
     }

@@ -124,7 +124,7 @@ public class YouthPrivilege extends ModelTask {
                 doMultiDraws();
             }
         } catch (Throwable t) {
-            Log.i(TAG, "青春特权执行异常:" + t);
+            Log.error(TAG, "青春特权执行异常:" + t);
         } finally {
             Log.i("青春特权执行结束");
         }
@@ -154,7 +154,7 @@ public class YouthPrivilege extends ModelTask {
         }
         JSONObject result = rpc(PREFIX_YOUTH, "checkIn", json("source", CH_INFO));
         if (!isYouthSuccess(result)) {
-            Log.i(TAG, "青春特权签到执行失败:" + result);
+            Log.error(TAG, "青春特权签到执行失败:" + result);
             return;
         }
         // 动作成功后必须回查服务端状态
@@ -182,7 +182,7 @@ public class YouthPrivilege extends ModelTask {
         }
         JSONObject model = rpc(PREFIX_YOUTH, "queryCheckInModel", payload);
         if (!isYouthSuccess(model)) {
-            Log.i(TAG, "青春特权签到模型查询失败:" + model);
+            Log.error(TAG, "青春特权签到模型查询失败:" + model);
             return null;
         }
         return model;
@@ -207,7 +207,7 @@ public class YouthPrivilege extends ModelTask {
             }
             JSONObject response = rpc(PREFIX_YOUTH, "queryTaskModel", payload);
             if (!isYouthSuccess(response)) {
-                Log.i(TAG, "青春特权任务查询失败:" + response);
+                Log.error(TAG, "青春特权任务查询失败:" + response);
                 return;
             }
             boolean progressed = false;
@@ -328,7 +328,7 @@ public class YouthPrivilege extends ModelTask {
             TimeUtil.sleep(300);
             return true;
         }
-        Log.i(TAG, "青春特权任务[" + taskName + "]" + actionName + "失败:" + result);
+        Log.error(TAG, "青春特权任务[" + taskName + "]" + actionName + "失败:" + result);
         return false;
     }
 
@@ -352,7 +352,7 @@ public class YouthPrivilege extends ModelTask {
             Log.other("青春特权🎯[滑动浏览15秒]已提交，等待回查");
             return true;
         }
-        Log.i(TAG, "青春特权[滑动浏览15秒]提交失败:" + result);
+        Log.error(TAG, "青春特权[滑动浏览15秒]提交失败:" + result);
         return false;
     }
 
@@ -369,7 +369,7 @@ public class YouthPrivilege extends ModelTask {
                     .put("startTime", today + " 00:00:00")
                     .put("endTime", today + " 23:59:59"));
             if (!query.optBoolean("success")) {
-                Log.i(TAG, "青春体验金查询失败:" + query);
+                Log.error(TAG, "青春体验金查询失败:" + query);
                 return;
             }
             if (hasConfirmedAward(query.optJSONArray("result"))) {
@@ -384,7 +384,7 @@ public class YouthPrivilege extends ModelTask {
                     .put("playEntrance", playEntrance)
                     .put("playActionCode", "CAMP_TRIGGER"));
             if (!trigger.optBoolean("success")) {
-                Log.i(TAG, "青春体验金领取失败，保留后续查询:" + trigger);
+                Log.error(TAG, "青春体验金领取失败，保留后续查询:" + trigger);
                 return;
             }
             JSONObject after = rpc(PREFIX_YEB, "query", new JSONObject()
@@ -398,7 +398,7 @@ public class YouthPrivilege extends ModelTask {
                 Log.i("青春特权🎁青春体验金已触发，尚未确认到账");
             }
         } catch (Throwable t) {
-            Log.i(TAG, "青春体验金处理异常:" + t);
+            Log.error(TAG, "青春体验金处理异常:" + t);
         }
     }
 
@@ -443,7 +443,7 @@ public class YouthPrivilege extends ModelTask {
         }
         JSONObject index = rpc(PREFIX_STUDENT, "queryLotteryIndex", json("sceneCode", SCENE_CODE));
         if (!isYouthSuccess(index)) {
-            Log.i(TAG, "青春豆十连抽首页查询失败:" + index);
+            Log.error(TAG, "青春豆十连抽首页查询失败:" + index);
             return;
         }
         String status = index.optString("multiDrawsLotteryStatus");
@@ -452,7 +452,7 @@ public class YouthPrivilege extends ModelTask {
             return;
         }
         if (!"DRAW".equals(status)) {
-            Log.i("青春特权🎰青春豆十连抽当前不可执行#status=" + status);
+            Log.error("青春特权🎰青春豆十连抽当前不可执行#status=" + status);
             return;
         }
         java.math.BigDecimal cost = toDecimal(index.optString("multiDrawsCost"));
@@ -484,11 +484,11 @@ public class YouthPrivilege extends ModelTask {
                 }
             }
         } else {
-            Log.i(TAG, "青春豆十连抽失败，不立即重试:" + result);
+            Log.error(TAG, "青春豆十连抽失败，不立即重试:" + result);
         }
         JSONObject confirmed = rpc(PREFIX_STUDENT, "queryLotteryIndex", json("sceneCode", SCENE_CODE));
         if (!isYouthSuccess(confirmed)) {
-            Log.i(TAG, "青春豆十连抽回查失败:" + confirmed);
+            Log.error(TAG, "青春豆十连抽回查失败:" + confirmed);
             return;
         }
         if ("LIMIT".equals(confirmed.optString("multiDrawsLotteryStatus"))) {
@@ -527,7 +527,7 @@ public class YouthPrivilege extends ModelTask {
         try {
             return new JSONObject(ApplicationHook.requestString(prefix + method, new JSONArray().put(payload).toString()));
         } catch (Throwable t) {
-            Log.i(TAG, "RPC异常 " + method + ":" + t);
+            Log.error(TAG, "RPC异常 " + method + ":" + t);
             try {
                 return new JSONObject("{\"success\":false}");
             } catch (JSONException ignored) {

@@ -181,7 +181,7 @@ public class AntStall extends ModelTask {
             stallInfo(selfHome);
         }
         catch (Throwable t) {
-            Log.i(TAG, "AntStall.start.run err:");
+            Log.error(TAG, "AntStall.start.run err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -231,7 +231,7 @@ public class AntStall extends ModelTask {
                 }
             }
         } catch (Throwable t) {
-            Log.i(TAG, "stallInfo selfHome err:");
+            Log.error(TAG, "stallInfo selfHome err:");
             Log.printStackTrace(TAG, t);
         }
         try {
@@ -257,7 +257,7 @@ public class AntStall extends ModelTask {
                 }
             }
         } catch (Throwable t) {
-            Log.i(TAG, "stallInfo roadmap err:");
+            Log.error(TAG, "stallInfo roadmap err:");
             Log.printStackTrace(TAG, t);
         }
         Log.info("蚂蚁新村⛪[" + UserIdMap.getShowName(UserIdMap.getCurrentUid()) + "]当前[" + villageName + "](" + villageType + "第" + Log.n(villageIndex) + "村)等级" + Log.n(level) + ";乡村振兴币" + currentCoin + ";本村捐助" + Log.n(donateCount) + "/" + Log.n(donateLimit) + ";累计捐助" + Log.n(userDonateCount) + "次" + donateCoin + "元;已建村庄" + Log.n(finishedVillageCount) + ";");
@@ -295,7 +295,7 @@ public class AntStall extends ModelTask {
             return jo;
         }
         catch (Throwable t) {
-            Log.i(TAG, "querySelfHome err:");
+            Log.error(TAG, "querySelfHome err:");
             Log.printStackTrace(TAG, t);
         }
         return null;
@@ -323,7 +323,7 @@ public class AntStall extends ModelTask {
             sendBack(seatsMap);
         }
         catch (Throwable t) {
-            Log.i(TAG, "selfHomeHandler err:");
+            Log.error(TAG, "selfHomeHandler err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -391,12 +391,13 @@ public class AntStall extends ModelTask {
                     }
                     else {
                         Log.record("新村任务黑白名单设置失败");
+                        Log.error("新村任务黑白名单设置失败");
                     }
                 }
             }
         }
         catch (Throwable t) {
-            Log.i(TAG, "initAntStallTaskListMap err:");
+            Log.error(TAG, "initAntStallTaskListMap err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -413,7 +414,7 @@ public class AntStall extends ModelTask {
             }
         }
         catch (Throwable t) {
-            Log.i(TAG, "settleReceivable err:");
+            Log.error(TAG, "settleReceivable err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -434,7 +435,7 @@ public class AntStall extends ModelTask {
             inviteOpenShop(seatId);
         }
         catch (Throwable t) {
-            Log.i(TAG, "sendBack err:");
+            Log.error(TAG, "sendBack err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -470,7 +471,7 @@ public class AntStall extends ModelTask {
             }
         }
         catch (Throwable t) {
-            Log.i(TAG, "inviteOpenShop err:");
+            Log.error(TAG, "inviteOpenShop err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -528,7 +529,7 @@ public class AntStall extends ModelTask {
             }
         }
         catch (Throwable t) {
-            Log.i(TAG, "sendBack err:");
+            Log.error(TAG, "sendBack err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -552,7 +553,7 @@ public class AntStall extends ModelTask {
             
         }
         catch (Throwable t) {
-            Log.i(TAG, "settle err:");
+            Log.error(TAG, "settle err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -599,7 +600,7 @@ public class AntStall extends ModelTask {
             }
         }
         catch (Throwable t) {
-            Log.i(TAG, "closeShop err:");
+            Log.error(TAG, "closeShop err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -621,7 +622,7 @@ public class AntStall extends ModelTask {
             rankCoinDonate(shopIds);
         }
         catch (Throwable t) {
-            Log.i(TAG, "openShop err:");
+            Log.error(TAG, "openShop err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -652,7 +653,7 @@ public class AntStall extends ModelTask {
             friendHomeOpenShop(seats, shopIds);
         }
         catch (Throwable t) {
-            Log.i(TAG, "rankCoinDonate err:");
+            Log.error(TAG, "rankCoinDonate err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -666,7 +667,7 @@ public class AntStall extends ModelTask {
             }
         }
         catch (Throwable t) {
-            Log.i(TAG, "openShop err:");
+            Log.error(TAG, "openShop err:");
             Log.printStackTrace(TAG, t);
         }
         return false;
@@ -714,7 +715,7 @@ public class AntStall extends ModelTask {
                 }
             }
             catch (Throwable t) {
-                Log.i(TAG, "friendHomeOpenShop err:");
+                Log.error(TAG, "friendHomeOpenShop err:");
                 Log.printStackTrace(TAG, t);
             }
         }
@@ -734,7 +735,7 @@ public class AntStall extends ModelTask {
             }
         }
         catch (Throwable t) {
-            Log.i(TAG, "closeShop err:");
+            Log.error(TAG, "closeShop err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -841,7 +842,7 @@ public class AntStall extends ModelTask {
             }
         }
         catch (Throwable t) {
-            Log.i(TAG, "taskList err:");
+            Log.error(TAG, "taskList err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -858,7 +859,7 @@ public class AntStall extends ModelTask {
             }
             return jo.optJSONArray("taskModels");
         } catch (Throwable t) {
-            Log.i(TAG, "queryStallTaskModels err:");
+            Log.error(TAG, "queryStallTaskModels err:");
             Log.printStackTrace(TAG, t);
         }
         return null;
@@ -919,7 +920,7 @@ public class AntStall extends ModelTask {
                             }
                         }
                         catch (Throwable t) {
-                            Log.i(TAG, "taskList for err:");
+                            Log.error(TAG, "taskList for err:");
                             Log.printStackTrace(TAG, t);
                         }
                     }
@@ -928,7 +929,7 @@ public class AntStall extends ModelTask {
             }
         }
         catch (Throwable t) {
-            Log.i(TAG, "doStallTask err:");
+            Log.error(TAG, "doStallTask err:");
             Log.printStackTrace(TAG, t);
         }
         return false;
@@ -958,7 +959,7 @@ public class AntStall extends ModelTask {
             }
         }
         catch (Throwable t) {
-            Log.i(TAG, "signToday err:");
+            Log.error(TAG, "signToday err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -972,7 +973,7 @@ public class AntStall extends ModelTask {
             }
         }
         catch (Throwable t) {
-            Log.i(TAG, "receiveTaskAward err:");
+            Log.error(TAG, "receiveTaskAward err:");
             Log.printStackTrace(TAG, t);
         }
         return false;
@@ -986,7 +987,7 @@ public class AntStall extends ModelTask {
             return MessageUtil.checkSuccess(TAG, jo);
         }
         catch (Throwable t) {
-            Log.i(TAG, "finishTask err:");
+            Log.error(TAG, "finishTask err:");
             Log.printStackTrace(TAG, t);
         }
         return false;
@@ -1023,7 +1024,7 @@ public class AntStall extends ModelTask {
             }
         }
         catch (Throwable t) {
-            Log.i(TAG, "inviteRegister err:");
+            Log.error(TAG, "inviteRegister err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -1042,7 +1043,7 @@ public class AntStall extends ModelTask {
             }
         }
         catch (Throwable t) {
-            Log.i(TAG, "shareP2P err:");
+            Log.error(TAG, "shareP2P err:");
             Log.printStackTrace(TAG, t);
         }
         return null;
@@ -1088,7 +1089,7 @@ public class AntStall extends ModelTask {
             }
         }
         catch (Throwable t) {
-            Log.i(TAG, "assistFriend err:");
+            Log.error(TAG, "assistFriend err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -1117,7 +1118,7 @@ public class AntStall extends ModelTask {
             }
         }
         catch (Throwable t) {
-            Log.i(TAG, "projectList err:");
+            Log.error(TAG, "projectList err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -1136,7 +1137,7 @@ public class AntStall extends ModelTask {
             return projectDonate(projectId);
         }
         catch (Throwable t) {
-            Log.i(TAG, "projectDetail err:");
+            Log.error(TAG, "projectDetail err:");
             Log.printStackTrace(TAG, t);
         }
         return false;
@@ -1161,7 +1162,7 @@ public class AntStall extends ModelTask {
             }
         }
         catch (Throwable t) {
-            Log.i(TAG, "projectDonate err:");
+            Log.error(TAG, "projectDonate err:");
             Log.printStackTrace(TAG, t);
         }
         return false;
@@ -1188,7 +1189,7 @@ public class AntStall extends ModelTask {
             Status.flagToday("stall::donate");
         }
         catch (Throwable t) {
-            Log.i(TAG, "canDonateToday err:");
+            Log.error(TAG, "canDonateToday err:");
             Log.printStackTrace(TAG, t);
         }
         return false;
@@ -1211,7 +1212,7 @@ public class AntStall extends ModelTask {
             return true;
         }
         catch (Throwable t) {
-            Log.i(TAG, "unlockNewVillage err:");
+            Log.error(TAG, "unlockNewVillage err:");
             Log.printStackTrace(TAG, t);
         }
         return false;
@@ -1224,7 +1225,7 @@ public class AntStall extends ModelTask {
             return donateCount >= donateLimit;
         }
         catch (Throwable t) {
-            Log.i(TAG, "canUnlockNewVillage err:");
+            Log.error(TAG, "canUnlockNewVillage err:");
             Log.printStackTrace(TAG, t);
         }
         return false;
@@ -1236,7 +1237,7 @@ public class AntStall extends ModelTask {
             return MessageUtil.checkResultCode(TAG, jo);
         }
         catch (Throwable t) {
-            Log.i(TAG, "nextVillage err:");
+            Log.error(TAG, "nextVillage err:");
             Log.printStackTrace(TAG, t);
         }
         return false;
@@ -1266,7 +1267,7 @@ public class AntStall extends ModelTask {
             }
         }
         catch (Throwable t) {
-            Log.i(TAG, "collectManure err:");
+            Log.error(TAG, "collectManure err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -1284,7 +1285,7 @@ public class AntStall extends ModelTask {
             }
         }
         catch (Throwable th) {
-            Log.i(TAG, "throwManure err:");
+            Log.error(TAG, "throwManure err:");
             Log.printStackTrace(TAG, th);
         }
         finally {
@@ -1333,7 +1334,7 @@ public class AntStall extends ModelTask {
             }
         }
         catch (Throwable t) {
-            Log.i(TAG, "throwManure err:");
+            Log.error(TAG, "throwManure err:");
             Log.printStackTrace(TAG, t);
         }
     }
@@ -1363,7 +1364,7 @@ public class AntStall extends ModelTask {
             }
         }
         catch (Throwable th) {
-            Log.i(TAG, "pasteTicket err:");
+            Log.error(TAG, "pasteTicket err:");
             Log.printStackTrace(TAG, th);
         }
     }
@@ -1396,7 +1397,7 @@ public class AntStall extends ModelTask {
             }
         }
         catch (Throwable th) {
-            Log.i(TAG, "pasteTicket err:");
+            Log.error(TAG, "pasteTicket err:");
             Log.printStackTrace(TAG, th);
         }
     }

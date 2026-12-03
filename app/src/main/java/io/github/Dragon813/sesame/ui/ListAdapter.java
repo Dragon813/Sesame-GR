@@ -115,7 +115,7 @@ public class ListAdapter extends BaseAdapter {
                 return this.selectModelFieldFunc.contains(o1.id) ? -1 : 1;
             });
         } catch (Throwable t) {
-            Log.i("ListAdapter err");
+            Log.error("ListAdapter err");
             Log.printStackTrace(t);
         }
     }

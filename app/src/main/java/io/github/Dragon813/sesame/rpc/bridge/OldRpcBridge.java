@@ -37,11 +37,11 @@ public class OldRpcBridge implements RpcBridge {
             h5PageClazz = loader.loadClass(ClassUtil.H5PAGE_NAME);
             Log.i(TAG, "rpc loadClass successfully");
         } catch (ClassNotFoundException t) {
-            Log.i(TAG, "rpc loadClass err:");
+            Log.error(TAG, "rpc loadClass err:");
             Log.printStackTrace(TAG, t);
             throw new RuntimeException(t);
         } catch (Throwable t) {
-            Log.i(TAG, "rpc loadClass err:");
+            Log.error(TAG, "rpc loadClass err:");
             Log.printStackTrace(TAG, t);
             throw t;
         }
@@ -54,7 +54,7 @@ public class OldRpcBridge implements RpcBridge {
                 getResponseMethod = loader.loadClass("com.alipay.mobile.nebulaappproxy.api.rpc.H5Response").getMethod("getResponse");
                 Log.i(TAG, "get oldRpcCallMethod successfully");
             } catch (Exception e) {
-                Log.i(TAG, "get oldRpcCallMethod err:");
+                Log.error(TAG, "get oldRpcCallMethod err:");
                 throw e;
             }
         }
@@ -122,6 +122,7 @@ public class OldRpcBridge implements RpcBridge {
                                         RuntimeInfo.getInstance().put(RuntimeInfo.RuntimeInfoKey.ForestPauseTime, waitTime);
                                         NotificationUtil.updateStatusText("异常");
                                         Log.record("触发异常,等待至" + TimeUtil.getCommonDate(waitTime));
+                                        Log.error("触发异常,等待至" + TimeUtil.getCommonDate(waitTime));
                                     }
                                     if (retryInterval < 0) {
                                         try {
