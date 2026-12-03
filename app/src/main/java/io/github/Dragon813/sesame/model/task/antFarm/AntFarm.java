@@ -93,6 +93,7 @@ public class AntFarm extends ModelTask {
     private BooleanModelField chickenChef;
     private BooleanModelField autoChickenChefCook;
     private IntegerModelField makeSnackReserveFood;
+    private IntegerModelField earliestMakeSnackTime;
     private ChoiceModelField chickenChefCookStrategy;
     private BooleanModelField AutoAntFarmChickenChefTaskList;
     private SelectModelField AntFarmChickenChefTaskList;
@@ -151,9 +152,10 @@ public class AntFarm extends ModelTask {
         modelFields.addField(kitchen = new BooleanModelField("kitchen", "小鸡厨房", false));
         modelFields.addField(autoChickenChefCook = new BooleanModelField("autoChickenChefCook", "自动做美食", false));
         modelFields.addField(makeSnackReserveFood = new IntegerModelField("makeSnackReserveFood", "做面包剩余饲料数(g)", 900, 0, 1800));
+        modelFields.addField(earliestMakeSnackTime = new IntegerModelField("earliestMakeSnackTime", "做面包 | 最早制作时间(24小时制)", 7, 0, 23));
         modelFields.addField(chickenChefCookStrategy = new ChoiceModelField("chickenChefCookStrategy", "小鸡大厨 | 做美食策略", ChickenKitchen.ChickenChefCookStrategy.RICHNESS, ChickenKitchen.ChickenChefCookStrategy.nickNames));
         modelFields.addField(chickenChef = new BooleanModelField("chickenChef", "小鸡大厨任务", false));
-        modelFields.addField(AutoAntFarmChickenChefTaskList = new BooleanModelField("AutoAntFarmChickenChefTaskList", "大厨任务 | 推荐黑名单", true));
+        modelFields.addField(AutoAntFarmChickenChefTaskList = new BooleanModelField("", "大厨任务 | 推荐黑名单", true));
         modelFields.addField(AntFarmChickenChefTaskList = new SelectModelField("AntFarmChickenChefTaskList", "大厨任务 | 黑名单列表", new LinkedHashSet<>(), AlipayAntFarmChickenChefTaskList::getList));
         modelFields.addField(giftAiKitchenIngredientFriendList = new SelectModelField("giftAiKitchenIngredientFriendList", "小鸡大厨 | 赠送好友列表", new LinkedHashSet<>(), AlipayUser::getList));
         modelFields.addField(rewardFriend = new BooleanModelField("rewardFriend", "打赏好友", false));
@@ -191,7 +193,7 @@ public class AntFarm extends ModelTask {
         modelFields.addField(sleepMinutes = new IntegerModelField("sleepMinutes", "小鸡睡觉 | 时长(分钟)", 10 * 59, 1, 10 * 60));
         modelFields.addField(recordFarmGame = new BooleanModelField("recordFarmGame", "小鸡乐园 | 游戏改分(星星球、登山赛、飞行赛、揍小鸡)", false));
         List<String> farmGameTimeList = new ArrayList<>();
-        farmGameTimeList.add("2200-2400");
+        farmGameTimeList.add("0400-2400");
         modelFields.addField(farmGameTime = new ListModelField.ListJoinCommaToStringModelField("farmGameTime", "小鸡乐园 " + "| 游戏时间(范围)", farmGameTimeList));
         modelFields.addField(drawGameCenterAward = new BooleanModelField("drawGameCenterAward", "小鸡乐园 | 游戏宝箱", false));
         modelFields.addField(gameCenterBuyMallItem = new BooleanModelField("gameCenterBuyMallItem", "小鸡乐园 | 乐园集市", false));
@@ -305,19 +307,6 @@ public class AntFarm extends ModelTask {
                 receiveToolTaskReward();
             }
 
-            if (recordFarmGame.getValue()) {
-                long currentTimeMillis = System.currentTimeMillis();
-                for (String time : farmGameTime.getValue()) {
-                    if (TimeUtil.checkInTimeRange(currentTimeMillis, time)) {
-                        recordFarmGame(GameType.starGame);
-                        recordFarmGame(GameType.jumpGame);
-                        recordFarmGame(GameType.flyGame);
-                        recordFarmGame(GameType.hitGame);
-                        break;
-                    }
-                }
-            }
-
             if (gameCenterBuyMallItem.getValue()) {
                 gameCenterBuyMallItem();
             }
@@ -377,9 +366,31 @@ public class AntFarm extends ModelTask {
 
             if (receiveFarmTaskAward.getValue()) {
                 listFarmTask();
+            }
+
+            // 玩游戏：放在饲料任务列表处理之后、消耗饲料操作（做面包/投喂等）之前
+            if (recordFarmGame.getValue()) {
+                long currentTimeMillis = System.currentTimeMillis();
+                for (String time : farmGameTime.getValue()) {
+                    if (TimeUtil.checkInTimeRange(currentTimeMillis, time)) {
+                        recordFarmGame(GameType.starGame);
+                        recordFarmGame(GameType.jumpGame);
+                        recordFarmGame(GameType.flyGame);
+                        recordFarmGame(GameType.hitGame);
+                        break;
+                    }
+                }
+            }
+
+            if (receiveFarmTaskAward.getValue()) {
                 // 做面包：仅按本轮领取到的饲料（扣除保留值）制作一批，单次执行，不循环刷领饲料
                 if (autoChickenChefCook.getValue() && makeSnackReserveFood.getValue() <= MAKE_SNACK_POSSIBLE_MAX_RESERVE) {
-                    ChickenKitchen.makeSnackByFeed(ownerUserId, makeSnackReserveFood.getValue());
+                    int hour = Integer.parseInt(Log.getFormatTime().split(":")[0]);
+                    if (hour >= earliestMakeSnackTime.getValue()) {
+                        ChickenKitchen.makeSnackByFeed(ownerUserId, makeSnackReserveFood.getValue());
+                    } else {
+                        Log.record("未到做面包最早时间[" + earliestMakeSnackTime.getValue() + "时]，跳过制作面包");
+                    }
                 }
             }
 
@@ -2433,7 +2444,8 @@ public class AntFarm extends ModelTask {
             String taskId = task.optString("taskId");
             String title = task.optString("title");
             String awardType = task.optString("awardType", "");
-            int awardCount = task.optInt("awardCount", 0);
+            // 部分任务奖励量已从 awardCount 迁移到 canReceiveAwardCount，awardCount 为 0，需兜底取值（与小鸡大厨/家庭任务口径一致）
+            int awardCount = task.optInt("canReceiveAwardCount", task.optInt("awardCount", 0));
             if (Objects.equals(awardType, "ALLPURPOSE")) {
                 // 库存达上限时服务端拒收并返回331(饲料槽已满)；TODO任务awardCount为0会绕过原预判，直接按库存上限跳过
                 if (foodStock >= foodStockLimit || awardCount + foodStock > foodStockLimit) {
@@ -4253,15 +4265,6 @@ public class AntFarm extends ModelTask {
         }
     }
 
-    /**
-     * 家庭任务自动完成（对齐 XR 的「家庭功能」，实测路径）
-     * <p>
-     * XR 抓包结论（2026-11-23）：
-     * 1) com.alipay.antfarm.listFarmTask(taskSceneCode=ANTFARM_FAMILY_TASK) 拉任务列表；
-     * 2) 对 TODO 任务调用 com.alipay.antfarm.doFarmTask(bizKey, taskSceneCode) 完成任务（响应 awardCount 即奖励亲密度）；
-     * 3) 完成后再调 receiveFarmTaskAward(taskId) 领取奖励（该接口响应不含数量，数量取自 doFarmTask 的 awardCount）；
-     * 4) 无需真的请客（familyEatTogether），也不依赖 familyTaskTips（该接口实测返回空）。
-     */
     private void familyTaskComplete(JSONArray familyAnimalsExceptUser) {
         try {
             JSONObject res = new JSONObject(AntFarmRpcCall.listFarmDrawTask("ANTFARM_FAMILY_TASK"));

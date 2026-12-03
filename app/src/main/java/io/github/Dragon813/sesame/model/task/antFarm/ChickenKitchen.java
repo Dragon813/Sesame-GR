@@ -349,31 +349,34 @@ public class ChickenKitchen {
                     }
                 } else if (strategy == ChickenChefCookStrategy.RICHNESS) {
                     combo = chooseNewAiKitchenCombo(stockList, usedCombos);
-                    if (combo == null && allCombosUsed(stockList, usedCombos)) {
-                        combo = chooseFullComboCombo(stockList, dishes);
-                        if (combo == null) {
-                            Log.record("小鸡大厨👨🏻‍🍳剩余食材不足，跳过做美食#策略["
-                                    + ChickenChefCookStrategy.nickNames[strategy] + "]#原因[全组合下可消耗食材不足3种]");
-                            return;
+                    if (combo == null) {
+                        boolean allUsed = allCombosUsed(stockList, usedCombos);
+                        // 手帐已收录当前库存的全部组合：优先用不影响未精通菜品的食材组合消耗
+                        if (allUsed) {
+                            combo = chooseFullComboCombo(stockList, dishes);
                         }
-                    } else if (combo == null) {
-                        StringBuilder reason = new StringBuilder("手帐已无可用新组合");
-                        if (hasOverstockIngredient(stockList)) {
-                            target = pickMasteryComboDish(dishes, stockList);
-                            if (target == null) {
-                                reason.append("、精通配方食材不足");
+                        // 仍无可用组合时退化：超过3份的食材走精通配方，再取超过3份的前3种消耗，避免有库存却整轮停做
+                        if (combo == null) {
+                            StringBuilder reason = new StringBuilder(allUsed ? "全组合下可消耗食材不足3种" : "手帐已无可用新组合");
+                            if (hasOverstockIngredient(stockList)) {
+                                // 丰富优先走精通兜底：每种食材留3份保障下次凑新组合提升丰富度，仅用超额部分做精通
+                                List<JSONObject> masteryPool = buildRichnessReserveStock(stockList);
+                                target = pickMasteryComboDish(dishes, masteryPool);
+                                if (target == null) {
+                                    reason.append("、精通配方食材不足");
+                                }
+                                combo = target != null ? buildComboFromDish(target, masteryPool) : null;
+                            } else {
+                                reason.append("、无单种食材超过3份");
                             }
-                        } else {
-                            reason.append("、无单种食材超过3份");
-                        }
-                        combo = target != null ? buildComboFromDish(target, stockList) : null;
-                        if (combo == null) {
-                            combo = stockListTop3AboveReserve(stockList);
                             if (combo == null) {
-                                reason.append("、超过3份的食材不足3种");
-                                Log.record("小鸡大厨👨🏻‍🍳剩余食材不足，跳过做美食#策略["
-                                        + ChickenChefCookStrategy.nickNames[strategy] + "]#原因[" + reason + "]");
-                                return;
+                                combo = stockListTop3AboveReserve(stockList);
+                                if (combo == null) {
+                                    reason.append("、超过3份的食材不足3种");
+                                    Log.record("小鸡大厨👨🏻‍🍳剩余食材不足，跳过做美食#策略["
+                                            + ChickenChefCookStrategy.nickNames[strategy] + "]#原因[" + reason + "]");
+                                    return;
+                                }
                             }
                         }
                     }
@@ -484,20 +487,33 @@ public class ChickenKitchen {
         return usedCombos;
     }
 
+    /**
+     * 选一道可推进精通度的菜。精通分只累计排名前50菜品的最高分，因此优先提升排名靠后
+     * （分数低、上升空间大）且仍计入精通分的菜品：按最高分降序得到排名后，从第50位开始，
+     * 往第49、48...第1位检测，返回第一道食材齐全、尚未满分的菜。
+     */
     private static AiKitchenDish pickMasteryComboDish(List<AiKitchenDish> dishes, List<JSONObject> stockList) {
         if (dishes == null || dishes.isEmpty()) {
             return null;
         }
-        AiKitchenDish best = null;
-        for (AiKitchenDish dish : dishes) {
+        // 按最高分降序得到菜品排名（rank=1 为最高分），用副本排序避免改动缓存原顺序
+        List<AiKitchenDish> sorted = new ArrayList<>(dishes);
+        Collections.sort(sorted, new Comparator<AiKitchenDish>() {
+            @Override
+            public int compare(AiKitchenDish o1, AiKitchenDish o2) {
+                return o2.highestScore - o1.highestScore;
+            }
+        });
+        // 从排名第50位开始，向第49、48...第1位检测，返回第一道可制作的未满分菜品
+        int startRank = Math.min(50, sorted.size());
+        for (int rank = startRank; rank >= 1; rank--) {
+            AiKitchenDish dish = sorted.get(rank - 1);
             if (dish.highestScore >= 100 || !hasAllIngredients(dish, stockList)) {
                 continue;
             }
-            if (best == null || dish.highestScore > best.highestScore) {
-                best = dish;
-            }
+            return dish;
         }
-        return best;
+        return null;
     }
 
     private static boolean allMasteryFull(List<AiKitchenDish> dishes) {
@@ -670,6 +686,20 @@ public class ChickenKitchen {
             String ingredientId = item.optString("ingredientId");
             if (!knownIngredients.contains(ingredientId)
                     || item.optInt("count") > AI_KITCHEN_EXPLORATION_RESERVE) {
+                pool.add(item);
+            }
+        }
+        return pool;
+    }
+
+    /**
+     * 丰富优先走精通兜底时的可用食材池：每种食材保留 {@link #AI_KITCHEN_EXPLORATION_RESERVE} 份
+     * 留给后续凑新组合提升丰富度，仅超额部分（count > 3）可用于制作精通菜品，避免食材被耗光。
+     */
+    private static List<JSONObject> buildRichnessReserveStock(List<JSONObject> stockList) {
+        List<JSONObject> pool = new ArrayList<>();
+        for (JSONObject item : stockList) {
+            if (item.optInt("count") > AI_KITCHEN_EXPLORATION_RESERVE) {
                 pool.add(item);
             }
         }

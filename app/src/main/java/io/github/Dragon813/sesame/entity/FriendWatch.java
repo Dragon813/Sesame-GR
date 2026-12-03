@@ -6,6 +6,7 @@ import org.json.JSONObject;
 import io.github.Dragon813.sesame.util.*;
 import io.github.Dragon813.sesame.util.idMap.UserIdMap;
 
+import java.io.File;
 import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.Collections;
@@ -57,22 +58,49 @@ public class FriendWatch extends IdAndName {
 
     /**
      * 解析指定账号的统计文件; 仅按账号分目录读取, 不做旧全局文件迁移
+     * 文件损坏时自动用同目录的 friendWatch.json.bak 恢复, 避免被当成空统计覆盖清零
      */
     private static JSONObject readJo(String userId) {
         String body = FileUtil.readFromFile(FileUtil.getFriendWatchFile(userId));
+        if (StringUtil.isEmpty(body)) {
+            return new JSONObject();
+        }
         try {
-            if (StringUtil.isEmpty(body)) {
-                return new JSONObject();
-            }
             return new JSONObject(body);
         } catch (JSONException e) {
             Log.printStackTrace(e);
-            return new JSONObject();
+            JSONObject restored = restoreFromBak(userId);
+            return restored != null ? restored : new JSONObject();
         }
     }
 
+    /* 统计文件备份路径: 与 friendWatch.json 同目录 */
+    private static File getBakFile(String userId) {
+        return new File(FileUtil.getFriendWatchFile(userId).getParentFile(), "friendWatch.json.bak");
+    }
+
+    /* 从备份恢复统计文件: 备份可用时回写主文件并返回, 否则返回 null */
+    private static JSONObject restoreFromBak(String userId) {
+        try {
+            String body = FileUtil.readFromFile(getBakFile(userId));
+            if (StringUtil.isEmpty(body)) {
+                return null;
+            }
+            JSONObject jo = new JSONObject(body);
+            Log.i(TAG, "统计文件损坏, 已用备份恢复: " + userId);
+            FileUtil.write2File(jo.toString(), FileUtil.getFriendWatchFile(userId));
+            return jo;
+        } catch (Throwable th) {
+            Log.printStackTrace(TAG, th);
+            return null;
+        }
+    }
+
+    /* 写主文件后同步写备份, 主文件损坏时可回退 */
     private static void writeJo(String userId, JSONObject jo) {
-        FileUtil.write2File(jo.toString(), FileUtil.getFriendWatchFile(userId));
+        String body = jo.toString();
+        FileUtil.write2File(body, FileUtil.getFriendWatchFile(userId));
+        FileUtil.write2File(body, getBakFile(userId));
     }
 
     /**
@@ -214,20 +242,19 @@ public class FriendWatch extends IdAndName {
             return;
         }
         long last = FileUtil.getFriendWatchFile(userId).lastModified();
+        if (last == 0L) {
+            // 统计文件不存在, 不创建空文件, 避免把空对象当成有效统计
+            return;
+        }
         Calendar cNow = Calendar.getInstance();
         boolean newDay;
         boolean newMonth;
-        if (last == 0L) {
-            newDay = true;
-            newMonth = true;
-        } else {
-            Calendar cLast = Calendar.getInstance();
-            cLast.setTimeInMillis(last);
-            newDay = cLast.get(Calendar.DAY_OF_YEAR) != cNow.get(Calendar.DAY_OF_YEAR)
-                    || cLast.get(Calendar.YEAR) != cNow.get(Calendar.YEAR);
-            newMonth = cLast.get(Calendar.MONTH) != cNow.get(Calendar.MONTH)
-                    || cLast.get(Calendar.YEAR) != cNow.get(Calendar.YEAR);
-        }
+        Calendar cLast = Calendar.getInstance();
+        cLast.setTimeInMillis(last);
+        newDay = cLast.get(Calendar.DAY_OF_YEAR) != cNow.get(Calendar.DAY_OF_YEAR)
+                || cLast.get(Calendar.YEAR) != cNow.get(Calendar.YEAR);
+        newMonth = cLast.get(Calendar.MONTH) != cNow.get(Calendar.MONTH)
+                || cLast.get(Calendar.YEAR) != cNow.get(Calendar.YEAR);
         if (!newDay) {
             return;
         }
@@ -235,6 +262,11 @@ public class FriendWatch extends IdAndName {
         boolean newWeek = cNow.get(Calendar.DAY_OF_WEEK) == Calendar.MONDAY;
         try {
             JSONObject joFriendWatch = readJo(userId);
+            if (joFriendWatch == null || joFriendWatch.length() == 0) {
+                // 读取失败或文件为空: 绝不写回空对象, 避免好友统计被清零
+                Log.i(TAG, "updateDay skip: 统计文件为空或读取失败, 不写回空数据");
+                return;
+            }
             String dateStr = TimeUtil.getDateStr();
             Iterator<String> ids = joFriendWatch.keys();
             while (ids.hasNext()) {
