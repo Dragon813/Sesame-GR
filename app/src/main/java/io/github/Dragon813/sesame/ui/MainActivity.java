@@ -24,12 +24,26 @@ import android.widget.Toast;
 import androidx.appcompat.app.AlertDialog;
 import androidx.core.content.ContextCompat;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
 import java.io.File;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Calendar;
+import java.util.Date;
 import java.util.List;
+import java.util.Locale;
+import java.util.TimeZone;
 import java.util.concurrent.atomic.AtomicBoolean;
 
+import io.github.Dragon813.sesame.BuildConfig;
 import io.github.Dragon813.sesame.R;
 import io.github.Dragon813.sesame.data.AppConfig;
 import io.github.Dragon813.sesame.data.RunType;
@@ -58,6 +72,12 @@ public class MainActivity extends BaseActivity {
 
     private TextView tvStatistics;
 
+    private volatile String latestReleaseUrl;
+
+    private volatile String latestApkUrl;
+
+    private static final String LATEST_RELEASE_API = "https://api.github.com/repos/Dragon813/Sesame-GR/releases/latest";
+
     private Handler viewHandler;
 
     private static final int STATUS_PING_MAX = 3;
@@ -67,6 +87,9 @@ public class MainActivity extends BaseActivity {
     private int statusPingCount = 0;
 
     private boolean statusConfirmed = false;
+
+    // 当前标题显示的状态, 检测到更新后按原状态刷新, 避免把"已关闭"误刷回"已加载"
+    private RunType displayedRunType = RunType.PACKAGE;
 
     // 模块状态探测: 最多3次(间隔2秒), 6秒内都没有回包才显示"已关闭", 避免偶发漏包被误判
     private final Runnable statusPingRunner = new Runnable() {
@@ -145,6 +168,7 @@ public class MainActivity extends BaseActivity {
             positiveButton.setTextColor(ContextCompat.getColor(this, R.color.button));
         }
         prewarmWebView();
+        checkUpdate();
     }
 
     /* 新UI设置在WebView中: 首次创建需初始化Chromium内核(耗时数百毫秒), 趁主界面空闲提前触发, 进程内后续WebView(含旧UI切新UI)即省去冷启动 */
@@ -278,16 +302,17 @@ public class MainActivity extends BaseActivity {
         menu.add(0, 1, 1, R.string.view_record_file);
         menu.add(0, 2, 2, R.string.view_debug_file);
         menu.add(0, 3, 3, R.string.extensions);
-        menu.add(0, 13, 4, R.string.update_download);
-        menu.add(0, 8, 5, R.string.export_the_statistic_file);
-        menu.add(0, 9, 6, R.string.import_the_statistic_file);
-        menu.add(0, 4, 7, R.string.view_error_log_file);
-        menu.add(0, 5, 8, R.string.export_error_log_file);
-        menu.add(0, 6, 9, R.string.view_runtime_log_file);
-        menu.add(0, 7, 10, R.string.export_runtime_log_file);
-        menu.add(0, 10, 11, R.string.hide_the_application_icon).setCheckable(true).setChecked(state > PackageManager.COMPONENT_ENABLED_STATE_ENABLED);
-        menu.add(0, 11, 12, R.string.language_simplified_chinese).setCheckable(true).setChecked(AppConfig.INSTANCE.getLanguageSimplifiedChinese());
-        menu.add(0, 12, 13, R.string.settings);
+        menu.add(0, 13, 4, R.string.new_version_download);
+        menu.add(0, 14, 5, R.string.update_content);
+        menu.add(0, 8, 6, R.string.export_the_statistic_file);
+        menu.add(0, 9, 7, R.string.import_the_statistic_file);
+        menu.add(0, 4, 8, R.string.view_error_log_file);
+        menu.add(0, 5, 9, R.string.export_error_log_file);
+        menu.add(0, 6, 10, R.string.view_runtime_log_file);
+        menu.add(0, 7, 11, R.string.export_runtime_log_file);
+        menu.add(0, 10, 12, R.string.hide_the_application_icon).setCheckable(true).setChecked(state > PackageManager.COMPONENT_ENABLED_STATE_ENABLED);
+        menu.add(0, 11, 13, R.string.language_simplified_chinese).setCheckable(true).setChecked(AppConfig.INSTANCE.getLanguageSimplifiedChinese());
+        menu.add(0, 12, 14, R.string.settings);
         return super.onCreateOptionsMenu(menu);
     }
 
@@ -385,10 +410,19 @@ public class MainActivity extends BaseActivity {
                 break;
 
             case 13:
-                // 更新下载：打开项目主页
-                Intent githubIt = new Intent(this, HtmlViewerActivity.class);
-                githubIt.setData(Uri.parse("https://github.com/Dragon813/Sesame-GR/releases"));
-                startActivity(githubIt);
+                // 新版下载：打开最新版本 Assets 中 Normal 签名包的下载地址
+                if (latestApkUrl != null) {
+                    openDownloadUrl(latestApkUrl);
+                } else if (latestReleaseUrl != null) {
+                    openUrl(latestReleaseUrl);
+                } else {
+                    openUrl("https://github.com/Dragon813/Sesame-GR/releases/latest");
+                }
+                break;
+
+            case 14:
+                // 更新内容：打开最新版本 Release 页面
+                openUrl(latestReleaseUrl != null ? latestReleaseUrl : "https://github.com/Dragon813/Sesame-GR/releases/latest");
                 break;
         }
         return super.onOptionsItemSelected(item);
@@ -511,19 +545,199 @@ public class MainActivity extends BaseActivity {
     }
 
     private void updateSubTitle(RunType runType) {
+        displayedRunType = runType;
+        String suffix = ViewAppInfo.isHasUpdate() ? ViewAppInfo.UPDATE_SUFFIX : "";
         switch (runType) {
             case DISABLE:
-                setBaseTitle(ViewAppInfo.getAppTitle() + "【" + getString(R.string.disable) + "】");
+                setBaseTitle(ViewAppInfo.getAppTitle() + suffix + "【" + getString(R.string.disable) + "】");
                 setBaseTitleTextColor(ContextCompat.getColor(this, R.color.textColorDisable));
                 break;
             case MODEL:
-                setBaseTitle(ViewAppInfo.getAppTitle() + "【" + getString(R.string.activated) + "】");
+                setBaseTitle(ViewAppInfo.getAppTitle() + suffix + "【" + getString(R.string.activated) + "】");
                 setBaseTitleTextColor(ContextCompat.getColor(this, R.color.textColorPrimary));
                 break;
             case PACKAGE:
-                setBaseTitle(ViewAppInfo.getAppTitle() + "【" + getString(R.string.loading) + "】");
+                setBaseTitle(ViewAppInfo.getAppTitle() + suffix + "【" + getString(R.string.loading) + "】");
                 setBaseTitleTextColor(ContextCompat.getColor(this, R.color.textColorPrimary));
                 break;
+        }
+    }
+
+    private void openUrl(String url) {
+        Intent intent = new Intent(this, HtmlViewerActivity.class);
+        intent.setData(Uri.parse(url));
+        startActivity(intent);
+    }
+
+    // APK 下载地址交给系统浏览器处理, 避免 WebView 无法下载
+    private void openDownloadUrl(String url) {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+        } catch (Throwable t) {
+            openUrl(url);
+        }
+    }
+
+    // 从 Release 的 Assets 中取 Normal 版本签名包, 如 Sesame-Normal-v2.0.2.2-signed.apk
+    private static String findNormalApkUrl(JSONArray assets) {
+        if (assets == null) {
+            return null;
+        }
+        String fallback = null;
+        for (int i = 0; i < assets.length(); i++) {
+            JSONObject asset = assets.optJSONObject(i);
+            if (asset == null) {
+                continue;
+            }
+            String name = asset.optString("name", "");
+            String downloadUrl = asset.optString("browser_download_url", "");
+            if (downloadUrl.isEmpty() || !name.endsWith(".apk")) {
+                continue;
+            }
+            if (name.startsWith("Sesame-Normal-") && name.endsWith("-signed.apk")) {
+                return downloadUrl;
+            }
+            if (fallback == null && name.contains("Normal")) {
+                fallback = downloadUrl;
+            }
+        }
+        return fallback;
+    }
+
+    /**
+     * 检查 GitHub 最新版本: 发布版按版本号比较, 自己编译的版本(版本号为构建时间 MMddHHmm)按发布时间比较
+     */
+    private void checkUpdate() {
+        final String currentVersion = ViewAppInfo.getAppVersion();
+        if (currentVersion == null || currentVersion.isEmpty()) {
+            return;
+        }
+        new Thread(() -> {
+            try {
+                String json = httpGet(LATEST_RELEASE_API);
+                if (json == null) {
+                    return;
+                }
+                JSONObject release = new JSONObject(json);
+                String tag = release.optString("tag_name", "");
+                if (tag.isEmpty()) {
+                    return;
+                }
+                String latestVersion = tag.startsWith("v") || tag.startsWith("V") ? tag.substring(1) : tag;
+                String url = release.optString("html_url", "");
+                latestReleaseUrl = url.isEmpty() ? "https://github.com/Dragon813/Sesame-GR/releases/tag/" + tag : url;
+                latestApkUrl = findNormalApkUrl(release.optJSONArray("assets"));
+                if (!isUpdateAvailable(currentVersion, latestVersion, release.optString("published_at", ""))) {
+                    return;
+                }
+                ViewAppInfo.setHasUpdate(true);
+                runOnUiThread(() -> {
+                    if (isFinishing()) {
+                        return;
+                    }
+                    updateSubTitle(displayedRunType);
+                });
+            } catch (Throwable t) {
+                Log.i("check update failed: " + t.getMessage());
+            }
+        }, "check-update").start();
+    }
+
+    private static boolean isUpdateAvailable(String currentVersion, String latestVersion, String publishedAt) {
+        // 自己编译的版本号为构建时间(MMddHHmm), 与最新版本的发布时间比较
+        if (currentVersion.matches("\\d{8}")) {
+            return isReleaseNewerThanBuildTime(currentVersion, publishedAt);
+        }
+        String current = currentVersion.startsWith("v") || currentVersion.startsWith("V") ? currentVersion.substring(1) : currentVersion;
+        if (!current.matches("\\d+(\\.\\d+)*") || !latestVersion.matches("\\d+(\\.\\d+)*")) {
+            return false;
+        }
+        return compareVersions(latestVersion, current) > 0;
+    }
+
+    private static int compareVersions(String version1, String version2) {
+        String[] parts1 = version1.split("\\.");
+        String[] parts2 = version2.split("\\.");
+        int length = Math.max(parts1.length, parts2.length);
+        for (int i = 0; i < length; i++) {
+            int v1 = i < parts1.length ? Integer.parseInt(parts1[i]) : 0;
+            int v2 = i < parts2.length ? Integer.parseInt(parts2[i]) : 0;
+            if (v1 != v2) {
+                return v1 > v2 ? 1 : -1;
+            }
+        }
+        return 0;
+    }
+
+    private static boolean isReleaseNewerThanBuildTime(String buildTime, String publishedAt) {
+        try {
+            SimpleDateFormat format = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US);
+            format.setTimeZone(TimeZone.getTimeZone("UTC"));
+            Date publishDate = format.parse(publishedAt);
+            if (publishDate == null) {
+                return false;
+            }
+            TimeZone timeZone = TimeZone.getTimeZone("Asia/Shanghai");
+            Calendar publishCalendar = Calendar.getInstance(timeZone);
+            publishCalendar.setTime(publishDate);
+            Calendar buildCalendar = parseBuildConfigTime(timeZone);
+            if (buildCalendar == null) {
+                // BuildConfig.BUILD_TIME 不可用时, 退回用版本号中的月日时分, 并以最新版本发布年份为准
+                int month = Integer.parseInt(buildTime.substring(0, 2));
+                int day = Integer.parseInt(buildTime.substring(2, 4));
+                int hour = Integer.parseInt(buildTime.substring(4, 6));
+                int minute = Integer.parseInt(buildTime.substring(6, 8));
+                buildCalendar = Calendar.getInstance(timeZone);
+                buildCalendar.set(publishCalendar.get(Calendar.YEAR), month - 1, day, hour, minute, 0);
+                buildCalendar.set(Calendar.MILLISECOND, 0);
+            }
+            return buildCalendar.before(publishCalendar);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    // 自己编译的版本号只有月日时分, 年份取自构建时写入的 BuildConfig.BUILD_TIME(含年份)
+    private static Calendar parseBuildConfigTime(TimeZone timeZone) {
+        try {
+            SimpleDateFormat format = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US);
+            format.setTimeZone(timeZone);
+            Date buildDate = format.parse(BuildConfig.BUILD_TIME);
+            if (buildDate == null) {
+                return null;
+            }
+            Calendar buildCalendar = Calendar.getInstance(timeZone);
+            buildCalendar.setTime(buildDate);
+            return buildCalendar;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static String httpGet(String urlString) throws IOException {
+        HttpURLConnection connection = null;
+        try {
+            connection = (HttpURLConnection) new URL(urlString).openConnection();
+            connection.setRequestMethod("GET");
+            connection.setConnectTimeout(5000);
+            connection.setReadTimeout(5000);
+            connection.setRequestProperty("Accept", "application/vnd.github+json");
+            connection.setRequestProperty("User-Agent", "Sesame-GR-Android");
+            if (connection.getResponseCode() != HttpURLConnection.HTTP_OK) {
+                return null;
+            }
+            StringBuilder builder = new StringBuilder();
+            try (BufferedReader reader = new BufferedReader(new InputStreamReader(connection.getInputStream(), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    builder.append(line);
+                }
+            }
+            return builder.toString();
+        } finally {
+            if (connection != null) {
+                connection.disconnect();
+            }
         }
     }
 

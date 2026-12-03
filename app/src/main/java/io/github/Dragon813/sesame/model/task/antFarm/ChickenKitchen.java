@@ -215,7 +215,13 @@ public class ChickenKitchen {
         try {
             List<JSONObject> list = getSortedCuisineList(cuisineList);
             for (int i = 0; i < list.size(); i++) {
-                if (!useFarmFoodOne(list.get(i))) {
+                JSONObject cuisine = list.get(i);
+                // AI厨房(小鸡大厨)菜品(cookbookId 以 AIKitchen 开头)不属于可加速产蛋的「特殊美食」，
+                // 提交 useFarmFood 会被服务端以"食谱未配置"打回，直接跳过避免无效请求
+                if (isAiKitchenCuisine(cuisine)) {
+                    continue;
+                }
+                if (!useFarmFoodOne(cuisine)) {
                     return;
                 }
             }
@@ -223,6 +229,14 @@ public class ChickenKitchen {
             Log.i(TAG, "useFarmFood err:");
             Log.printStackTrace(TAG, t);
         }
+    }
+
+    /**
+     * AI厨房(小鸡大厨)做的菜，cookbookId 形如 "AIKitchenSeasonOne"，
+     * 仅用于累计厨神分，不可用于 useFarmFood 加速产蛋。
+     */
+    private static boolean isAiKitchenCuisine(JSONObject cuisine) {
+        return cuisine != null && cuisine.optString("cookbookId", "").startsWith("AIKitchen");
     }
 
     private static Boolean useFarmFoodOne(JSONObject cuisine) {
@@ -271,6 +285,13 @@ public class ChickenKitchen {
                     return;
                 }
                 if (!jo.optBoolean("canCook", false)) {
+                    return;
+                }
+                // 单次烹饪消耗饲料(feedCost)，剩余(feedStock)不足时不再提交，避免服务端返回"饲料不足"
+                int aiFeedCost = jo.optInt("feedCost", 0);
+                int aiFeedStock = jo.optInt("feedStock", 0);
+                if (aiFeedCost > 0 && aiFeedStock < aiFeedCost) {
+                    Log.record("小鸡大厨👨🏻‍🍳剩余饲料不足，跳过做美食#剩余[" + aiFeedStock + "g]#单次消耗[" + aiFeedCost + "g]");
                     return;
                 }
                 String seasonId = jo.optString("seasonId", "AIKitchenSeasonOne");

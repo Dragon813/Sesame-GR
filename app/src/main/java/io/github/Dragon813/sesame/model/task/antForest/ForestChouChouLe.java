@@ -41,7 +41,15 @@ public class ForestChouChouLe {
                 String drawScenename = drawActivity.getString("name");
                 String sceneCode = drawActivity.getString("sceneCode");
 
-                chouChouLescene(ForestHuntDraw, activityId, drawScenename, sceneCode, ForestHuntHelp, shareIds, NORMALForestHuntHelp, ACTIVITYForestHuntHelp, AntForestHuntTaskList);
+                // 活动最后一天：即使未开启自动抽奖，也要把剩余抽奖次数用完
+                long endTime = drawActivity.optLong("endTime", 0L);
+                boolean lastDay = endTime > 0 && Boolean.TRUE.equals(TimeUtil.isToday(endTime));
+                boolean autoDraw = Boolean.TRUE.equals(ForestHuntDraw);
+                if (lastDay && !autoDraw) {
+                    Log.forest("森林寻宝🎰️[" + drawScenename + "]活动最后一天，强制抽奖");
+                }
+
+                chouChouLescene(autoDraw || lastDay, activityId, drawScenename, sceneCode, ForestHuntHelp, shareIds, NORMALForestHuntHelp, ACTIVITYForestHuntHelp, AntForestHuntTaskList);
             }
         } catch (Exception e) {
             Log.printStackTrace(e);

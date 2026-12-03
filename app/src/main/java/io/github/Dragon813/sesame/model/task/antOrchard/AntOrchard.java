@@ -119,6 +119,9 @@ public class AntOrchard extends ModelTask {
     private BooleanModelField orchardAutoHarvest;
     private BooleanModelField orchardAutoPlant;
     private static int fertilizerProgress = 0;
+    // 主场景最近一次查询到的肥料余额/单次消耗，用于判断能否一键施肥5次
+    private int lastMainHappyPoint = -1;
+    private int lastMainWateringCost = 0;
     private static final ArrayList<String> enableSceneList = new ArrayList<>();
     //本轮orchardIndex响应缓存, 供农场信息记录复用, 避免重复请求
     private JSONObject lastOrchardIndexJo = null;
@@ -983,7 +986,14 @@ public class AntOrchard extends ModelTask {
         try {
             String sceneName = scene.name();
             String wua = getWua();
-            String result = AntOrchardRpcCall.orchardSpreadManure(useBatchSpread.getValue(), wua);
+            // 一键施肥5次需要 5 倍肥料；余额只够单次时退回单次施肥，避免服务端「肥料不够」报错
+            boolean batch = Boolean.TRUE.equals(useBatchSpread.getValue());
+            if (batch && scene == PlantScene.main && lastMainHappyPoint >= 0
+                    && lastMainHappyPoint < lastMainWateringCost * 5) {
+                batch = false;
+                Log.i(TAG, "主场景肥料不足一键5次，改为单次施肥");
+            }
+            String result = AntOrchardRpcCall.orchardSpreadManure(batch, wua);
             JSONObject jo = new JSONObject(result);
 
             if (!MessageUtil.checkResultCode(TAG, jo)) {
@@ -1115,6 +1125,8 @@ public class AntOrchard extends ModelTask {
                     int happyPoint = Integer.parseInt(accountInfo.getString("happyPoint"));
                     int wateringCost = accountInfo.getInt("wateringCost");
                     int leftTimes = accountInfo.getInt("wateringLeftTimes");
+                    lastMainHappyPoint = happyPoint;
+                    lastMainWateringCost = wateringCost;
 
                     return happyPoint >= wateringCost && (200 - leftTimes) < limit;
 
@@ -1618,7 +1630,8 @@ public class AntOrchard extends ModelTask {
             if (!JoDrawSyncantorchard.has("drawAsset")) {
                 return;
             }
-            JSONObject drawAsset = JoDrawActivity.optJSONObject("drawAsset");
+            // 使用完成任务并同步后的最新余额，避免活动最后一天因进入时的旧余额为0而漏抽
+            JSONObject drawAsset = JoDrawSyncantorchard.optJSONObject("drawAsset");
             int blance = drawAsset.optInt("blance");
             String CurrentUid = UserIdMap.getCurrentUid();
             while (blance > 0) {

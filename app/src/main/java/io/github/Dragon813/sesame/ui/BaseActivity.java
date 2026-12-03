@@ -63,7 +63,7 @@ public class BaseActivity extends AppCompatActivity {
     }
     
     public String getBaseTitle() {
-        return ViewAppInfo.getAppTitle();
+        return ViewAppInfo.getAppTitle() + (ViewAppInfo.isHasUpdate() ? ViewAppInfo.UPDATE_SUFFIX : "");
     }
     
     public String getBaseSubtitle() {

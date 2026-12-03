@@ -214,8 +214,24 @@ public class GoldenBean {
             if (popup == null && data != null) {
                 popup = data.optJSONObject("marketingPopupTask");
             }
-            if (popup == null || !"TODO".equals(popup.optString("taskStatus"))) {
+            if (popup == null) {
                 return;
+            }
+            String popupStatus = popup.optString("taskStatus");
+            boolean claimable = "FINISHED".equals(popupStatus) || "COMPLETED".equals(popupStatus)
+                    || "TO_RECEIVE".equals(popupStatus);
+            if (!claimable) {
+                if (!"TODO".equals(popupStatus)) {
+                    return;
+                }
+                // 弹窗任务本身也是进度任务，未完成时领奖会被服务端拒绝
+                int progress = popup.optInt("taskProgress", 0);
+                int require = popup.optInt("taskRequire", 0);
+                if (require > 0 && progress < require) {
+                    Log.i(TAG, "金豆夺宝⏫限时加量[" + popup.optString("taskId") + "]进度="
+                            + progress + "/" + require + "，跳过领奖");
+                    return;
+                }
             }
             String popupTaskId = popup.optString("taskId");
             if (popupTaskId.length() == 0 || Status.hasFlagToday("GoldenBean::popup_" + popupTaskId)) {
@@ -224,9 +240,11 @@ public class GoldenBean {
             Status.flagToday("GoldenBean::popup_" + popupTaskId);
             JSONObject pd = popup.optJSONObject("taskDisplayConfig");
             String title = pd == null ? "限时加量" : pd.optString("title", "限时加量");
-            //模拟点击弹窗(与页面点击一致)，再领奖
-            GoldenBeanRpcCall.trigger(popupTaskId, "MARKETING_POPUP_CLICKED");
-            sleep(500);
+            if (!claimable) {
+                //模拟点击弹窗(与页面点击一致)，再领奖
+                GoldenBeanRpcCall.trigger(popupTaskId, "MARKETING_POPUP_CLICKED");
+                sleep(500);
+            }
             String sceneCode = popup.optString("sceneCode", "GOLDEN_BEAN_MASTER_TASK");
             JSONObject award = new JSONObject(GoldenBeanRpcCall.receiveTaskAward(sceneCode, popupTaskId));
             if (MessageUtil.checkSuccess(TAG, award)) {

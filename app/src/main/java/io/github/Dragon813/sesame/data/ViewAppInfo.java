@@ -27,6 +27,13 @@ public final class ViewAppInfo {
     @Getter
     private static RunType runType = RunType.DISABLE;
 
+    // 检测到 GitHub 新版本时置为 true, 各处标题统一追加"（有更新）"
+    @Setter
+    @Getter
+    private static volatile boolean hasUpdate = false;
+
+    public static final String UPDATE_SUFFIX = "（有更新）";
+
     public static void init(Context context) {
         if (ViewAppInfo.context == null) {
             ViewAppInfo.context = context;
