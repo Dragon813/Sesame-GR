@@ -1,185 +1,86 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-              xmlns:app="http://schemas.android.com/apk/res-auto"
-              android:layout_width="match_parent"
-              android:layout_height="match_parent"
-              android:orientation="vertical">
-
-    <include layout="@layout/base_title"/>
-
-    <LinearLayout
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:background="#f0f8fd"
+    android:scrollbars="none"
+    android:clipToPadding="false"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:fillViewport="true">
+    <io.github.Dragon813.sesame.ui.home.HomeDashboardLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content">
+        <TextView
+            android:textColor="#ffffff"
+            android:gravity="center_vertical"
+            android:id="@+id/home_title"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/app_name"
+            android:singleLine="true"
+            android:includeFontPadding="false"/>
+        <TextView
+            android:textColor="#4a5c78"
+            android:gravity="center_vertical"
+            android:id="@+id/btn_test"
+            android:focusable="true"
+            android:clickable="true"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/disable"
+            android:singleLine="true"
+            android:includeFontPadding="false"
+            android:onClick="onClick"
+            android:contentDescription="@string/home_check_status"/>
+        <io.github.Dragon813.sesame.ui.home.HomeToolbar
+            android:theme="@style/MenuTheme"
+            android:id="@+id/x_toolbar"
+            android:background="@android:color/transparent"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            app:popupTheme="@style/AppTheme"/>
+        <io.github.Dragon813.sesame.ui.home.HomeStatisticsView
+            android:id="@+id/tv_statistics"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="vertical"
-            android:padding="6dp"
-            android:gravity="center_horizontal"
-            android:background="@color/background">
-
-        <TextView
-                android:id="@+id/tv_statistics"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="15dp"
-                android:lineSpacingMultiplier="1.5"
-                android:gravity="center"
-                android:textAppearance="?android:attr/textAppearanceSmall"
-                android:textColor="#FF000000" />
-
+            android:importantForAccessibility="yes"/>
+        <include
+            android:id="@+id/home_orchard_statistics"
+            layout="@layout/home_orchard_statistics"/>
         <ImageView
-                android:id="@+id/btn_test"
-                android:layout_width="match_parent"
-                android:layout_height="0dp"
-                android:layout_margin="50dp"
-                android:layout_weight="1"
-                android:contentDescription="@string/the_image_of_main"
-                android:gravity="center"
-                android:onClick="onClick"
-                android:scaleType="centerInside"
-                app:srcCompat="@drawable/main" />
-
-        <LinearLayout
-                android:id="@+id/lyt_bottom1"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_gravity="bottom"
-                android:baselineAligned="false"
-                android:gravity="center"
-                android:orientation="horizontal">
-
-            <Button
-                    android:id="@+id/btn_forest_log"
-                    style="@android:style/Widget.DeviceDefault.Button.Borderless"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_margin="6dp"
-                    android:layout_weight="1"
-                    android:background="@drawable/button_main"
-                    android:drawableTop="@drawable/forest"
-                    android:drawablePadding="5dp"
-                    android:gravity="center"
-                    android:onClick="onClick"
-                    android:orientation="vertical"
-                    android:paddingTop="10dp"
-                    android:paddingBottom="10dp"
-                    android:text="@string/forest_log"
-                    android:textAlignment="gravity"
-                    android:textColor="@color/main_button_text"
-                    android:textSize="14sp" />
-
-            <Button
-                    android:id="@+id/btn_farm_log"
-                    style="@android:style/Widget.DeviceDefault.Button.Borderless"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_margin="6dp"
-                    android:layout_weight="1"
-                    android:background="@drawable/button_main"
-                    android:drawableTop="@drawable/farm"
-                    android:drawablePadding="5dp"
-                    android:gravity="center"
-                    android:onClick="onClick"
-                    android:orientation="vertical"
-                    android:paddingTop="10dp"
-                    android:paddingBottom="10dp"
-                    android:text="@string/farm_log"
-                    android:textAlignment="gravity"
-                    android:textColor="@color/main_button_text"
-                    android:textSize="14sp" />
-
-            <Button
-                    android:id="@+id/btn_other_log"
-                    style="@android:style/Widget.DeviceDefault.Button.Borderless"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_margin="6dp"
-                    android:layout_weight="1"
-                    android:background="@drawable/button_main"
-                    android:drawableTop="@drawable/other"
-                    android:drawablePadding="5dp"
-                    android:gravity="center"
-                    android:onClick="onClick"
-                    android:orientation="vertical"
-                    android:paddingTop="10dp"
-                    android:paddingBottom="10dp"
-                    android:text="@string/other_log"
-                    android:textAlignment="gravity"
-                    android:textColor="@color/main_button_text"
-                    android:textSize="14sp" />
-        </LinearLayout>
-
-        <LinearLayout
-                android:id="@+id/lyt_bottom2"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_gravity="bottom"
-                android:baselineAligned="false"
-                android:gravity="center"
-                android:orientation="horizontal">
-
-            <Button
-                    android:id="@+id/btn_friend_watch"
-                    android:textAllCaps="false"
-                    style="@android:style/Widget.DeviceDefault.Button.Borderless"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_margin="6dp"
-                    android:layout_weight="1"
-                    android:background="@drawable/button_main"
-                    android:drawableTop="@drawable/friend"
-                    android:drawablePadding="5dp"
-                    android:gravity="center"
-                    android:onClick="onClick"
-                    android:orientation="vertical"
-                    android:paddingTop="10dp"
-                    android:paddingBottom="10dp"
-                    android:text="@string/friend_watch"
-                    android:textAlignment="gravity"
-                    android:textColor="@color/main_button_text"
-                    android:textSize="14sp" />
-
-            <Button
-                    android:id="@+id/btn_info_log"
-                    android:textAllCaps="false"
-                    style="@android:style/Widget.DeviceDefault.Button.Borderless"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_margin="6dp"
-                    android:layout_weight="1"
-                    android:background="@drawable/button_main"
-                    android:drawableTop="@drawable/info_log"
-                    android:drawablePadding="5dp"
-                    android:gravity="center"
-                    android:onClick="onClick"
-                    android:orientation="vertical"
-                    android:paddingTop="10dp"
-                    android:paddingBottom="10dp"
-                    android:text="@string/info_log"
-                    android:textAlignment="gravity"
-                    android:textColor="@color/main_button_text"
-                    android:textSize="14sp" />
-
-            <Button
-                    android:id="@+id/btn_settings"
-                    android:textAllCaps="false"
-                    style="@android:style/Widget.DeviceDefault.Button.Borderless"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_margin="6dp"
-                    android:layout_weight="1"
-                    android:background="@drawable/button_main"
-                    android:drawableTop="@drawable/setting"
-                    android:drawablePadding="5dp"
-                    android:gravity="center"
-                    android:onClick="onClick"
-                    android:orientation="vertical"
-                    android:paddingTop="10dp"
-                    android:paddingBottom="10dp"
-                    android:text="@string/settings"
-                    android:textAlignment="gravity"
-                    android:textColor="@color/main_button_text"
-                    android:textSize="14sp" />
-        </LinearLayout>
-
-    </LinearLayout>
-</LinearLayout>
-
+            android:id="@+id/home_artwork"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:scaleType="fitXY"
+            android:contentDescription="@string/the_image_of_main"/>
+        <io.github.Dragon813.sesame.ui.home.HomeShortcutView
+            android:id="@+id/btn_forest_log"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:onClick="onClick"/>
+        <io.github.Dragon813.sesame.ui.home.HomeShortcutView
+            android:id="@+id/btn_farm_log"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:onClick="onClick"/>
+        <io.github.Dragon813.sesame.ui.home.HomeShortcutView
+            android:id="@+id/btn_other_log"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:onClick="onClick"/>
+        <io.github.Dragon813.sesame.ui.home.HomeShortcutView
+            android:id="@+id/btn_friend_watch"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:onClick="onClick"/>
+        <io.github.Dragon813.sesame.ui.home.HomeShortcutView
+            android:id="@+id/btn_info_log"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:onClick="onClick"/>
+        <io.github.Dragon813.sesame.ui.home.HomeShortcutView
+            android:id="@+id/btn_settings"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:onClick="onClick"/>
+    </io.github.Dragon813.sesame.ui.home.HomeDashboardLayout>
+</ScrollView>

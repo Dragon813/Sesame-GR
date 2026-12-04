@@ -8,8 +8,11 @@ import java.util.Objects;
 
 import io.github.Dragon813.sesame.data.TokenConfig;
 import io.github.Dragon813.sesame.hook.Toast;
+import io.github.Dragon813.sesame.model.task.antMember.MemberPointLedger;
+import io.github.Dragon813.sesame.model.task.antOrchard.OrchardFertilizerLedger;
 import io.github.Dragon813.sesame.model.task.antSports.AntSportsRpcCall;
 import io.github.Dragon813.sesame.model.task.protectEcology.ProtectTreeRpcCall;
+import io.github.Dragon813.sesame.util.AccountDailyStatistics;
 import io.github.Dragon813.sesame.util.Log;
 import io.github.Dragon813.sesame.util.MessageUtil;
 import io.github.Dragon813.sesame.util.Status;
@@ -50,6 +53,13 @@ public class ExtensionsHandle {
                     addCustomWalkPathIdQueue((String) data);
                 } else if (Objects.equals("clearCustomWalkPathIdQueue", fun)) {
                     clearCustomWalkPathIdQueue();
+                }
+                break;
+            // 记账面板同步桥(移植): 面板请求当前账号账本数据
+            case "accountDailyStatistics":
+                if (AccountDailyStatistics.SYNC_METHOD.equals(fun)) {
+                    MemberPointLedger.sync(true);
+                    OrchardFertilizerLedger.sync(true);
                 }
                 break;
         }

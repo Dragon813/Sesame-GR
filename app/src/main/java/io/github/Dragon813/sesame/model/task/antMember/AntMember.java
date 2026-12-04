@@ -210,6 +210,8 @@ public class AntMember extends ModelTask {
                         sesameAlchemyBeanExchange.getValue(), sesameAlchemyBeanLimit.getValue(), sesameAlchemyReserveZml.getValue(),
                         pointTreasureBox.getValue());
             }
+            // 会员积分账本同步(移植)
+            MemberPointLedger.sync(false);
         }
         catch (Throwable t) {
             Log.printStackTrace(TAG, t);

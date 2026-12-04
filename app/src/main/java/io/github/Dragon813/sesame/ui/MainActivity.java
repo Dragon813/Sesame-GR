@@ -59,6 +59,7 @@ import io.github.Dragon813.sesame.util.Statistics;
 import io.github.Dragon813.sesame.util.TimeUtil;
 import io.github.Dragon813.sesame.util.ToastUtil;
 import io.github.Dragon813.sesame.util.idMap.UserIdMap;
+import io.github.Dragon813.sesame.ui.home.HomeAccountStatistics;
 
 public class MainActivity extends BaseActivity {
 
@@ -71,6 +72,9 @@ public class MainActivity extends BaseActivity {
     private boolean isClick = false;
 
     private TextView tvStatistics;
+
+    // 记账面板(移植自 GR 第三方版): 依赖 activity_main 中的 home_orchard_statistics include
+    private HomeAccountStatistics accountStatistics;
 
     private volatile String latestReleaseUrl;
 
@@ -118,6 +122,7 @@ public class MainActivity extends BaseActivity {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
         tvStatistics = findViewById(R.id.tv_statistics);
+        accountStatistics = new HomeAccountStatistics(this);
         ViewAppInfo.checkRunType();
         // 未确认前显示"已加载", 避免探测期间闪现"已关闭", 超时后才降级
         updateSubTitle(RunType.DISABLE == ViewAppInfo.getRunType() ? RunType.PACKAGE : ViewAppInfo.getRunType());
@@ -144,6 +149,9 @@ public class MainActivity extends BaseActivity {
                         case "io.github.Dragon813.sesame.update":
                             Statistics.load();
                             tvStatistics.setText(Statistics.getText(MainActivity.this));
+                            if (hasPermissions) {
+                                accountStatistics.refresh();
+                            }
                             break;
                     }
                 }
@@ -254,6 +262,7 @@ public class MainActivity extends BaseActivity {
                 Statistics.load();
                 Statistics.updateDay(Calendar.getInstance());
                 tvStatistics.setText(Statistics.getText(MainActivity.this));
+                accountStatistics.refresh();
             } catch (Exception e) {
                 Log.printStackTrace(e);
             }

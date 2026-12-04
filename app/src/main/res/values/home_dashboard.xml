@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_account_statistics_title">Account statistics</string>
+    <string name="home_chart_description">Fertilizer chart, %1$s to %2$s</string>
+    <string name="home_chart_earned">Earned</string>
+    <string name="home_chart_empty">No synced fertilizer records</string>
+    <string name="home_chart_quantity">Amount</string>
+    <string name="home_chart_used">Used</string>
+    <string name="home_check_status">Check module status</string>
+    <string name="home_collected">Collected</string>
+    <string name="home_date_span">%1$s ~ %2$s</string>
+    <string name="home_day_data">Today statistics</string>
+    <string name="home_day_short">Day</string>
+    <string name="home_farm_description">Farm activity data</string>
+    <string name="home_fertilizer_earned">Total earned</string>
+    <string name="home_fertilizer_used">Total used</string>
+    <string name="home_forest_description">Forest activity data</string>
+    <string name="home_friend_description">Friend statistics</string>
+    <string name="home_helped">Helped</string>
+    <string name="home_info_description">Information records</string>
+    <string name="home_member_point_title">Member points</string>
+    <string name="home_month_data">Month statistics</string>
+    <string name="home_month_short">Month</string>
+    <string name="home_notice_title">Notice and changelog</string>
+    <string name="home_orchard_account_placeholder">Select account</string>
+    <string name="home_orchard_date_title">Select date</string>
+    <string name="home_orchard_no_account">No account data yet</string>
+    <string name="home_orchard_sync">Sync current account</string>
+    <string name="home_orchard_sync_requested">Sync requested for the current Alipay account</string>
+    <string name="home_orchard_unknown_deduction">Some deductions could not be identified and were omitted.</string>
+    <string name="home_other_description">Other activity data</string>
+    <string name="home_points_balance">Point balance</string>
+    <string name="home_points_balance_as_of">Synced %1$s</string>
+    <string name="home_points_earned">Member points earned</string>
+    <string name="home_points_earned_short">Earned</string>
+    <string name="home_range_custom">Custom</string>
+    <string name="home_range_end">Choose end date</string>
+    <string name="home_range_month">Last 30 days</string>
+    <string name="home_range_start">Choose start date</string>
+    <string name="home_range_week">Last 7 days</string>
+    <string name="home_settings_description">Module settings</string>
+    <string name="home_watered">Watered</string>
+    <string name="home_watered_count">Water received</string>
+    <string name="home_watering_count">Watering count</string>
+    <string name="home_year_data">Year statistics</string>
+    <string name="home_year_short">Year</string>
+    <style name="HomeDataControl" parent="">
+        <item name="android:textColor">#10254c</item>
+        <item name="android:background">?attr/selectableItemBackgroundBorderless</item>
+        <item name="android:focusable">true</item>
+        <item name="android:clickable">true</item>
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:singleLine">true</item>
+        <item name="android:includeFontPadding">false</item>
+    </style>
+<style name="HomeDataValue" parent="">
+        <item name="android:textStyle">bold</item>
+        <item name="android:gravity">center</item>
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:singleLine">true</item>
+        <item name="android:includeFontPadding">false</item>
+        <item name="android:importantForAccessibility">yes</item>
+    </style>
+    <string name="home_chart_next">Show the next dates or choose a date</string>
+</resources>

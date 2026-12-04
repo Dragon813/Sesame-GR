@@ -235,6 +235,8 @@ public class AntOrchard extends ModelTask {
             // 农场信息记录
             orchardInfo();
 
+            // 庄园肥料账本同步(移植)
+            OrchardFertilizerLedger.sync(false);
 
         } catch (Throwable t) {
             Log.error(TAG, "start.run err:");
