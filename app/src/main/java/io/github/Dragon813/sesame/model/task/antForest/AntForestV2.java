@@ -6,9 +6,15 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileWriter;
+import java.io.InputStreamReader;
 import java.text.ParseException;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Calendar;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.Date;
@@ -230,6 +236,7 @@ public class AntForestV2 extends ModelTask {
     private BooleanModelField vitalityExchangeBenefit;
     private SelectAndCountModelField vitality_ExchangeBenefitList;
     private BooleanModelField userPatrol;
+    private BooleanModelField newMonopoly;
     private BooleanModelField monopolyPatrol;
     private BooleanModelField monopolyTasks;
     private BooleanModelField newMonopolyExchangeTree;
@@ -252,11 +259,16 @@ public class AntForestV2 extends ModelTask {
     private ChoiceModelField consumeAnimalPropType;
     private SelectModelField whoYouWantToGiveTo;
     private BooleanModelField ecoLife;
+    private BooleanModelField youthPrivilegeGroup;
     private BooleanModelField youthPrivilege;
+    private BooleanModelField youthPrivilegeSignIn;
+    private BooleanModelField youthPrivilegeTask;
+    private BooleanModelField youthPrivilegeDraw;
     private SelectModelField ecoLifeOptions;
     private BooleanModelField dress;
     private TextModelField dressDetailList;
     private BooleanModelField readForest;
+    private BooleanModelField fetchEnergyDynamic;
 
     private static int totalCollected = 0;
     private static int totalHelpCollected = 0;
@@ -361,6 +373,7 @@ public class AntForestV2 extends ModelTask {
         modelFields.addField(monopolyDispatchPriority = new ChoiceModelField("monopolyDispatchPriority", "动物伙伴 | 派遣版本", 0, new String[]{"只派新版", "只派旧版"}));
         modelFields.addField(monopolyContinuousDispatch = new BooleanModelField("monopolyContinuousDispatch", "新版动物伙伴 | 连续派遣", false));
         modelFields.addField(monopolyMaxEnergyDispatch = new BooleanModelField("monopolyMaxEnergyDispatch", "新版动物伙伴 | 最大收能量派遣", false));
+        modelFields.addField(newMonopoly = new BooleanModelField("newMonopoly", "新版保护地", false));
         modelFields.addField(monopolyPatrol = new BooleanModelField("monopolyPatrol", "新版保护地 | 自动前进", false));
         modelFields.addField(monopolyAnimalEnergy = new BooleanModelField("monopolyAnimalEnergy", "新版动物伙伴 | 领取能量", false));
         modelFields.addField(monopolyTasks = new BooleanModelField("monopolyTasks", "新版保护地 | 自动任务", false));
@@ -377,7 +390,11 @@ public class AntForestV2 extends ModelTask {
         modelFields.addField(greenLife = new BooleanModelField("greenLife", "森林集市", false));
         modelFields.addField(greenRent = new BooleanModelField("greenRent", "绿色租赁", false));
         modelFields.addField(readForest = new BooleanModelField("readForest", "无纸阅读", false));
-        modelFields.addField(youthPrivilege = new BooleanModelField("youthPrivilege", "青春特权 | 森林道具", false));
+        modelFields.addField(youthPrivilegeGroup = new BooleanModelField("youthPrivilegeGroup", "青春特权", false));
+        modelFields.addField(youthPrivilege = new BooleanModelField("youthPrivilege", "森林道具", false, "youthPrivilegeGroup"));
+        modelFields.addField(youthPrivilegeSignIn = new BooleanModelField("youthPrivilegeSignIn", "签到青春豆", false, "youthPrivilegeGroup"));
+        modelFields.addField(youthPrivilegeTask = new BooleanModelField("youthPrivilegeTask", "青春任务", false, "youthPrivilegeGroup"));
+        modelFields.addField(youthPrivilegeDraw = new BooleanModelField("youthPrivilegeDraw", "青春豆十连抽", false, "youthPrivilegeGroup"));
         modelFields.addField(ecoLife = new BooleanModelField("ecoLife", "绿色行动 | 开启", false));
         modelFields.addField(ecoLifeOptions = new SelectModelField("ecoLifeOptions", "绿色行动 | 选项", new LinkedHashSet<>(), CustomOption::getEcoLifeOptions, "光盘行动需要先手动完成一次"));
         modelFields.addField(partnerteamWater = new BooleanModelField("partnerteamWater", "组队合种浇水", false));
@@ -392,6 +409,20 @@ public class AntForestV2 extends ModelTask {
         modelFields.addField(dress = new BooleanModelField("dress", "装扮保护 | 开启", false));
         modelFields.addField(dressDetailList = new TextModelField("dressDetailList", "装扮保护 | " + "装扮信息", ""));
         modelFields.addField(new EmptyModelField("dressDetailListClear", "装扮保护 | 装扮信息清除", () -> dressDetailList.reset()));
+        modelFields.addField(fetchEnergyDynamic = new BooleanModelField("fetchEnergyDynamic", "获取能量动态", true));
+
+        // 设置页分组：父开关开启时展开子项，关闭时收起
+        modelFields.bindParent("collectEnergy",
+                "dontCollectList", "batchRobEnergy", "CollectSelfEnergyType", "CollectSelfEnergyThreshold");
+        modelFields.bindParent("vitalityExchangeBenefit", "vitality_ExchangeBenefitList");
+        modelFields.bindParent("energyRain", "giveEnergyRainList", "useEnergyRainLimit");
+        modelFields.bindParent("partnerteamWater", "partnerteamWaterNum", "partnerteamWaterMax");
+        modelFields.bindParent("loveteamWater", "loveteamWaterNum");
+        modelFields.bindParent("ForestHunt", "AutoAntForestHuntTaskList", "AntForestHuntTaskList", "ForestHuntDraw");
+        modelFields.bindParent("newMonopoly", "monopolyPatrol", "monopolyTasks",
+                "newMonopolyExchangeTree", "preNewMonopolyExchangeTree", "switchNewMonopolyMap");
+        modelFields.bindParent("userPatrol", "combineAnimalPiece", "consumeAnimalPropType");
+
         return modelFields;
     }
 
@@ -456,8 +487,17 @@ public class AntForestV2 extends ModelTask {
                 ecoLife();
             }
 
-            if (youthPrivilege.getValue()) {
-                Privilege.youthPrivilege();
+            if (youthPrivilegeGroup.getValue()) {
+                if (youthPrivilege.getValue()) {
+                    Privilege.youthPrivilege();
+                }
+                if (!TaskCommon.IS_ENERGY_TIME) {
+                    Privilege.runYouthPrivilegeTasks(
+                            Boolean.TRUE.equals(youthPrivilegeSignIn.getValue()),
+                            Boolean.TRUE.equals(youthPrivilegeTask.getValue()),
+                            Boolean.TRUE.equals(youthPrivilegeDraw.getValue())
+                    );
+                }
             }
             //连续兑换使用道具卡片
             continuousUseCardOptions();
@@ -681,7 +721,7 @@ public class AntForestV2 extends ModelTask {
                 if (userPatrol.getValue()) {
                     queryUserPatrol();
                 }
-                if (combineAnimalPiece.getValue()) {
+                if (userPatrol.getValue() && combineAnimalPiece.getValue()) {
                     queryAnimalAndPiece();
                 }
                 // 新版保护地主流程：按区域切换，任务/掷骰/证书兑换由各自开关控制，不受“自动前进”限制
@@ -699,7 +739,7 @@ public class AntForestV2 extends ModelTask {
                     if (newAnimalEnabled) {
                         dispatchMonopolyAnimalNew();
                     }
-                } else if (oldAnimalEnabled) {
+                } else if (userPatrol.getValue() && oldAnimalEnabled) {
                     if (!canConsumeAnimalProp) {
                         Log.record("已经有动物伙伴在巡护森林");
                     } else {
@@ -769,6 +809,11 @@ public class AntForestV2 extends ModelTask {
                 ForestEnergyInfo();
 
             }
+
+            // 森林流程结束后记录当日能量到账明细(对账用)
+            if (fetchEnergyDynamic.getValue()) {
+                recordEnergyDynamic();
+            }
         } catch (Throwable t) {
             Log.error(TAG, "AntForestV2.run err:");
             Log.printStackTrace(TAG, t);
@@ -795,6 +840,252 @@ public class AntForestV2 extends ModelTask {
             FriendWatch.save();
             NotificationUtil.updateLastExecText("收:" + totalCollected + " 帮:" + totalHelpCollected);
         }
+    }
+
+    /**
+     * 按日志保留天数补取能量到账记录, 每条一行追加写入对应日期的 energy.yyyy-MM-dd.log
+     * 数据来自 pagingQueryEnergyRecord, 按 bizDate 升序, 已存在的行跳过
+     */
+    private void recordEnergyDynamic() {
+        try {
+            // 与 FileUtil.clearLog 的保留规则一致: 0=仅当天, N=今天+之前N天
+            int keepDays = 0;
+            try {
+                Integer days = BaseModel.backupLogDays.getValue();
+                if (days != null && days > 0) {
+                    keepDays = days;
+                }
+            } catch (Throwable ignored) {
+            }
+            long windowStart = getDayStartMillis(-keepDays);
+            SimpleDateFormat dateFormat = new SimpleDateFormat("yyyy-MM-dd", Locale.getDefault());
+            SimpleDateFormat timeFormat = new SimpleDateFormat("HH:mm:ss.SSS", Locale.getDefault());
+            // 已写入的记录按日期建索引, 一旦翻到已有记录即可停止(接口按时间倒序返回)
+            Map<String, Set<String>> existingKeysByDate = loadExistingEnergyKeys(keepDays, dateFormat);
+            List<JSONObject> windowRecords = new ArrayList<>();
+            boolean reachedExisting = false;
+            long nextId = 0;
+            for (int page = 0; page < 100; page++) {
+                JSONObject jo = new JSONObject(AntForestRpcCall.pagingQueryEnergyRecord(nextId));
+                if (!MessageUtil.checkResultCode(TAG, jo)) {
+                    break;
+                }
+                JSONArray records = jo.optJSONArray("records");
+                if (records == null) {
+                    records = jo.optJSONArray("recordVOList");
+                }
+                if (records == null) {
+                    break;
+                }
+                boolean hasInWindow = false;
+                for (int i = 0; i < records.length(); i++) {
+                    JSONObject record = records.optJSONObject(i);
+                    if (record == null) {
+                        continue;
+                    }
+                    long bizDate = record.optLong("bizDate");
+                    String date = dateFormat.format(new Date(bizDate));
+                    Set<String> existingKeys = existingKeysByDate.get(date);
+                    if (existingKeys != null && existingKeys.contains(energyRecordKey(record, timeFormat))) {
+                        reachedExisting = true;
+                        break;
+                    }
+                    if (bizDate >= windowStart) {
+                        windowRecords.add(record);
+                        hasInWindow = true;
+                    }
+                }
+                if (reachedExisting) {
+                    break;
+                }
+                long newNextId = jo.optLong("nextId");
+                if (!jo.optBoolean("hasMore") || newNextId <= 0 || newNextId == nextId || !hasInWindow) {
+                    break;
+                }
+                nextId = newNextId;
+            }
+            if (windowRecords.isEmpty()) {
+                return;
+            }
+            Collections.sort(windowRecords, (a, b) -> Long.compare(a.optLong("bizDate"), b.optLong("bizDate")));
+            Map<String, List<String>> linesByDate = new LinkedHashMap<>();
+            // 这些都是当前账号的能量流水, 统一记录当前账号的昵称和 UID
+            String currentUid = StringUtil.isEmpty(selfId) ? UserIdMap.getCurrentUid() : selfId;
+            String currentName = UserIdMap.getShowName(currentUid);
+            for (JSONObject record : windowRecords) {
+                String date = dateFormat.format(new Date(record.optLong("bizDate")));
+                if (!linesByDate.containsKey(date)) {
+                    linesByDate.put(date, new ArrayList<>());
+                }
+                linesByDate.get(date).add(buildEnergyRecordLine(record, timeFormat, currentName, currentUid));
+            }
+            synchronized (AntForestV2.class) {
+                for (Map.Entry<String, List<String>> entry : linesByDate.entrySet()) {
+                    appendEnergyRecordLines(entry.getKey(), entry.getValue());
+                }
+            }
+        } catch (Throwable t) {
+            Log.error(TAG, "获取能量动态失败:");
+            Log.printStackTrace(TAG, t);
+        }
+    }
+
+    private String buildEnergyRecordLine(JSONObject record, SimpleDateFormat timeFormat, String currentName, String currentUid) {
+        long bizDate = record.optLong("bizDate");
+        double energy = record.optDouble("energy", 0);
+        String energyText = energy == Math.floor(energy) ? String.valueOf((long) energy) : String.valueOf(energy);
+        String detail = getEnergyRecordDetail(record);
+        return (timeFormat.format(new Date(bizDate)) + " | " + energyText + "g | " + record.optString("bizType")
+                + (StringUtil.isEmpty(detail) ? "" : " | " + detail)
+                + " | " + currentName
+                + " | " + currentUid).replace("\r", " ").replace("\n", " ");
+    }
+
+    private String getEnergyRecordDetail(JSONObject record) {
+        try {
+            JSONObject extendInfo = new JSONObject(record.optString("extendInfo", "{}"));
+            String detail = extendInfo.optString("taskTitle");
+            if (StringUtil.isEmpty(detail)) {
+                detail = extendInfo.optString("subBizType");
+            }
+            if (StringUtil.isEmpty(detail)) {
+                detail = extendInfo.optString("channel");
+            }
+            return detail;
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    /**
+     * 读取保留窗口内各日期 energy 文件已有的记录键, 用于翻页时提前停止和去重
+     */
+    private Map<String, Set<String>> loadExistingEnergyKeys(int keepDays, SimpleDateFormat dateFormat) {
+        Map<String, Set<String>> result = new HashMap<>();
+        Calendar calendar = Calendar.getInstance();
+        for (int i = 0; i <= keepDays; i++) {
+            calendar.setTimeInMillis(System.currentTimeMillis());
+            calendar.add(Calendar.DAY_OF_YEAR, -i);
+            String date = dateFormat.format(calendar.getTime());
+            File logFile = getEnergyRecordLogFile(date);
+            if (!logFile.exists()) {
+                continue;
+            }
+            Set<String> keys = new HashSet<>();
+            BufferedReader reader = null;
+            try {
+                reader = new BufferedReader(new InputStreamReader(new FileInputStream(logFile), "UTF-8"));
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    if (!line.trim().isEmpty()) {
+                        keys.add(energyRecordKey(line));
+                    }
+                }
+            } catch (Throwable t) {
+                Log.printStackTrace(TAG, t);
+            } finally {
+                if (reader != null) {
+                    try {
+                        reader.close();
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+            result.put(date, keys);
+        }
+        return result;
+    }
+
+    private String energyRecordKey(JSONObject record, SimpleDateFormat timeFormat) {
+        double energy = record.optDouble("energy", 0);
+        String energyText = energy == Math.floor(energy) ? String.valueOf((long) energy) : String.valueOf(energy);
+        return timeFormat.format(new Date(record.optLong("bizDate"))) + "|" + energyText + "g|"
+                + record.optString("bizType") + "|" + getEnergyRecordDetail(record);
+    }
+
+    private long getDayStartMillis(int offsetDays) {
+        Calendar calendar = Calendar.getInstance();
+        calendar.add(Calendar.DAY_OF_YEAR, offsetDays);
+        calendar.set(Calendar.HOUR_OF_DAY, 0);
+        calendar.set(Calendar.MINUTE, 0);
+        calendar.set(Calendar.SECOND, 0);
+        calendar.set(Calendar.MILLISECOND, 0);
+        return calendar.getTimeInMillis();
+    }
+
+    private File getEnergyRecordLogFile(String date) {
+        return new File(FileUtil.LOG_DIRECTORY_FILE, "energy." + date + ".log");
+    }
+
+    private void appendEnergyRecordLines(String date, List<String> lines) {
+        File logFile = getEnergyRecordLogFile(date);
+        Set<String> existing = new HashSet<>();
+        if (logFile.exists()) {
+            BufferedReader reader = null;
+            try {
+                reader = new BufferedReader(new InputStreamReader(new FileInputStream(logFile), "UTF-8"));
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    if (!line.trim().isEmpty()) {
+                        existing.add(energyRecordKey(line));
+                    }
+                }
+            } catch (Throwable t) {
+                Log.printStackTrace(TAG, t);
+            } finally {
+                if (reader != null) {
+                    try {
+                        reader.close();
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+        }
+        FileWriter writer = null;
+        try {
+            writer = new FileWriter(logFile, true);
+            for (String line : lines) {
+                if (existing.add(energyRecordKey(line))) {
+                    writer.write(line);
+                    writer.write("\n");
+                }
+            }
+            writer.flush();
+        } catch (Throwable t) {
+            Log.error(TAG, "写入能量动态日志失败:");
+            Log.printStackTrace(TAG, t);
+        } finally {
+            if (writer != null) {
+                try {
+                    writer.close();
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+    }
+
+    /**
+     * 去重键与行格式解耦: 时间(不含日期) + 能量 + 类型 + 说明
+     * 兼容旧行(带日期、昵称=、UID=)与新行
+     */
+    private String energyRecordKey(String line) {
+        String[] parts = line.split(" \\| ");
+        if (parts.length < 4) {
+            return line;
+        }
+        String time = parts[0];
+        int space = time.indexOf(' ');
+        if (space > 0) {
+            time = time.substring(space + 1);
+        }
+        StringBuilder detail = new StringBuilder();
+        for (int i = 3; i < parts.length - 2; i++) {
+            if (detail.length() > 0) {
+                detail.append(" | ");
+            }
+            detail.append(parts[i]);
+        }
+        return time + "|" + parts[1] + "|" + parts[2] + "|" + detail;
     }
 
     private void ForestEnergyInfo() {
@@ -1308,6 +1599,9 @@ public class AntForestV2 extends ModelTask {
             }
             if (!MessageUtil.checkResultCode(TAG, userHomeObject)) {
                 checkForestRestrict(userHomeObject.optString("resultDesc"));
+                return userHomeObject;
+            }
+            if (userHomeObject.optJSONArray("bubbles") == null) {
                 return userHomeObject;
             }
 
@@ -4138,6 +4432,9 @@ public class AntForestV2 extends ModelTask {
        证书兑换(newMonopolyExchangeTree/preNewMonopolyExchangeTree)，并执行切换地图(switchNewMonopolyMap)；
        全部区域处理完后切回起始区域，不受“自动前进”开关限制 */
     private void monopolyRegionMain() {
+        if (!newMonopoly.getValue()) {
+            return;
+        }
         boolean patrolEnabled = monopolyPatrol.getValue();
         boolean tasksEnabled = monopolyTasks.getValue();
         boolean exchangeEnabled = newMonopolyExchangeTree.getValue();

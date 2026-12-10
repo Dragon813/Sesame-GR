@@ -740,11 +740,11 @@ public class Status {
         }
         catch (Throwable t) {
             Log.printStackTrace(TAG, t);
-            Log.error(TAG, "状态文件格式有误，已重置");
-            Log.system(TAG, "状态文件格式有误，已重置");
+            // 不覆盖磁盘：保留损坏文件，内存回退默认值，防止偶发读取失败导致状态数据永久丢失
+            Log.error(TAG, "状态文件格式有误，内存已重置（未覆盖磁盘）");
+            Log.system(TAG, "状态文件格式有误，内存已重置（未覆盖磁盘）");
             try {
                 JsonUtil.copyMapper().updateValue(INSTANCE, new Status());
-                FileUtil.write2File(JsonUtil.toFormatJsonString(INSTANCE), FileUtil.getStatusFile(currentUid));
             }
             catch (JsonMappingException e) {
                 Log.printStackTrace(TAG, e);

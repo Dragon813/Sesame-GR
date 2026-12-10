@@ -1,0 +1,769 @@
+package io.github.Dragon813.sesame.dingtalk;
+
+import android.app.AlarmManager;
+import android.app.AndroidAppHelper;
+import android.app.Application;
+import android.app.PendingIntent;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.pm.PackageInfo;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.widget.Toast;
+
+import org.json.JSONObject;
+
+import java.util.Calendar;
+import java.util.LinkedHashMap;
+import java.util.Locale;
+import java.util.Map;
+
+import de.robv.android.xposed.XC_MethodHook;
+import de.robv.android.xposed.XposedHelpers;
+import de.robv.android.xposed.callbacks.XC_LoadPackage;
+import io.github.Dragon813.sesame.util.Log;
+
+/**
+ * 钉钉进程入口: 版本识别、配置加载、广播指令与定时调度。
+ */
+public class DdHostEntry {
+
+    public static final String PACKAGE_NAME = "com.alibaba.android.rimet";
+
+    public static final String ACTION_RELOAD = PACKAGE_NAME + ".sesame.dd.reload";
+
+    public static final String ACTION_RUN = PACKAGE_NAME + ".sesame.dd.run";
+
+    public static final String ACTION_ALARM = PACKAGE_NAME + ".sesame.dd.alarm";
+
+    /** 设置页请求刷新群列表 */
+    public static final String ACTION_QUERY_GROUPS = PACKAGE_NAME + ".sesame.dd.query.groups";
+
+    /** 设置页请求刷新群成员 */
+    public static final String ACTION_QUERY_MEMBERS = PACKAGE_NAME + ".sesame.dd.query.members";
+
+    /** 群成员缓存已写入, 通知设置页立即刷新(不再依赖固定延时) */
+    public static final String ACTION_MEMBERS_UPDATED = PACKAGE_NAME + ".sesame.dd.members.updated";
+
+    /** 设置页请求查询某群当日浇水榜 */
+    public static final String ACTION_QUERY_WATER_RANK = PACKAGE_NAME + ".sesame.dd.query.water.rank";
+
+    public static final String ACTION_WATER_RANK_UPDATED = PACKAGE_NAME + ".sesame.dd.water.rank.updated";
+
+    /** 设置页请求同步钉钉切号账号列表 */
+    public static final String ACTION_QUERY_SWITCH_ACCOUNTS = PACKAGE_NAME + ".sesame.dd.query.switch.accounts";
+
+    /** 钉钉切号账号列表已更新 */
+    public static final String ACTION_SWITCH_ACCOUNTS_UPDATED = PACKAGE_NAME + ".sesame.dd.switch.accounts.updated";
+
+    private static final String MODULE_PACKAGE = "io.github.Dragon813.sesame";
+
+    public static final String EXTRA_CID = "cid";
+
+    /** 排行查询类型: true=累计总榜, false=日榜 */
+    public static final String EXTRA_RANK_TOTAL = "rank_total";
+
+    private static boolean installed;
+
+    private static Context appContext;
+
+    private static ClassLoader hostClassLoader;
+
+    private static DdVersionProfile profile;
+
+    private static DdHostAdapter adapter;
+
+    private static DdLwpClient lwpClient;
+
+    private static DdTaskRunner runner;
+
+    private static BroadcastReceiver receiver;
+
+    private static PendingIntent alarmIntent;
+
+    /** 上一轮执行开始时间; 0 表示本次进程还没执行过, 以当前时间为基准排定 */
+    private static long lastRunAt;
+
+    /**
+     * 在钉钉进程弹一个短提示, 用于长时间批量贴贴时保持前台活跃。
+     */
+    static void showToast(String text) {
+        try {
+            Context context = AndroidAppHelper.currentApplication();
+            if (context == null) {
+                context = appContext;
+            }
+            if (context == null) {
+                return;
+            }
+            final Context toastContext = context;
+            new Handler(Looper.getMainLooper()).post(() -> {
+                try {
+                    Toast.makeText(toastContext, text, Toast.LENGTH_SHORT).show();
+                } catch (Throwable ignored) {
+                }
+            });
+        } catch (Throwable ignored) {
+        }
+    }
+
+    public static void install(XC_LoadPackage.LoadPackageParam lpparam) {
+        if (installed) {
+            return;
+        }
+        installed = true;
+        hostClassLoader = lpparam.classLoader;
+        try {
+            XposedHelpers.findAndHookMethod(Application.class, "attach", Context.class, new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    try {
+                        init((Context) param.args[0]);
+                    } catch (Throwable t) {
+                        Log.printStackTrace(t);
+                        DdRuntime.logThrowable("启动", t);
+                    }
+                }
+            });
+            DdRuntime.log("启动", "已 hook Application.attach, 等待钉钉初始化");
+        } catch (Throwable t) {
+            Log.printStackTrace(t);
+            DdRuntime.logThrowable("启动", t);
+        }
+    }
+
+    /** 保活 Alipay（com.eg.android.AlipayGphone）：按 config_common.json 的开关与间隔检查并尝试拉起。 */
+    private static void startKeepAlive() {
+        try {
+            java.io.File ownHeartbeat =
+                    new java.io.File(DdConfig.getBaseDirectory(), "keepalive_heartbeat");
+            java.io.File otherHeartbeat =
+                    io.github.Dragon813.sesame.util.KeepAliveHelper.getAlipayHeartbeatFile();
+            // 支付宝主进程里稳定存在的导出接收器（10.6.20 / 10.8.66 / 12.12.50 均核对过）
+            java.util.List<io.github.Dragon813.sesame.util.KeepAliveHelper.WakeTarget> targets =
+                    new java.util.ArrayList<>();
+            targets.add(new io.github.Dragon813.sesame.util.KeepAliveHelper.WakeTarget(
+                    "com.eg.android.AlipayGphone",
+                    "com.alipay.mobile.security.widget.receiver.WidgetJSAddReceiver",
+                    "com.alipay.widget.js.add"));
+            targets.add(new io.github.Dragon813.sesame.util.KeepAliveHelper.WakeTarget(
+                    "com.eg.android.AlipayGphone",
+                    "com.alipay.android.msp.core.component.CertPayReceiver",
+                    "com.alipay.android.app.pay.certpay"));
+            io.github.Dragon813.sesame.util.KeepAliveHelper.start(
+                    appContext, "com.eg.android.AlipayGphone",
+                    ownHeartbeat, otherHeartbeat, targets,
+                    new io.github.Dragon813.sesame.util.KeepAliveHelper.Source() {
+                        @Override
+                        public boolean enabled() {
+                            return DdAccountSwitchConfig.isKeepAliveAlipayEnabled();
+                        }
+
+                        @Override
+                        public int intervalMinutes() {
+                            return DdAccountSwitchConfig.getKeepAliveIntervalMinutes();
+                        }
+                    },
+                    message -> DdRecord.record("KeepAlive Alipay", message));
+        } catch (Throwable t) {
+            DdRecord.record("KeepAlive Alipay", "启动失败: " + t);
+        }
+    }
+
+    private static synchronized void init(Context context) {
+        if (appContext != null || context == null) {
+            return;
+        }
+        // Application.attach 回调时 LoadedApk.mApplication 还未赋值, getApplicationContext()
+        // 会返回 null, 必须回退到传入的 Application 本身, 否则版本号/广播/闹钟全部失效。
+        Context application = context.getApplicationContext();
+        appContext = application != null ? application : context;
+        String versionName = "";
+        int versionCode = 0;
+        try {
+            PackageInfo info = appContext.getPackageManager().getPackageInfo(PACKAGE_NAME, 0);
+            versionName = info.versionName == null ? "" : info.versionName;
+            versionCode = info.versionCode;
+        } catch (Throwable t) {
+            DdRuntime.log("启动", "读取钉钉版本失败: " + t);
+        }
+        profile = DdVersionProfile.of(versionName);
+        // 先做一次轻量探测, 已知候选命中时后续 hook 就直接用真实发送类
+        profile.resolveSender(hostClassLoader);
+        adapter = new DdHostAdapter(hostClassLoader, profile);
+        lwpClient = new DdLwpClient(hostClassLoader);
+        runner = new DdTaskRunner(adapter, lwpClient);
+        DdCapture.install(hostClassLoader);
+        DdCapture.hookSender(profile.senderClass);
+        DdEmotionObserver.install(hostClassLoader, adapter, appContext);
+        DdEmotionTiers.install(hostClassLoader, profile.senderClass);
+        DdAvatarCache.init(hostClassLoader);
+        DdAccountLimitHook.install(hostClassLoader);
+        DdAccountSwitchBridge.install(hostClassLoader, appContext, adapter);
+        DdAccountSwitchController.configure(new DdAccountSwitchController.Host() {
+            @Override
+            public String currentUid() {
+                return DdAccountSwitchBridge.currentUid();
+            }
+
+            @Override
+            public boolean isTaskRunning() {
+                return runner != null && runner.isRunning();
+            }
+
+            @Override
+            public void triggerRun() {
+                runQueryAsync(() -> {
+                    refreshAccount();
+                    runWithAccountCheck();
+                });
+            }
+        });
+        registerReceiver();
+        startKeepAlive();
+        if (!profile.supported) {
+            DdRuntime.log("启动", "钉钉版本=" + versionName + "(" + versionCode
+                    + ") 低于支持下限 7.6.55, 已停用");
+            return;
+        }
+        refreshAccount();
+        DdAccountSwitchBridge.syncKnownAccountsSilently();
+        // 模块启动时自动同步钉钉已保存账号列表, 不再由设置页手动触发
+        runQueryAsync(() -> DdAccountSwitchBridge.requestSyncFromSwitchPage());
+        refreshLogSwitches();
+        scheduleAlarm();
+        runQueryAsync(() -> {
+            java.util.Map<String, String> groups = adapter.queryGroups(5000);
+            if (!groups.isEmpty()) {
+                DdGroupCache.saveGroups(groups);
+            }
+        });
+        // 进程刚启动时企业会话可能尚未恢复, 延迟取昵称并像支付宝侧一样启动一轮任务
+        runQueryAsync(() -> {
+            try {
+                Thread.sleep(10000L);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+            refreshAccount();
+            DdRuntime.log("启动", "钉钉进程已就绪, 启动一轮贴贴浇水任务");
+            lastRunAt = System.currentTimeMillis();
+            scheduleAlarm();
+            runWithAccountCheck();
+        });
+        DdRuntime.log("启动", "钉钉版本=" + versionName + "(" + versionCode + ") 发送类="
+                + profile.senderClass + " LWP=" + lwpClient.isHooked());
+    }
+
+    /**
+     * 把钉钉当前登录账号写入共享目录, 模块主界面据此显示钉钉昵称/uid。
+     */
+    private static void refreshAccount() {
+        try {
+            long uid = adapter.getSelfUid();
+            String nick = adapter.getSelfNick(appContext);
+            String userId = adapter.getSessionUserId(appContext);
+            String corpId = adapter.getCorpId(appContext);
+            if (nick.isEmpty()) {
+                nick = adapter.getNickByUid(uid);
+            }
+            if (nick.isEmpty()) {
+                nick = adapter.getCurrentProfileNick();
+            }
+            if (uid > 0L || !nick.isEmpty()) {
+                JSONObject old = DdAccount.load();
+                long oldUid = old.optLong("uid", 0L);
+                String oldUserId = old.optString("userId", "");
+                if ((oldUid > 0L && uid > 0L && oldUid != uid)
+                        || (!oldUserId.isEmpty() && !userId.isEmpty() && !oldUserId.equals(userId))) {
+                    DdRuntime.log("账号", "检测到钉钉已切换账号: " + oldUid + "/" + oldUserId
+                            + " -> " + uid + "/" + userId);
+                }
+                // 同一账号下本次没取到的字段沿用旧值, 避免会话未就绪时把已有昵称覆盖成空
+                boolean sameAccount = oldUid == 0L || uid == 0L || oldUid == uid;
+                if (sameAccount) {
+                    if (nick.isEmpty()) {
+                        nick = old.optString("nick", "");
+                    }
+                    if (userId.isEmpty()) {
+                        userId = old.optString("userId", "");
+                    }
+                    if (corpId.isEmpty()) {
+                        corpId = old.optString("corpId", "");
+                    }
+                }
+                DdAccount.save(uid, nick, userId, corpId);
+                DdRecord.bindAccount(uid, userId);
+                DdRuntime.log("账号", "钉钉=" + nick + "(" + uid + ")"
+                        + " userId=" + userId + " corpId=" + corpId);
+                boolean first = oldUid <= 0L && oldUserId.isEmpty();
+                DdRecord.record("账号信息",
+                        "账号[" + nick + "]" + (first ? "，首次获取并初始化" : ""),
+                        "当前钉钉账号=" + nick + "(" + uid + ")"
+                                + " userId=" + userId + " corpId=" + corpId
+                                + (first ? " (首次获取并初始化)" : ""));
+            }
+        } catch (Throwable t) {
+            Log.printStackTrace(t);
+            DdRuntime.logThrowable("账号", t);
+        }
+    }
+
+    private static void registerReceiver() {
+        if (receiver != null) {
+            return;
+        }
+        receiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                String action = intent == null ? null : intent.getAction();
+                if (action == null) {
+                    return;
+                }
+                switch (action) {
+                    case ACTION_RELOAD:
+                        DdRuntime.log("配置", "收到重新加载指令, 重新排定定时");
+                        refreshLogSwitches();
+                        scheduleAlarm();
+                        break;
+                    case ACTION_RUN:
+                        if (!profile.supported) {
+                            DdRuntime.log("跳过", "钉钉版本低于支持下限 7.6.55");
+                            break;
+                        }
+                        DdRuntime.log("指令", "收到立即执行指令");
+                        lastRunAt = System.currentTimeMillis();
+                        scheduleAlarm();
+                        // 账号校验与群列表刷新可能阻塞数秒, 必须放后台, 否则会卡住广播主线程
+                        runQueryAsync(() -> {
+                            refreshAccount();
+                            runWithAccountCheck();
+                        });
+                        break;
+                    case ACTION_ALARM:
+                        if (!profile.supported) {
+                            DdRuntime.log("跳过", "钉钉版本低于支持下限 7.6.55");
+                            break;
+                        }
+                        DdRuntime.log("定时", "闹钟触发");
+                        lastRunAt = System.currentTimeMillis();
+                        scheduleAlarm();
+                        runQueryAsync(() -> {
+                            refreshAccount();
+                            runWithAccountCheck();
+                        });
+                        break;
+                    case ACTION_QUERY_GROUPS:
+                        if (!profile.supported) {
+                            break;
+                        }
+                        runQueryAsync(() -> {
+                            DdRuntime.log("群列表", "收到主动查询指令");
+                            java.util.Map<String, String> groups = adapter.queryGroups(5000);
+                            if (!groups.isEmpty()) {
+                                DdGroupCache.saveGroups(groups);
+                            } else {
+                                DdRuntime.log("群列表", "查询结果为空, 保留旧缓存");
+                            }
+                        });
+                        break;
+                    case ACTION_QUERY_MEMBERS:
+                        if (!profile.supported) {
+                            break;
+                        }
+                        String cid = intent.getStringExtra(EXTRA_CID);
+                        if (cid != null && !cid.isEmpty()) {
+                            runQueryAsync(() -> {
+                                DdRuntime.log("群成员", "收到查询指令 cid=" + cid);
+                                DdGroupCache.mergeMembers(cid, adapter.queryMembers(cid));
+                                // 昵称 RPC 可能耗时数秒, 写缓存后主动通知设置页刷新
+                                Intent updated = new Intent(ACTION_MEMBERS_UPDATED);
+                                updated.setPackage(MODULE_PACKAGE);
+                                updated.putExtra(EXTRA_CID, cid);
+                                appContext.sendBroadcast(updated);
+                            });
+                        }
+                        break;
+                    case ACTION_QUERY_WATER_RANK:
+                        if (!profile.supported) {
+                            break;
+                        }
+                        String rankCid = intent.getStringExtra(EXTRA_CID);
+                        boolean totalRank = intent.getBooleanExtra(EXTRA_RANK_TOTAL, false);
+                        if (rankCid != null && !rankCid.isEmpty()) {
+                            runQueryAsync(() -> {
+                                DdRuntime.log("浇水榜", "收到查询指令 cid=" + rankCid
+                                        + " 类型=" + (totalRank ? "总榜" : "日榜"));
+                                org.json.JSONObject detail = lwpClient.getCooperateDetail(rankCid);
+                                long cooperateId = lwpClient.getCooperateId(detail);
+                                String bizType = lwpClient.getCooperateBizType(detail);
+                                DdRuntime.log("浇水榜", rankCid + " 详情="
+                                        + (detail == null ? "null" : shorten(detail.toString()))
+                                        + " cooperateId=" + cooperateId + " bizType=" + bizType);
+                                org.json.JSONArray rank = new org.json.JSONArray();
+                                if (cooperateId > 0L) {
+                                    java.util.Set<Long> seen = new java.util.HashSet<>();
+                                    for (int page = 1; page <= 50; page++) {
+                                        org.json.JSONObject pageResult = totalRank
+                                                ? lwpClient.queryTotalRankPage(rankCid, cooperateId, page, bizType)
+                                                : lwpClient.queryDailyRankPage(rankCid, cooperateId, page, bizType);
+                                        org.json.JSONArray list = pageResult.optJSONArray("list");
+                                        int added = 0;
+                                        if (list != null) {
+                                            for (int i = 0; i < list.length(); i++) {
+                                                org.json.JSONObject item = list.optJSONObject(i);
+                                                if (item == null) {
+                                                    continue;
+                                                }
+                                                long uid = item.optLong("userId",
+                                                        item.optLong("uid", 0L));
+                                                if (uid > 0L && !seen.add(uid)) {
+                                                    continue;
+                                                }
+                                                rank.put(item);
+                                                added++;
+                                            }
+                                        }
+                                        if (!pageResult.optBoolean("hasMore", false)
+                                                || list == null || list.length() == 0) {
+                                            break;
+                                        }
+                                    }
+                                }
+                                long remainEnergy = lwpClient.getRemainEnergy(detail);
+                                if (totalRank) {
+                                    DdGroupCache.saveWaterTotalRank(rankCid, System.currentTimeMillis(), rank, remainEnergy);
+                                } else {
+                                    DdGroupCache.saveWaterRank(rankCid, System.currentTimeMillis(), rank, remainEnergy);
+                                }
+                                DdEmotionJournal.archiveWaterRank(rankCid, totalRank, rank);
+                                // 榜单里的 headerPicUrl 就是成员头像直链, 顺手补进成员头像缓存
+                                Map<Long, String> rankAvatars = new LinkedHashMap<>();
+                                for (int i = 0; i < rank.length(); i++) {
+                                    org.json.JSONObject item = rank.optJSONObject(i);
+                                    if (item == null) {
+                                        continue;
+                                    }
+                                    long uid = item.optLong("userId", item.optLong("uid", 0L));
+                                    String avatar = item.optString("headerPicUrl", "");
+                                    if (uid > 0L && avatar.startsWith("http")) {
+                                        rankAvatars.put(uid, avatar);
+                                    }
+                                }
+                                if (!rankAvatars.isEmpty()) {
+                                    DdGroupCache.mergeAvatars(rankCid, rankAvatars);
+                                    DdAvatarCache.archive(rankAvatars.values());
+                                }
+                                DdRuntime.log("浇水榜", rankCid + " cooperateId=" + cooperateId
+                                        + " 类型=" + (totalRank ? "总榜" : "日榜")
+                                        + " 人数=" + rank.length()
+                                        + " 头像=" + rankAvatars.size());
+                                Intent updated = new Intent(ACTION_WATER_RANK_UPDATED);
+                                updated.setPackage(MODULE_PACKAGE);
+                                updated.putExtra(EXTRA_CID, rankCid);
+                                updated.putExtra(EXTRA_RANK_TOTAL, totalRank);
+                                appContext.sendBroadcast(updated);
+                            });
+                        }
+                        break;
+                    case ACTION_QUERY_SWITCH_ACCOUNTS:
+                        if (!profile.supported) {
+                            break;
+                        }
+                        runQueryAsync(() -> {
+                            DdRuntime.log("自动切号", "收到同步钉钉账号列表指令");
+                            DdAccountSwitchBridge.syncKnownAccountsSilently();
+                            DdAccountSwitchBridge.requestSyncFromSwitchPage();
+                        });
+                        break;
+                    default:
+                        break;
+                }
+            }
+        };
+        try {
+            IntentFilter filter = new IntentFilter();
+            filter.addAction(ACTION_RELOAD);
+            filter.addAction(ACTION_RUN);
+            filter.addAction(ACTION_ALARM);
+            filter.addAction(ACTION_QUERY_GROUPS);
+            filter.addAction(ACTION_QUERY_MEMBERS);
+            filter.addAction(ACTION_QUERY_WATER_RANK);
+            filter.addAction(ACTION_QUERY_SWITCH_ACCOUNTS);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                appContext.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED);
+            } else {
+                appContext.registerReceiver(receiver, filter);
+            }
+            DdRuntime.log("启动", "广播已注册");
+        } catch (Throwable t) {
+            Log.printStackTrace(t);
+            DdRuntime.log("启动", "广播注册失败: " + t);
+        }
+    }
+
+    private static String shorten(String text) {
+        if (text == null) {
+            return "null";
+        }
+        return text.length() > 600 ? text.substring(0, 600) + "..." : text;
+    }
+
+    /**
+     * 群/成员查询可能阻塞, 放到后台线程, 避免阻塞广播主线程。
+     */
+    private static void runQueryAsync(Runnable task) {
+        new Thread(() -> {
+            try {
+                task.run();
+            } catch (Throwable t) {
+                Log.printStackTrace(t);
+                DdRuntime.log("查询异常", String.valueOf(t.getMessage()));
+            }
+        }, "dd-query").start();
+    }
+
+    /**
+     * 读取与当前钉钉账号匹配的配置。
+     */
+    private static DdConfigV2 loadConfigForCurrentAccount() {
+        try {
+            JSONObject account = DdAccount.load();
+            long uid = account.optLong("uid", 0L);
+            String userId = account.optString("userId", "");
+            String corpId = account.optString("corpId", "");
+            String configId = userId.isEmpty() ? (uid > 0L ? String.valueOf(uid) : "") : userId;
+            // 当前账号还没有配置文件时先初始化一份, 保证模块加载后即有配置可用
+            if (!configId.isEmpty() && !DdConfigV2.getUserConfigFile(configId).exists()) {
+                DdConfigV2 created = DdConfigV2.load(configId);
+                created.setAccountUid(uid);
+                created.setAccountUserId(userId);
+                created.setAccountCorpId(corpId);
+                created.save(configId);
+                DdRuntime.log("配置", "首次初始化当前账号配置 userId=" + configId + " uid=" + uid);
+                DdRecord.record("初始配置", "配置[首次初始化]",
+                        "首次初始化钉钉配置 userId=" + configId + " uid=" + uid);
+                return created;
+            }
+            return DdConfigV2.loadActive(uid, userId, corpId);
+        } catch (Throwable t) {
+            return DdConfigV2.loadActive(0L, "", "");
+        }
+    }
+
+    /** 抓包/运行日志开关跟随配置, 设置页保存后发 ACTION_RELOAD 即时生效。 */
+    private static void refreshLogSwitches() {
+        try {
+            DdConfigV2 cfg = loadConfigForCurrentAccount();
+            DdCapture.setEnabled(cfg.captureEnabledValue());
+            DdRuntime.setEnabled(cfg.runtimeLogEnabledValue());
+        } catch (Throwable t) {
+            DdRuntime.log("抓包", "读取日志开关失败: " + t);
+        }
+    }
+
+    /**
+     * 执行前校验配置账号与当前钉钉账号, 不一致则跳过。
+     */
+    private static void runWithAccountCheck() {
+        DdRuntime.log("执行前检查", "开始: 校验配置账号与当前钉钉账号");
+        // 执行前再读一次钉钉当前登录账号, 与配置账号比对
+        refreshAccount();
+        DdConfigV2 config = loadConfigForCurrentAccount();
+        if (!matchesCurrentAccount(config)) {
+            JSONObject account = DdAccount.load();
+            DdRuntime.log("跳过", "钉钉已登录其他账号, 不执行本配置: 当前 uid="
+                    + account.optLong("uid", 0L) + " userId=" + account.optString("userId", "")
+                    + "; 配置 uid=" + config.getAccountUid()
+                    + " userId=" + config.getAccountUserId());
+            return;
+        }
+        DdRuntime.log("执行前检查", "账号匹配: 配置uid=" + config.getAccountUid()
+                + " 当前uid=" + DdAccount.load().optLong("uid", 0L));
+        if (DdAccountSwitchController.isPaused()) {
+            DdRuntime.log("跳过", "自动切号暂停中，跳过本轮执行");
+            return;
+        }
+        if (!config.enabledValue()) {
+            DdRuntime.log("跳过", "总开关未启用");
+            long curUid = DdAccount.load().optLong("uid", 0L);
+            if (curUid > 0L) {
+                DdAccountSwitchController.onTaskRunFinished(String.valueOf(curUid));
+            }
+            return;
+        }
+        // 执行前动态刷新群列表, 检测群是否新增/移除
+        refreshGroupsBeforeRun();
+        runner.runAsync(config.toRuntimeConfig());
+    }
+
+    /**
+     * 执行前重新查询一次群列表, 用于发现群已解散/退出或被新建。
+     */
+    private static void refreshGroupsBeforeRun() {
+        try {
+            java.util.Map<String, String> before = DdGroupCache.loadGroups();
+            java.util.Map<String, String> after = adapter.queryGroups(5000);
+            if (after.isEmpty()) {
+                DdRuntime.log("执行前检查", "群列表查询为空, 保留原缓存");
+                return;
+            }
+            int added = 0;
+            int removed = 0;
+            for (String cid : after.keySet()) {
+                if (!before.containsKey(cid)) {
+                    added++;
+                }
+            }
+            for (String cid : before.keySet()) {
+                if (!after.containsKey(cid)) {
+                    removed++;
+                }
+            }
+            DdGroupCache.saveGroups(after);
+            DdRuntime.log("执行前检查", "群列表=" + after.size()
+                    + " 新增=" + added + " 移除=" + removed);
+        } catch (Throwable t) {
+            Log.printStackTrace(t);
+            DdRuntime.log("执行前检查", "群列表刷新失败: " + t.getMessage());
+        }
+    }
+
+    private static boolean matchesCurrentAccount(DdConfigV2 config) {
+        if (config == null || !config.hasAccount()) {
+            return true;
+        }
+        try {
+            JSONObject account = DdAccount.load();
+            long uid = account.optLong("uid", 0L);
+            String userId = account.optString("userId", "");
+            if (uid <= 0L && userId.isEmpty()) {
+                return true;
+            }
+            return config.matchesAccount(uid, userId, account.optString("corpId", ""));
+        } catch (Throwable t) {
+            return true;
+        }
+    }
+
+    /**
+     * 按“执行间隔 + 定时执行 + 每日执行时间”注册下一次闹钟。
+     */
+    private static void scheduleAlarm() {
+        try {
+            DdConfigV2 config = loadConfigForCurrentAccount();
+            // 闹钟交给模块静态接收器，钉钉进程死亡后仍能由接收器拉起并转发执行。
+            Intent intent = new Intent(DdAutoRecoveryReceiver.ACTION_RECOVER);
+            intent.setClassName(MODULE_PACKAGE, DdAutoRecoveryReceiver.class.getName());
+            int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                flags |= PendingIntent.FLAG_IMMUTABLE;
+            }
+            alarmIntent = PendingIntent.getBroadcast(appContext, 0, intent, flags);
+            AlarmManager alarmManager = (AlarmManager) appContext.getSystemService(Context.ALARM_SERVICE);
+            if (alarmManager == null) {
+                return;
+            }
+            if (!config.enabledValue()) {
+                alarmManager.cancel(alarmIntent);
+                DdRuntime.log("定时", "总开关未启用, 已取消定时");
+                return;
+            }
+            long triggerAt = nextTrigger(config);
+            try {
+                alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, alarmIntent);
+            } catch (Throwable t) {
+                // 宿主未授予精确闹钟权限时退化为非精确闹钟
+                DdRuntime.log("定时", "精确闹钟不可用，已退化为非精确闹钟: "
+                        + t.getClass().getSimpleName() + " " + t.getMessage());
+                alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, alarmIntent);
+            }
+            DdRuntime.log("定时", "下次执行=" + new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
+                    .format(new java.util.Date(triggerAt)));
+        } catch (Throwable t) {
+            Log.printStackTrace(t);
+            DdRuntime.log("定时", "排定失败: " + t);
+        }
+    }
+
+    /**
+     * 与支付宝侧“执行间隔/定时执行”一致的排定原理:
+     * 以上一轮执行时间为基准, 最多等待“执行间隔(分钟)”; 若“定时执行”的时间点
+     * 落在该窗口内, 则提前到该时间点执行。
+     */
+    private static long nextTrigger(DdConfigV2 config) {
+        long now = System.currentTimeMillis();
+        long base = lastRunAt > 0L ? lastRunAt : now;
+        long intervalMillis = Math.max(1, config.intervalMinutesValue()) * 60000L;
+        long next = base + intervalMillis;
+
+        for (String time : config.execAtTimesValue()) {
+            long at = occurrenceOf(time, base);
+            if (at > base && at < next) {
+                next = at;
+            }
+        }
+        return Math.max(next, now + 1000L);
+    }
+
+    /**
+     * 把 HH:mm / HH / HHmm / HHmmss 解析为 base 之后最近的一次时间点;
+     * “-1”或无法解析的项返回 -1, 表示该时间点不参与排定。
+     */
+    private static long occurrenceOf(String time, long base) {
+        if (time == null) {
+            return -1L;
+        }
+        String text = time.trim();
+        if (text.isEmpty() || "-1".equals(text)) {
+            return -1L;
+        }
+        Calendar calendar = Calendar.getInstance();
+        calendar.setTimeInMillis(base);
+        try {
+            if (text.contains(":")) {
+                String[] parts = text.split(":");
+                if (parts.length < 2) {
+                    return -1L;
+                }
+                calendar.set(Calendar.HOUR_OF_DAY, Integer.parseInt(parts[0].trim()));
+                calendar.set(Calendar.MINUTE, Integer.parseInt(parts[1].trim()));
+                calendar.set(Calendar.SECOND, parts.length > 2
+                        ? Integer.parseInt(parts[2].trim()) : 0);
+            } else {
+                switch (text.length()) {
+                    case 6:
+                        calendar.set(Calendar.HOUR_OF_DAY, Integer.parseInt(text.substring(0, 2)));
+                        calendar.set(Calendar.MINUTE, Integer.parseInt(text.substring(2, 4)));
+                        calendar.set(Calendar.SECOND, Integer.parseInt(text.substring(4)));
+                        break;
+                    case 4:
+                        calendar.set(Calendar.HOUR_OF_DAY, Integer.parseInt(text.substring(0, 2)));
+                        calendar.set(Calendar.MINUTE, Integer.parseInt(text.substring(2, 4)));
+                        calendar.set(Calendar.SECOND, 0);
+                        break;
+                    case 2:
+                        calendar.set(Calendar.HOUR_OF_DAY, Integer.parseInt(text));
+                        calendar.set(Calendar.MINUTE, 0);
+                        calendar.set(Calendar.SECOND, 0);
+                        break;
+                    default:
+                        return -1L;
+                }
+            }
+        } catch (Throwable t) {
+            return -1L;
+        }
+        calendar.set(Calendar.MILLISECOND, 0);
+        long at = calendar.getTimeInMillis();
+        if (at <= base) {
+            calendar.add(Calendar.DAY_OF_MONTH, 1);
+            at = calendar.getTimeInMillis();
+        }
+        return at;
+    }
+}

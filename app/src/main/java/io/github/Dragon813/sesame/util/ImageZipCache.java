@@ -2,6 +2,8 @@ package io.github.Dragon813.sesame.util;
 
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
+import android.graphics.Color;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -45,8 +47,24 @@ public class ImageZipCache {
 
     private final File zipFile;
 
+    /** 图片最长边上限, <=0 表示保持原图(MB 级大图直接落包) */
+    private final int maxSide;
+
+    /** 缩放后 JPEG 压缩质量 */
+    private final int jpegQuality;
+
     public ImageZipCache(File zipFile) {
+        this(zipFile, 0, 0);
+    }
+
+    /**
+     * @param maxSide      最长边上限, 超过则等比缩小后转 JPEG; <=0 保持原图
+     * @param jpegQuality  JPEG 压缩质量 1~100
+     */
+    public ImageZipCache(File zipFile, int maxSide, int jpegQuality) {
         this.zipFile = zipFile;
+        this.maxSide = maxSide;
+        this.jpegQuality = jpegQuality <= 0 ? 82 : jpegQuality;
     }
 
     /** 已缓存的图片（不联网），未命中返回 null */
@@ -56,8 +74,7 @@ public class ImageZipCache {
     }
 
     /** 已缓存直接解码，缺失则同步下载并写入 zip */
-    public Bitmap loadOrDownload(String url) {
-        Bitmap bmp = load(url);
+    public Bitmap loadOrDownload(String url) {        Bitmap bmp = load(url);
         if (bmp != null) {
             return bmp;
         }
@@ -65,6 +82,7 @@ public class ImageZipCache {
         if (data == null) {
             return null;
         }
+        data = prepare(data);
         Bitmap result = BitmapFactory.decodeByteArray(data, 0, data.length);
         if (result != null) {
             List<ImageEntry> entries = new ArrayList<>(1);
@@ -72,6 +90,18 @@ public class ImageZipCache {
             writeEntries(entries);
         }
         return result;
+    }
+
+    /**
+     * 直接下载并解码图片, 不写入 zip; 供只需要临时显示的场景使用。
+     */
+    public static Bitmap downloadBitmap(String url, int maxSide, int jpegQuality) {
+        byte[] data = download(url);
+        if (data == null) {
+            return null;
+        }
+        data = new ImageZipCache(null, maxSide, jpegQuality).prepare(data);
+        return BitmapFactory.decodeByteArray(data, 0, data.length);
     }
 
     /** 批量异步预下载：跳过已缓存条目，全部下载完成后一次性写入 zip */
@@ -82,10 +112,10 @@ public class ImageZipCache {
         final List<String> targets = new ArrayList<>(urls);
         writer.execute(() -> {
             try {
-                Set<String> cached = cachedDigests();
+                Set<String> knownDigests = cachedDigests();
                 List<String> missing = new ArrayList<>();
                 for (String url : targets) {
-                    if (url != null && url.startsWith("http") && !cached.contains(digest(url))) {
+                    if (url != null && url.startsWith("http") && knownDigests.add(digest(url))) {
                         missing.add(url);
                     }
                 }
@@ -100,6 +130,7 @@ public class ImageZipCache {
                 for (int i = 0; i < futures.size(); i++) {
                     byte[] data = futures.get(i).get();
                     if (data != null) {
+                        data = prepare(data);
                         entries.add(new ImageEntry(entryName(missing.get(i), data), data));
                     }
                 }
@@ -176,12 +207,13 @@ public class ImageZipCache {
                     oldZip = new ZipFile(zipFile);
                 }
                 try (ZipOutputStream zos = new ZipOutputStream(new FileOutputStream(tmp))) {
+                    Set<String> writtenNames = new HashSet<>();
                     if (oldZip != null) {
                         Enumeration<? extends ZipEntry> en = oldZip.entries();
                         while (en.hasMoreElements()) {
                             ZipEntry old = en.nextElement();
                             String name = old.getName();
-                            if (newNames.contains(name) || newDigests.contains(digestOfEntry(name))) {
+                            if (newNames.contains(name) || newDigests.contains(digestOfEntry(name)) || !writtenNames.add(name)) {
                                 continue;
                             }
                             zos.putNextEntry(new ZipEntry(name));
@@ -192,6 +224,9 @@ public class ImageZipCache {
                         }
                     }
                     for (ImageEntry entry : entries) {
+                        if (!writtenNames.add(entry.name)) {
+                            continue;
+                        }
                         zos.putNextEntry(new ZipEntry(entry.name));
                         zos.write(entry.data);
                         zos.closeEntry();
@@ -216,6 +251,65 @@ public class ImageZipCache {
                 tmp.delete();
             }
         }
+    }
+
+    /** 按配置把图片缩到 maxSide 内并转 JPEG; 未启用或处理失败时返回原数据。 */
+    private byte[] prepare(byte[] data) {
+        if (maxSide <= 0 || data == null || data.length == 0) {
+            return data;
+        }
+        try {
+            byte[] out = resizeJpeg(data, maxSide, jpegQuality);
+            return out == null ? data : out;
+        } catch (Throwable t) {
+            Log.printStackTrace(TAG, t);
+            return data;
+        }
+    }
+
+    /** 等比缩小到最长边不超过 maxSide, 透明图铺白底后按 JPEG 质量重新编码。 */
+    private static byte[] resizeJpeg(byte[] data, int maxSide, int quality) {
+        BitmapFactory.Options bounds = new BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        BitmapFactory.decodeByteArray(data, 0, data.length, bounds);
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+            return null;
+        }
+        BitmapFactory.Options options = new BitmapFactory.Options();
+        int sample = 1;
+        while (Math.max(bounds.outWidth / (sample * 2), bounds.outHeight / (sample * 2)) >= maxSide) {
+            sample *= 2;
+        }
+        options.inSampleSize = sample;
+        Bitmap decoded = BitmapFactory.decodeByteArray(data, 0, data.length, options);
+        if (decoded == null) {
+            return null;
+        }
+        Bitmap scaled = decoded;
+        int max = Math.max(decoded.getWidth(), decoded.getHeight());
+        if (max > maxSide) {
+            float ratio = maxSide / (float) max;
+            int width = Math.max(1, Math.round(decoded.getWidth() * ratio));
+            int height = Math.max(1, Math.round(decoded.getHeight() * ratio));
+            scaled = Bitmap.createScaledBitmap(decoded, width, height, true);
+            if (scaled != decoded) {
+                decoded.recycle();
+            }
+        }
+        Bitmap output = scaled;
+        if (scaled.hasAlpha()) {
+            output = Bitmap.createBitmap(scaled.getWidth(), scaled.getHeight(), Bitmap.Config.ARGB_8888);
+            Canvas canvas = new Canvas(output);
+            canvas.drawColor(Color.WHITE);
+            canvas.drawBitmap(scaled, 0, 0, null);
+        }
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        boolean compressed = output.compress(Bitmap.CompressFormat.JPEG, quality, bos);
+        if (output != scaled) {
+            scaled.recycle();
+        }
+        output.recycle();
+        return compressed && bos.size() > 0 ? bos.toByteArray() : null;
     }
 
     private static String digestOfEntry(String entryName) {

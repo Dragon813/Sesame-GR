@@ -65,13 +65,13 @@ public class AppConfig {
             }
         } catch (Throwable t) {
             Log.printStackTrace(TAG, t);
-            Log.error(TAG, "重置APP配置");
-            Log.system(TAG, "重置APP配置");
+            // 不覆盖磁盘：保留损坏文件，内存回退默认值，防止偶发读取失败导致配置永久丢失
+            Log.error(TAG, "加载APP配置失败，内存使用默认值（未覆盖磁盘）");
+            Log.system(TAG, "加载APP配置失败，内存使用默认值（未覆盖磁盘）");
             try {
                 unload();
-                FileUtil.write2File(toSaveStr(), appConfigFile);
             } catch (Exception e) {
-                Log.printStackTrace(TAG, t);
+                Log.printStackTrace(TAG, e);
             }
         }
         INSTANCE.setInit(true);

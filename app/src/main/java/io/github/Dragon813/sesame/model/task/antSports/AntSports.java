@@ -138,6 +138,14 @@ public class AntSports extends ModelTask {
         modelFields.addField(WALK_GRID_LIMIT = new IntegerModelField("WALK_GRID_LIMIT", "健康岛 | 使用能量泵剩余能量值(低于该值停止使用)", 10000));
         modelFields.addField(MapListSwitch = new BooleanModelField("MapListSwitch", "健康岛 | 自动切岛", false));
         modelFields.addField(awardspecialActivityReceive = new BooleanModelField("awardspecialActivityReceive", "健康岛 | 领取活动岛奖励", false));
+
+        // 设置页分组：父开关开启时展开子项，关闭时收起
+        modelFields.bindParent("walk", "PathThemeMapList", "walkMinimumCompleteCount");
+        modelFields.bindParent("sportsTasks", "AutoAntSportsTaskList", "AntSportsTaskList");
+        modelFields.bindParent("club", "clubTrainItemType", "clubTradeMemberType", "clubTradeMemberList");
+        modelFields.bindParent("neverLand", "QUERY_SIGN", "QUERY_TASK_CENTER", "QUERY_BUBBLE_TASK", "QUERY_ITEM_LIST",
+                "WALK_GRID", "WALK_GRID_MAX", "WALK_GRID_LIMIT", "MapListSwitch", "awardspecialActivityReceive");
+
         return modelFields;
     }
 

@@ -8,6 +8,7 @@ import java.io.File;
 import java.util.Calendar;
 
 import io.github.Dragon813.sesame.R;
+import io.github.Dragon813.sesame.dingtalk.DdStatistics;
 import lombok.Data;
 
 @Data
@@ -105,8 +106,25 @@ public class Statistics {
     }
     
     public static String getText(Context context) {
-        return getText(context.getString(R.string.year), context.getString(R.string.month), context.getString(R.string.day), context.getString(R.string.collected), context.getString(R.string.helped), context.getString(R.string.watered), context.getString(R.string.wateredcount),
-                context.getString(R.string.wateringcount));
+        DdStatistics dd = DdStatistics.load();
+        DdStatistics.updateDay(Calendar.getInstance());
+        String year = context.getString(R.string.year);
+        String month = context.getString(R.string.month);
+        String day = context.getString(R.string.day);
+        String collected = context.getString(R.string.collected);
+        String helped = context.getString(R.string.helped);
+        String watered = context.getString(R.string.watered);
+        String wateredcount = context.getString(R.string.wateredcount);
+        String wateringcount = context.getString(R.string.wateringcount);
+        return year + "  " + collected + ": " + getData(TimeType.YEAR, DataType.COLLECTED) + " " + helped + ": " + getData(TimeType.YEAR, DataType.HELPED) + " " + watered + ": " + getData(TimeType.YEAR, DataType.WATERED)
+                + " 贴收: " + dd.getYear().getReceived() + " 贴送: " + dd.getYear().getSent() +
+               "\n" + month + "  " + collected + ": " + getData(TimeType.MONTH, DataType.COLLECTED) + " " + helped + ": " + getData(TimeType.MONTH, DataType.HELPED) + " " + watered + ": " + getData(TimeType.MONTH, DataType.WATERED)
+                + " 贴收: " + dd.getMonth().getReceived() + " 贴送: " + dd.getMonth().getSent() +
+               "\n" + day + "  " + collected + ": " + getData(TimeType.DAY, DataType.COLLECTED) + " " + helped + ": " + getData(TimeType.DAY, DataType.HELPED) + " " + watered + ": " + getData(TimeType.DAY, DataType.WATERED)
+                + " 贴收: " + dd.getDay().getReceived() + " 贴送: " + dd.getDay().getSent() +
+               "\n公益林浇水  " + "日" + ": " + dd.getDay().getWatering() + " " + "月" + ": " + dd.getMonth().getWatering() + "  " + "年" + ": " + dd.getYear().getWatering() +
+               "\n" + wateredcount + "  " + "日" + ": " + getData(TimeType.DAY, DataType.WATEREDCOUNT) + "; " + "月" + ": " + getData(TimeType.MONTH, DataType.WATEREDCOUNT) + ";  " + "年" + ": " + getData(TimeType.YEAR, DataType.WATEREDCOUNT) +
+               "\n" + wateringcount + "  " + "日" + ": " + getData(TimeType.DAY, DataType.WATERINGCOUNT) + ";  " + "月" + ": " + getData(TimeType.MONTH, DataType.WATERINGCOUNT) + ";  " + "年" + ": " + getData(TimeType.YEAR, DataType.WATERINGCOUNT);
     }
     
     public static String getText(String year, String month, String day, String collected, String helped, String watered, String wateredcount, String wateringcount) {
@@ -139,11 +157,11 @@ public class Statistics {
         }
         catch (Throwable t) {
             Log.printStackTrace(TAG, t);
-            Log.error(TAG, "统计文件格式有误，已重置统计文件");
-            Log.system(TAG, "统计文件格式有误，已重置统计文件");
+            // 不覆盖磁盘：保留损坏文件，内存回退默认值，防止偶发读取失败导致统计数据永久丢失
+            Log.error(TAG, "统计文件格式有误，内存已重置（未覆盖磁盘）");
+            Log.system(TAG, "统计文件格式有误，内存已重置（未覆盖磁盘）");
             try {
                 JsonUtil.copyMapper().updateValue(INSTANCE, new Statistics());
-                FileUtil.write2File(JsonUtil.toFormatJsonString(INSTANCE), FileUtil.getStatisticsFile());
             }
             catch (JsonMappingException e) {
                 Log.printStackTrace(TAG, e);

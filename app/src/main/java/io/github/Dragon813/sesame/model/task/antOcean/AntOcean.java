@@ -93,6 +93,12 @@ public class AntOcean extends ModelTask {
         modelFields.addField(AutoAntOceanFishBlackList = new BooleanModelField("AutoAntOceanFishBlackList", "海洋摸鱼 | 推荐黑白名单", true));
         modelFields.addField(AntOceanFishBlackList = new SelectModelField("AntOceanFishBlackList", "摸鱼任务 | 黑名单列表", new LinkedHashSet<>(), AlipayAntOceanFishBlackList::getList));
         modelFields.addField(exchangeProject = new BooleanModelField("exchangeProject", "海洋摸鱼 | 兑换科学证书", false));
+
+        // 设置页分组：父开关开启时展开子项，关闭时收起
+        modelFields.bindParent("queryTaskList", "AutoAntOceanAntiepTaskList", "AntOceanAntiepTaskList");
+        modelFields.bindParent("antfishEnable", "antfishAutoTask", "AutoAntOceanFishBlackList",
+                "AntOceanFishBlackList", "exchangeProject");
+
         return modelFields;
     }
 

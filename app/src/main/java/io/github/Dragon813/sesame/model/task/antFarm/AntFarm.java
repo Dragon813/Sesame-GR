@@ -155,7 +155,7 @@ public class AntFarm extends ModelTask {
         modelFields.addField(earliestMakeSnackTime = new IntegerModelField("earliestMakeSnackTime", "做面包 | 最早制作时间(24小时制)", 7, 0, 23));
         modelFields.addField(chickenChefCookStrategy = new ChoiceModelField("chickenChefCookStrategy", "小鸡大厨 | 做美食策略", ChickenKitchen.ChickenChefCookStrategy.RICHNESS, ChickenKitchen.ChickenChefCookStrategy.nickNames));
         modelFields.addField(chickenChef = new BooleanModelField("chickenChef", "小鸡大厨任务", false));
-        modelFields.addField(AutoAntFarmChickenChefTaskList = new BooleanModelField("", "大厨任务 | 推荐黑名单", true));
+        modelFields.addField(AutoAntFarmChickenChefTaskList = new BooleanModelField("AutoAntFarmChickenChefTaskList", "大厨任务 | 推荐黑名单", true));
         modelFields.addField(AntFarmChickenChefTaskList = new SelectModelField("AntFarmChickenChefTaskList", "大厨任务 | 黑名单列表", new LinkedHashSet<>(), AlipayAntFarmChickenChefTaskList::getList));
         modelFields.addField(giftAiKitchenIngredientFriendList = new SelectModelField("giftAiKitchenIngredientFriendList", "小鸡大厨 | 赠送好友列表", new LinkedHashSet<>(), AlipayUser::getList));
         modelFields.addField(rewardFriend = new BooleanModelField("rewardFriend", "打赏好友", false));
@@ -203,6 +203,21 @@ public class AntFarm extends ModelTask {
         modelFields.addField(receiveFarmToolReward = new BooleanModelField("receiveFarmToolReward", "收取道具奖励", false));
         modelFields.addField(acceptGift = new BooleanModelField("acceptGift", "收麦子", false));
         modelFields.addField(visitFriendList = new SelectAndCountModelField("visitFriendList", "送麦子 | 好友列表", new LinkedHashMap<>(), AlipayUser::getList, "请填写赠送次数(每日)"));
+
+        // 设置页分组：父开关开启时展开子项，关闭时收起
+        modelFields.bindParent("kitchen",
+                "autoChickenChefCook", "makeSnackReserveFood", "earliestMakeSnackTime", "chickenChefCookStrategy",
+                "chickenChef", "AutoAntFarmChickenChefTaskList", "AntFarmChickenChefTaskList",
+                "giftAiKitchenIngredientFriendList");
+        modelFields.bindParent("ornamentsDressUp", "ornamentsDressUpList", "ornamentsDressUpDays");
+        modelFields.bindParent("drawMachine", "AutoAntFarmDrawMachineTaskList", "AntFarmDrawMachineTaskList", "IPexchangeBenefit");
+        modelFields.bindParent("competition",
+                "competitionStarNum", "competitionDailyLimit", "competitionLeadEggs", "competitionStealMinutes",
+                "stealRankMinutes");
+        modelFields.bindParent("family", "familyOptions", "notInviteList");
+        modelFields.bindParent("enableSleep", "sleepTime", "sleepMinutes");
+        modelFields.bindParent("gameCenterBuyMallItem", "gameCenterBuyMallItemList");
+
         return modelFields;
     }
 
@@ -2374,7 +2389,6 @@ public class AntFarm extends ModelTask {
             boolean correct = jo.getBoolean("correct");
             String award = extInfo.getString("award");
             Log.record("庄园答题📝回答" + (correct ? "正确" : "错误") + "#获得[" + award + "g饲料]");
-            Log.error("庄园答题📝回答" + (correct ? "正确" : "错误") + "#获得[" + award + "g饲料]");
             if (jo.has("operationConfigList")) {
                 JSONArray operationConfigList = jo.getJSONArray("operationConfigList");
                 savePreviewQuestion(operationConfigList);
@@ -4294,8 +4308,11 @@ public class AntFarm extends ModelTask {
                 String title = task.optString("title", task.optString("bizKey", ""));
                 String taskId = task.optString("taskId", "");
                 String bizKey = task.optString("bizKey", taskId);
+                // TREAT（请家人吃一顿美食）与 FAMILY_TREAD_MALL（一起运动做公益）必须真实完成动作，
+                // 服务端已关闭 doFarmTask 免动作完成通道（3D26 不支持 rpc 调用），不再尝试提交
+                boolean needRealAction = "TREAT".equals(bizKey) || "FAMILY_TREAD_MALL".equals(bizKey);
                 try {
-                    if ("TODO".equals(status) && !StringUtil.isEmpty(bizKey)) {
+                    if ("TODO".equals(status) && !StringUtil.isEmpty(bizKey) && !needRealAction) {
                         // 多档任务（如 TREAT 请客 3 次、FAMILY_TREAD_MALL 2 次）需要按 rightsTimesLimit 循环完成
                         int rightsTimes = task.optInt("rightsTimes");
                         int rightsTimesLimit = task.optInt("rightsTimesLimit");

@@ -62,10 +62,13 @@ android {
         normal {
             dimension "default"
             ext.applicationType = "Normal"
+            // 运行时用于判断当前模块是 Normal 还是 Compatible
+            buildConfigField "String", "APP_TYPE", "\"Normal\""
         }
         compatible {
             dimension "default"
             ext.applicationType = "Compatible"
+            buildConfigField "String", "APP_TYPE", "\"Compatible\""
         }
     }
     buildTypes {

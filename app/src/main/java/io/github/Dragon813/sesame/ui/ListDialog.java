@@ -141,6 +141,17 @@ public class ListDialog {
         }
     }
     
+    /** 当前数量选择器的单条上限, 未设置时视为不限制 */
+    private static int maxCountLimit() {
+        if (selectModelFieldFunc instanceof SelectAndCountModelField) {
+            int max = ((SelectAndCountModelField) selectModelFieldFunc).getMaxCount();
+            if (max > 0) {
+                return max;
+            }
+        }
+        return Integer.MAX_VALUE;
+    }
+
     private static View getListView(Context c) {
         View v = LayoutInflater.from(c).inflate(R.layout.dialog_list, null);
         
@@ -206,10 +217,14 @@ public class ListDialog {
                     try {
                         // 将输入内容转换为整数
                         int count = Integer.parseInt(input);
+                        int maxCount = maxCountLimit();
                         
                         if (count <= 0) {
                             // 如果输入的值小于等于 0，弹出提示
                             Toast.makeText(v2.getContext(), "请输入大于 0 的数字", Toast.LENGTH_SHORT).show();
+                        }
+                        else if (count > maxCount) {
+                            Toast.makeText(v2.getContext(), "不能超过 " + maxCount, Toast.LENGTH_SHORT).show();
                         }
                         else {
                             // 如果输入的值有效，为选中的复选框赋值
@@ -296,6 +311,11 @@ public class ListDialog {
                             catch (Throwable t) {
                                 return;
                             }
+                        }
+                        int maxCount = maxCountLimit();
+                        if (count > maxCount) {
+                            Toast.makeText(c, "不能超过 " + maxCount, Toast.LENGTH_SHORT).show();
+                            return;
                         }
                         Integer value = selectModelFieldFunc.get(curIdAndName.id);
                         if (count > 0) {

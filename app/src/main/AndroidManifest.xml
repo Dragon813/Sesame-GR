@@ -7,6 +7,7 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <uses-permission
         android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
@@ -82,9 +83,26 @@
             tools:targetApi="n" />
 
         <activity
+            android:name="io.github.Dragon813.sesame.ui.DdSettingsActivity"
+            android:resizeableActivity="true"
+            tools:targetApi="n" />
+
+        <activity
             android:name="io.github.Dragon813.sesame.ui.HtmlViewerActivity"
             android:resizeableActivity="true"
             tools:targetApi="n" />
+
+        <receiver
+            android:name="io.github.Dragon813.sesame.dingtalk.DdAutoRecoveryReceiver"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="com.alibaba.android.rimet.sesame.dd.recovery" />
+            </intent-filter>
+        </receiver>
 
 
     </application>

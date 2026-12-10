@@ -11,6 +11,7 @@ import androidx.appcompat.widget.Toolbar;
 import io.github.Dragon813.sesame.R;
 import io.github.Dragon813.sesame.data.ViewAppInfo;
 import io.github.Dragon813.sesame.util.LanguageUtil;
+import io.github.Dragon813.sesame.util.Log;
 
 public class BaseActivity extends AppCompatActivity {
     
@@ -20,6 +21,7 @@ public class BaseActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        Log.installCrashHandler();
         ViewAppInfo.init(getApplicationContext());
     }
     

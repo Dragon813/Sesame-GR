@@ -123,6 +123,13 @@ public class AntStall extends ModelTask {
         modelFields.addField(inviteRegisterList = new SelectModelField("inviteRegisterList", "邀请开通 | 好友列表", new LinkedHashSet<>(), AlipayUser::getList));
         modelFields.addField(assistFriend = new BooleanModelField("assistFriend", "分享助力 | 开启", false));
         modelFields.addField(assistFriendList = new SelectModelField("assistFriendList", "分享助力 | 好友列表", new LinkedHashSet<>(), AlipayUser::getList));
+
+        // 设置页分组：父开关开启时展开子项，关闭时收起
+        modelFields.bindParent("closeShop", "closeShopTime");
+        modelFields.bindParent("sendBackShop", "sendBackShopTime", "sendBackShopWhiteList", "sendBackShopBlackList");
+        modelFields.bindParent("inviteRegister", "inviteRegisterList");
+        modelFields.bindParent("assistFriend", "assistFriendList");
+
         return modelFields;
     }
     

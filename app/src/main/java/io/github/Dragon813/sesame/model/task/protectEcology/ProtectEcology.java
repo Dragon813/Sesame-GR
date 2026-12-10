@@ -91,6 +91,16 @@ public class ProtectEcology extends ModelTask {
         modelFields.addField(protectBeachNum = new IntegerModelField("protectBeachNum", "保护海洋 |海滩保护下限", 1));
         modelFields.addField(protectBeach = new BooleanModelField("protectBeach", "保护海洋 | 海滩", false));
         modelFields.addField(protectBeachList = new SelectAndCountModelField("protectOceanList", "保护海洋 | 海滩列表", new LinkedHashMap<>(), AlipayBeach::getList, "请填写保护次数(上限总量)"));
+
+        // 设置页分组：父开关开启时展开子项，关闭时收起
+        modelFields.bindParent("cooperateWater", "cooperateWaterList", "cooperateWaterTotalLimitList");
+        modelFields.bindParent("protectTree", "protectTreeList");
+        modelFields.bindParent("protectReserve", "reserveList");
+        modelFields.bindParent("protectReserveMinNum", "protectReserveNum");
+        modelFields.bindParent("protectAnimal", "protectAnimalList");
+        modelFields.bindParent("protectBeachMinNum", "protectBeachNum");
+        modelFields.bindParent("protectBeach", "protectOceanList");
+
         return modelFields;
     }
 
@@ -591,7 +601,9 @@ public class ProtectEcology extends ModelTask {
             JSONObject jo = new JSONObject(ProtectTreeRpcCall.pkQueryTreeMap(pkSeasonActivityId));
             if (!"SUCCESS".equals(jo.optString("resultCode"))) {
                 Log.record("古树保护🌳PK赛查询古树地图失败: " + jo.optString("resultDesc"));
-                Log.error("古树保护🌳PK赛查询古树地图失败: " + jo.optString("resultDesc"));
+                if (!"活动已经结束".equals(jo.optString("resultDesc"))) {
+                    Log.error("古树保护🌳PK赛查询古树地图失败: " + jo.optString("resultDesc"));
+                }
                 return;
             }
             JSONObject actionData = jo.optJSONObject("actionData");

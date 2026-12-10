@@ -12,19 +12,27 @@ public class AccountSwitchIntervalModelField extends IntegerModelField {
     public static final int KIND_SWITCH = 0;
     /** 全部账号轮完回到第一个账号后的等待时间。 */
     public static final int KIND_ROUND = 1;
+    /** 保活检测间隔（分钟），默认 15。 */
+    public static final int KIND_KEEP_ALIVE = 2;
 
     private final int kind;
 
     public AccountSwitchIntervalModelField(String code, String name, int kind) {
-        super(code, name, 0, 0, 24 * 60);
+        super(code, name, kind == KIND_KEEP_ALIVE ? 15 : 0,
+                kind == KIND_KEEP_ALIVE ? 1 : 0, 24 * 60);
         this.kind = kind;
     }
 
     @Override
     public Integer getValue() {
-        return kind == KIND_ROUND
-                ? AccountSwitchConfig.getAccountSwitchRoundIntervalMinutes()
-                : AccountSwitchConfig.getAccountSwitchIntervalMinutes();
+        switch (kind) {
+            case KIND_ROUND:
+                return AccountSwitchConfig.getAccountSwitchRoundIntervalMinutes();
+            case KIND_KEEP_ALIVE:
+                return AccountSwitchConfig.getKeepAliveIntervalMinutes();
+            default:
+                return AccountSwitchConfig.getAccountSwitchIntervalMinutes();
+        }
     }
 
     @Override
@@ -44,10 +52,16 @@ public class AccountSwitchIntervalModelField extends IntegerModelField {
         }
         minutes = Math.max(0, Math.min(minutes, 24 * 60));
         value = minutes;
-        if (kind == KIND_ROUND) {
-            AccountSwitchConfig.setAccountSwitchRoundIntervalMinutes(minutes);
-        } else {
-            AccountSwitchConfig.setAccountSwitchIntervalMinutes(minutes);
+        switch (kind) {
+            case KIND_ROUND:
+                AccountSwitchConfig.setAccountSwitchRoundIntervalMinutes(minutes);
+                break;
+            case KIND_KEEP_ALIVE:
+                AccountSwitchConfig.setKeepAliveIntervalMinutes(Math.max(1, minutes));
+                break;
+            default:
+                AccountSwitchConfig.setAccountSwitchIntervalMinutes(minutes);
+                break;
         }
     }
 }

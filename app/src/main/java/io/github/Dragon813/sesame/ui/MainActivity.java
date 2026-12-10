@@ -29,17 +29,20 @@ import org.json.JSONObject;
 
 import java.io.BufferedReader;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.TimeZone;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -49,6 +52,10 @@ import io.github.Dragon813.sesame.data.AppConfig;
 import io.github.Dragon813.sesame.data.RunType;
 import io.github.Dragon813.sesame.data.ViewAppInfo;
 import io.github.Dragon813.sesame.data.modelFieldExt.common.SelectModelFieldFunc;
+import io.github.Dragon813.sesame.dingtalk.DdAccount;
+import io.github.Dragon813.sesame.dingtalk.DdConfigV2;
+import io.github.Dragon813.sesame.dingtalk.DdRecord;
+import io.github.Dragon813.sesame.dingtalk.DdWater;
 import io.github.Dragon813.sesame.entity.FriendWatch;
 import io.github.Dragon813.sesame.entity.UserEntity;
 import io.github.Dragon813.sesame.util.FileUtil;
@@ -72,11 +79,22 @@ public class MainActivity extends BaseActivity {
 
     private TextView tvStatistics;
 
+    // 主界面 GitHub 开源编译版校验文字
+    private TextView tvGithubBuild;
+
     private volatile String latestReleaseUrl;
 
     private volatile String latestApkUrl;
 
     private static final String LATEST_RELEASE_API = "https://api.github.com/repos/Dragon813/Sesame-GR/releases/latest";
+
+    private static final String GITHUB_RELEASE_DOWNLOAD_BASE = "https://github.com/Dragon813/Sesame-GR/releases/download/";
+
+    private static final int GITHUB_BUILD_UNKNOWN = 0;
+
+    private static final int GITHUB_BUILD_YES = 1;
+
+    private static final int GITHUB_BUILD_NO = 2;
 
     private Handler viewHandler;
 
@@ -118,6 +136,7 @@ public class MainActivity extends BaseActivity {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
         tvStatistics = findViewById(R.id.tv_statistics);
+        tvGithubBuild = findViewById(R.id.tv_github_build);
         ViewAppInfo.checkRunType();
         // 未确认前显示"已加载", 避免探测期间闪现"已关闭", 超时后才降级
         updateSubTitle(RunType.DISABLE == ViewAppInfo.getRunType() ? RunType.PACKAGE : ViewAppInfo.getRunType());
@@ -159,7 +178,8 @@ public class MainActivity extends BaseActivity {
         }
         AlertDialog.Builder builder = new AlertDialog.Builder(this);
         builder.setTitle(R.string.tips);
-        builder.setMessage(R.string.start_message);
+        // 启动提示（含更新日志）内容较大，放在 res/raw/start_message.txt，避免 strings.xml 超大字符串触发 STRING_TOO_LARGE
+        builder.setMessage(readRawText(R.raw.start_message));
         builder.setPositiveButton(R.string.btn_understood, (dialog, which) -> dialog.dismiss());
         AlertDialog alertDialog = builder.create();
         alertDialog.show();
@@ -169,6 +189,27 @@ public class MainActivity extends BaseActivity {
         }
         prewarmWebView();
         checkUpdate();
+        refreshGithubBuildBadge();
+    }
+
+    /** 读取 res/raw 下的文本资源，用于加载较大的启动提示/更新日志，避免 strings.xml 触发 STRING_TOO_LARGE */
+    private String readRawText(int resId) {
+        try (java.io.InputStream is = getResources().openRawResource(resId);
+             java.io.BufferedReader reader = new java.io.BufferedReader(new java.io.InputStreamReader(is, java.nio.charset.StandardCharsets.UTF_8))) {
+            StringBuilder sb = new StringBuilder();
+            String line;
+            boolean first = true;
+            while ((line = reader.readLine()) != null) {
+                if (!first) sb.append('\n');
+                sb.append(line);
+                first = false;
+            }
+            return sb.toString();
+        }
+        catch (Throwable t) {
+            Log.printStackTrace(t);
+            return getString(R.string.start_message);
+        }
     }
 
     /* 新UI设置在WebView中: 首次创建需初始化Chromium内核(耗时数百毫秒), 趁主界面空闲提前触发, 进程内后续WebView(含旧UI切新UI)即省去冷启动 */
@@ -280,9 +321,10 @@ public class MainActivity extends BaseActivity {
             data += FileUtil.getOtherLogFile().getAbsolutePath();
             autoScroll = true;
         } else if (v.getId() == R.id.btn_info_log) {
-            data += FileUtil.getInfoLogFile().getAbsolutePath();
+            data += DdWater.getLogFile().getAbsolutePath();
+            autoScroll = true;
         } else if (v.getId() == R.id.btn_friend_watch) {
-            selectFriendWatchUid();
+            selectDdSettingUid();
             return;
         } else if (v.getId() == R.id.btn_settings) {
             selectSettingUid();
@@ -302,17 +344,20 @@ public class MainActivity extends BaseActivity {
         menu.add(0, 1, 1, R.string.view_record_file);
         menu.add(0, 2, 2, R.string.view_debug_file);
         menu.add(0, 3, 3, R.string.extensions);
-        menu.add(0, 13, 4, R.string.new_version_download);
-        menu.add(0, 14, 5, R.string.update_content);
-        menu.add(0, 8, 6, R.string.export_the_statistic_file);
-        menu.add(0, 9, 7, R.string.import_the_statistic_file);
-        menu.add(0, 4, 8, R.string.view_error_log_file);
-        menu.add(0, 5, 9, R.string.export_error_log_file);
-        menu.add(0, 6, 10, R.string.view_runtime_log_file);
-        menu.add(0, 7, 11, R.string.export_runtime_log_file);
-        menu.add(0, 10, 12, R.string.hide_the_application_icon).setCheckable(true).setChecked(state > PackageManager.COMPONENT_ENABLED_STATE_ENABLED);
-        menu.add(0, 11, 13, R.string.language_simplified_chinese).setCheckable(true).setChecked(AppConfig.INSTANCE.getLanguageSimplifiedChinese());
-        menu.add(0, 12, 14, R.string.settings);
+        // 原主界面“好友统计”“信息记录”迁入三点菜单, 紧随“扩展功能”
+        menu.add(0, 15, 4, R.string.friend_watch);
+        menu.add(0, 16, 5, R.string.info_log);
+        menu.add(0, 13, 6, R.string.new_version_download);
+        menu.add(0, 14, 7, R.string.update_content);
+        menu.add(0, 8, 8, R.string.export_the_statistic_file);
+        menu.add(0, 9, 9, R.string.import_the_statistic_file);
+        menu.add(0, 4, 10, R.string.view_error_log_file);
+        menu.add(0, 5, 11, R.string.export_error_log_file);
+        menu.add(0, 6, 12, R.string.view_runtime_log_file);
+        menu.add(0, 7, 13, R.string.export_runtime_log_file);
+        menu.add(0, 10, 14, R.string.hide_the_application_icon).setCheckable(true).setChecked(state > PackageManager.COMPONENT_ENABLED_STATE_ENABLED);
+        menu.add(0, 11, 15, R.string.language_simplified_chinese).setCheckable(true).setChecked(AppConfig.INSTANCE.getLanguageSimplifiedChinese());
+        menu.add(0, 12, 16, R.string.settings);
         return super.onCreateOptionsMenu(menu);
     }
 
@@ -424,6 +469,21 @@ public class MainActivity extends BaseActivity {
                 // 更新内容：打开最新版本 Release 页面
                 openUrl(latestReleaseUrl != null ? latestReleaseUrl : "https://github.com/Dragon813/Sesame-GR/releases/latest");
                 break;
+
+            case 15:
+                // 好友统计(原主界面入口)
+                selectFriendWatchUid();
+                break;
+
+            case 16:
+                // 信息记录(原主界面入口)
+                String infoData = "file://" + FileUtil.getInfoLogFile().getAbsolutePath();
+                Intent infoIt = new Intent(this, HtmlViewerActivity.class);
+                infoIt.setData(Uri.parse(infoData));
+                infoIt.putExtra("canClear", true);
+                infoIt.putExtra("autoScrollToBottom", true);
+                startActivity(infoIt);
+                break;
         }
         return super.onOptionsItemSelected(item);
     }
@@ -467,6 +527,95 @@ public class MainActivity extends BaseActivity {
             intent.putExtra("userName", userEntity.getShowName());
         } else {
             intent.putExtra("userName", userNameArray[index]);
+        }
+        startActivity(intent);
+    }
+
+    /**
+     * 贴贴浇水: 列表只展示钉钉账号(昵称+uid), 不再显示支付宝账号的邮箱/手机号。
+     * “默认”沿用全局默认配置; 其余项对应已存在的钉钉配置文件。
+     */
+    private void selectDdSettingUid() {
+        JSONObject account = DdAccount.load();
+        final long currentUid = account.optLong("uid", 0L);
+        final String currentNick = account.optString("nick", "");
+        Map<String, DdConfigV2> profiles = DdConfigV2.listProfiles();
+
+        final List<String> ids = new ArrayList<>();
+        final List<String> labels = new ArrayList<>();
+        ids.add(null);
+        labels.add("默认");
+        // 当前登录的钉钉账号固定使用 config_v2_<钉钉uid>.json, 不迁移旧命名的配置文件
+        if (currentUid > 0L) {
+            ids.add(String.valueOf(currentUid));
+            labels.add(ddAccountLabel(currentNick, currentUid));
+        }
+        for (Map.Entry<String, DdConfigV2> entry : profiles.entrySet()) {
+            DdConfigV2 profile = entry.getValue();
+            // 同一钉钉账号的历史命名文件(如支付宝 userId)不再展示和写入
+            if (currentUid > 0L && profile != null && profile.getAccountUid() == currentUid) {
+                continue;
+            }
+            String label;
+            if (profile != null && profile.getAccountUid() > 0L) {
+                label = "钉钉账号 " + profile.getAccountUid();
+            } else if (profile != null && profile.getAccountUserId() != null
+                    && !profile.getAccountUserId().isEmpty()) {
+                label = "钉钉账号 " + profile.getAccountUserId();
+            } else {
+                label = "配置 " + entry.getKey();
+            }
+            ids.add(entry.getKey());
+            labels.add(label);
+        }
+        final String[] items = labels.toArray(new String[0]);
+
+        AtomicBoolean selected = new AtomicBoolean(false);
+        AlertDialog.Builder builder = new AlertDialog.Builder(this);
+        builder.setTitle("请选择钉钉配置");
+        builder.setItems(items, (dialog, which) -> {
+            selected.set(true);
+            dialog.dismiss();
+            goDdSettingActivity(ids.get(which), items[which]);
+        });
+        builder.setOnDismissListener(dialog -> selected.set(true));
+        builder.setPositiveButton("返回", (dialog, which) -> dialog.dismiss());
+        AlertDialog alertDialog = builder.create();
+        alertDialog.show();
+        Button positiveButton = alertDialog.getButton(DialogInterface.BUTTON_POSITIVE);
+        if (positiveButton != null) {
+            positiveButton.setTextColor(ContextCompat.getColor(this, R.color.button));
+        }
+        int length = items.length;
+        if (length > 0 && length < 3) {
+            new Thread(() -> {
+                TimeUtil.sleep(800);
+                if (!selected.get()) {
+                    runOnUiThread(() -> {
+                        if (!selected.get()) {
+                            alertDialog.dismiss();
+                            goDdSettingActivity(ids.get(length - 1), items[length - 1]);
+                        }
+                    });
+                }
+            }).start();
+        }
+    }
+
+    private String ddAccountLabel(String nick, long uid) {
+        if (nick != null && !nick.isEmpty()) {
+            return nick + "(" + uid + ")";
+        }
+        return "钉钉账号 " + uid;
+    }
+
+    private void goDdSettingActivity(String userId, String userName) {
+        Intent intent = new Intent(this, DdSettingsActivity.class);
+        if (userId != null && !userId.isEmpty()) {
+            intent.putExtra("userId", userId);
+        }
+        if (userName != null) {
+            intent.putExtra("userName", userName);
         }
         startActivity(intent);
     }
@@ -627,6 +776,8 @@ public class MainActivity extends BaseActivity {
                 String url = release.optString("html_url", "");
                 latestReleaseUrl = url.isEmpty() ? "https://github.com/Dragon813/Sesame-GR/releases/tag/" + tag : url;
                 latestApkUrl = findNormalApkUrl(release.optJSONArray("assets"));
+                // 按当前模块类型（Normal/Compatible）下载最新版本对应的 sha256 校验文件（已存在则跳过）
+                downloadGithubBuildChecksums(tag);
                 if (!isUpdateAvailable(currentVersion, latestVersion, release.optString("published_at", ""))) {
                     return;
                 }
@@ -711,6 +862,209 @@ public class MainActivity extends BaseActivity {
             return buildCalendar;
         } catch (Throwable t) {
             return null;
+        }
+    }
+
+    /**
+     * 当前安装版本对应的 GitHub release tag（如 v2.0.4）。
+     * 自己编译的版本号是 8 位构建时间（MMddHHmm），没有对应的发布资产，返回 null。
+     */
+    private static String currentVersionTag() {
+        String version = ViewAppInfo.getAppVersion();
+        if (version == null) {
+            return null;
+        }
+        version = version.trim();
+        if (version.isEmpty() || version.matches("\\d{8}") || !version.matches("[vV]?\\d+(\\.\\d+)*")) {
+            return null;
+        }
+        return version.startsWith("v") || version.startsWith("V") ? version : "v" + version;
+    }
+
+    /**
+     * 与 GitHub Release 资产同名的校验文件名，例如 Sesame-Normal-v2.0.4-signed.apk.sha256.txt
+     */
+    private static String checksumFileName(String flavor, String tag) {
+        return "Sesame-" + flavor + "-" + tag + "-signed.apk.sha256.txt";
+    }
+
+    /**
+     * 检查更新流程中，按当前模块类型（BuildConfig.APP_TYPE 为 Normal 或 Compatible）
+     * 下载 GitHub 最新版本对应的 sha256 文本到 Verified 目录。
+     * 本地已存在且非空的文件直接跳过，避免重复下载。
+     */
+    private void downloadGithubBuildChecksums(String latestTag) {
+        if (latestTag == null || latestTag.isEmpty()) {
+            return;
+        }
+        // 当前安装的是 Normal 还是 Compatible，只下载对应类型的最新版本校验文件
+        String flavor = BuildConfig.APP_TYPE;
+        String fileName = checksumFileName(flavor, latestTag);
+        File file = new File(FileUtil.getVerifiedDirectoryFile(), fileName);
+        if (!file.exists() || file.length() == 0) {
+            downloadChecksum(flavor, latestTag, file);
+        }
+        refreshGithubBuildBadge();
+    }
+
+    /**
+     * 校验当前版本时优先使用本地校验文件；本地没有时，按当前版本 tag
+     * 到对应 Release 资产/页面里补取，成功后再做本地对比。
+     */
+    private File ensureChecksumFile(String flavor, String tag) {
+        File file = new File(FileUtil.getVerifiedDirectoryFile(), checksumFileName(flavor, tag));
+        if (file.exists() && file.length() > 0) {
+            return file;
+        }
+        return downloadChecksum(flavor, tag, file) ? file : null;
+    }
+
+    private boolean downloadChecksum(String flavor, String tag, File file) {
+        String fileName = checksumFileName(flavor, tag);
+        // 1) 直接取该版本 Release 下的同名资产
+        if (saveChecksum(GITHUB_RELEASE_DOWNLOAD_BASE + tag + "/" + fileName, file)) {
+            return true;
+        }
+        // 2) 直接资产不存在(或命名有差异)时，到该版本 Release 页面/API 里找资产地址
+        String assetUrl = findChecksumAssetUrl(tag, fileName);
+        if (assetUrl != null && saveChecksum(assetUrl, file)) {
+            return true;
+        }
+        Log.error("download checksum failed: " + fileName);
+        return false;
+    }
+
+    private boolean saveChecksum(String url, File file) {
+        try {
+            String content = httpGet(url);
+            if (content == null) {
+                return false;
+            }
+            content = content.trim();
+            // 只接受合法的 sha256，防止把错误页面等内容写进校验文件
+            if (!content.matches("[0-9a-fA-F]{64}")) {
+                return false;
+            }
+            FileUtil.write2File(content.toLowerCase(Locale.US), file);
+            return true;
+        } catch (Throwable t) {
+            Log.error("download checksum failed: " + url + " " + t.getMessage());
+            return false;
+        }
+    }
+
+    /**
+     * 从当前版本对应的 Release API/页面里定位校验资产，兼容资产命名微调。
+     */
+    private static String findChecksumAssetUrl(String tag, String fileName) {
+        try {
+            String json = httpGet("https://api.github.com/repos/Dragon813/Sesame-GR/releases/tags/" + tag);
+            if (json != null) {
+                JSONArray assets = new JSONObject(json).optJSONArray("assets");
+                if (assets != null) {
+                    for (int i = 0; i < assets.length(); i++) {
+                        JSONObject asset = assets.optJSONObject(i);
+                        if (asset != null && fileName.equals(asset.optString("name"))) {
+                            String url = asset.optString("browser_download_url");
+                            if (!url.isEmpty()) {
+                                return url;
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            String page = httpGet("https://github.com/Dragon813/Sesame-GR/releases/tag/" + tag);
+            if (page != null) {
+                String path = "/Dragon813/Sesame-GR/releases/download/" + tag + "/" + fileName;
+                if (page.contains(path)) {
+                    return "https://github.com" + path;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    /**
+     * 主界面显示 GitHub 开源编译版校验结果：
+     * 优先读取 Verified 目录中当前版本对应的 sha256；本地没有时按当前版本 Release 补取。
+     * 本地 APK 的 sha256 与期望值一致→是，不一致→否，取不到→未知。
+     */
+    private void refreshGithubBuildBadge() {
+        if (tvGithubBuild == null) {
+            return;
+        }
+        new Thread(() -> {
+            final int state = checkGithubBuildState();
+            runOnUiThread(() -> {
+                if (isFinishing() || tvGithubBuild == null) {
+                    return;
+                }
+                switch (state) {
+                    case GITHUB_BUILD_YES:
+                        tvGithubBuild.setText(R.string.github_build_yes);
+                        tvGithubBuild.setTextColor(ContextCompat.getColor(this, R.color.github_build_yes));
+                        break;
+                    case GITHUB_BUILD_NO:
+                        tvGithubBuild.setText(R.string.github_build_no);
+                        tvGithubBuild.setTextColor(ContextCompat.getColor(this, R.color.github_build_no));
+                        break;
+                    default:
+                        tvGithubBuild.setText(R.string.github_build_unknown);
+                        tvGithubBuild.setTextColor(ContextCompat.getColor(this, R.color.github_build_unknown));
+                        break;
+                }
+            });
+        }, "verify-github-build").start();
+    }
+
+    private int checkGithubBuildState() {
+        try {
+            String tag = currentVersionTag();
+            if (tag == null) {
+                return GITHUB_BUILD_UNKNOWN;
+            }
+            // 优先本地校验文件；没有则按当前版本 tag 到对应 Release 补取
+            File file = ensureChecksumFile(BuildConfig.APP_TYPE, tag);
+            if (file == null) {
+                return GITHUB_BUILD_UNKNOWN;
+            }
+            String localHash = sha256(new File(getPackageCodePath()));
+            if (localHash == null) {
+                return GITHUB_BUILD_UNKNOWN;
+            }
+            String expected = FileUtil.readFromFile(file).trim().toLowerCase(Locale.US);
+            return expected.equals(localHash) ? GITHUB_BUILD_YES : GITHUB_BUILD_NO;
+        } catch (Throwable t) {
+            Log.printStackTrace(t);
+            return GITHUB_BUILD_UNKNOWN;
+        }
+    }
+
+    /** 计算文件 sha256（小写十六进制） */
+    private static String sha256(File file) {
+        FileInputStream in = null;
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            in = new FileInputStream(file);
+            byte[] buffer = new byte[8192];
+            int length;
+            while ((length = in.read(buffer)) != -1) {
+                digest.update(buffer, 0, length);
+            }
+            StringBuilder builder = new StringBuilder(64);
+            for (byte b : digest.digest()) {
+                builder.append(String.format(Locale.US, "%02x", b));
+            }
+            return builder.toString();
+        } catch (Throwable t) {
+            Log.printStackTrace(t);
+            return null;
+        } finally {
+            FileUtil.close(in);
         }
     }
 

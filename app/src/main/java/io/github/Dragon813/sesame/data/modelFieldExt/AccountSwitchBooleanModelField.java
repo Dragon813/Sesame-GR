@@ -20,6 +20,8 @@ public class AccountSwitchBooleanModelField extends BooleanModelField {
     public static final int KIND_SLIDE_CAPTCHA = 1;
     /** 解除登录账号数限制。 */
     public static final int KIND_UNLOCK_ACCOUNT_LIMIT = 2;
+    /** 保活 Rimet（钉钉）。 */
+    public static final int KIND_KEEP_ALIVE_RIMET = 3;
 
     private final int kind;
 
@@ -35,6 +37,8 @@ public class AccountSwitchBooleanModelField extends BooleanModelField {
                 return AccountSwitchConfig.isAutoSlideCaptchaEnabled();
             case KIND_UNLOCK_ACCOUNT_LIMIT:
                 return AccountSwitchConfig.isUnlockAccountLimitEnabled();
+            case KIND_KEEP_ALIVE_RIMET:
+                return AccountSwitchConfig.isKeepAliveRimetEnabled();
             default:
                 return AccountSwitchConfig.isAccountSwitchEnabled();
         }
@@ -56,6 +60,9 @@ public class AccountSwitchBooleanModelField extends BooleanModelField {
             case KIND_UNLOCK_ACCOUNT_LIMIT:
                 AccountSwitchConfig.setUnlockAccountLimitEnabled(enabled);
                 break;
+            case KIND_KEEP_ALIVE_RIMET:
+                AccountSwitchConfig.setKeepAliveRimetEnabled(enabled);
+                break;
             default:
                 AccountSwitchConfig.setAccountSwitchEnabled(enabled);
                 break;
@@ -72,7 +79,10 @@ public class AccountSwitchBooleanModelField extends BooleanModelField {
         sw.setMaxHeight(180);
         sw.setPaddingRelative(40, 0, 40, 0);
         sw.setChecked(Boolean.TRUE.equals(getValue()));
-        sw.setOnClickListener(v -> setConfigValue(String.valueOf(((Switch) v).isChecked())));
+        sw.setOnClickListener(v -> {
+            setConfigValue(String.valueOf(((Switch) v).isChecked()));
+            notifyValueChanged();
+        });
         return sw;
     }
 }

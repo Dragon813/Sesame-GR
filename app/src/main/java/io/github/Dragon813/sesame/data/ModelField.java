@@ -129,6 +129,22 @@ public class ModelField<T> implements Serializable {
         value = JsonUtil.parseObject(JsonUtil.toJsonString(defaultValue), valueType);
     }
 
+    /**
+     * 当前值是否等于默认值（用于判断整个配置是否处于全默认状态）
+     */
+    @JsonIgnore
+    public boolean isDefault() {
+        if (defaultValue == null) {
+            return value == null;
+        }
+        if (value == null) {
+            return false;
+        }
+        // 用稳定文本比较，避免集合/Map顺序差异导致误判
+        return String.valueOf(value).equals(String.valueOf(defaultValue))
+                || JsonUtil.toJsonString(value).equals(JsonUtil.toJsonString(defaultValue));
+    }
+
     @JsonIgnore
     public View getView(Context context) {
         TextView btn = new TextView(context);

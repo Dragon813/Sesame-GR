@@ -1,0 +1,3841 @@
+package io.github.Dragon813.sesame.ui;
+
+import android.annotation.SuppressLint;
+import android.app.AlertDialog;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.DialogInterface;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.res.ColorStateList;
+import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.InputType;
+import android.text.TextUtils;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.Menu;
+import android.view.MenuItem;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.AbsListView;
+import android.widget.ArrayAdapter;
+import android.widget.AutoCompleteTextView;
+import android.widget.Button;
+import android.widget.CheckBox;
+import android.widget.CompoundButton;
+import android.widget.BaseAdapter;
+import android.widget.EditText;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ListView;
+import android.widget.ScrollView;
+import android.widget.Switch;
+import android.widget.TabHost;
+import android.widget.TabWidget;
+import android.widget.TextView;
+
+import androidx.core.content.ContextCompat;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import io.github.Dragon813.sesame.R;
+import io.github.Dragon813.sesame.data.AccountSwitchConfig;
+import io.github.Dragon813.sesame.data.modelFieldExt.MultilineStringModelField;
+import io.github.Dragon813.sesame.data.modelFieldExt.SelectAndCountModelField;
+import io.github.Dragon813.sesame.data.modelFieldExt.SelectModelField;
+import io.github.Dragon813.sesame.dingtalk.DdAccount;
+import io.github.Dragon813.sesame.dingtalk.DdAccountSwitchConfig;
+import io.github.Dragon813.sesame.dingtalk.DdAvatarLoader;
+import io.github.Dragon813.sesame.dingtalk.DdConfig;
+import io.github.Dragon813.sesame.dingtalk.DdCapture;
+import io.github.Dragon813.sesame.dingtalk.DdConfigV2;
+import io.github.Dragon813.sesame.dingtalk.DdEmotionJournal;
+import io.github.Dragon813.sesame.dingtalk.DdGroupCache;
+import io.github.Dragon813.sesame.dingtalk.DdHostEntry;
+import io.github.Dragon813.sesame.dingtalk.DdRecord;
+import io.github.Dragon813.sesame.dingtalk.DdRuntime;
+import io.github.Dragon813.sesame.entity.CooperateUser;
+import io.github.Dragon813.sesame.util.FileUtil;
+import io.github.Dragon813.sesame.util.JsonUtil;
+import io.github.Dragon813.sesame.util.Log;
+import io.github.Dragon813.sesame.util.ToastUtil;
+
+/**
+ * 钉钉“贴贴浇水”配置页。
+ *
+ * <p>入口与“设置”一致: 主界面选择账号后进入, 配置按账号分文件保存。</p>
+ */
+@SuppressWarnings("deprecation")
+public class DdSettingsActivity extends BaseActivity {
+
+    private static final String ACTION_RELOAD = "com.alibaba.android.rimet.sesame.dd.reload";
+
+    private static final String ACTION_RUN = "com.alibaba.android.rimet.sesame.dd.run";
+
+    private static final String DINGTALK_PACKAGE = "com.alibaba.android.rimet";
+
+    private static final int EXPORT_REQUEST_CODE = 1;
+
+    private static final int IMPORT_REQUEST_CODE = 2;
+
+    private TabHost tabHost;
+
+    private ScrollView svTabs;
+
+    /** 右侧选项卡内容区的滚动容器, 切换选项卡时回到顶部 */
+    private ScrollView svContent;
+
+    private boolean isDraw = false;
+
+    /** 进入页面后等待窗口获得焦点时, 对“基础”页做一次焦点/滚动复位 */
+    private boolean pendingBasicFocusReset;
+
+    private String userId;
+
+    /** 基础选项卡内的自动切号/登录上限配置容器 */
+    private LinearLayout switchSectionContainer;
+
+    /** 基础选项卡内的“钉钉账号 ↔ 支付宝账号”关联列表容器 */
+    private LinearLayout accountMappingContainer;
+
+    private String accountMappingFilter = "";
+
+    private String userName;
+
+    private DdConfig config;
+
+    /** 浇水列表字段: 编辑的是字段内部副本, 保存时必须从这里取值 */
+    private SelectAndCountModelField waterListField;
+
+    private SelectAndCountModelField waterTotalListField;
+
+    /** 浇水未浇够提醒: 选择需要发送提醒的群 */
+    private SelectModelField remindWaterGroupField;
+
+    /** 上次保存后的配置快照, 用于判断是否真的有改动 */
+    private String savedConfigJson;
+
+    private LinearLayout groupListContainer;
+
+    /** 本次页面会话已尝试过头像获取的群, 防止宿主不返回头像时反复请求 */
+    private final Set<String> avatarRequestedGroups = new HashSet<>();
+
+    /** 钉钉进程成员缓存写入完成通知 */
+    private BroadcastReceiver membersUpdatedReceiver;
+
+    private String openMemberCid;
+
+    private MemberAdapter openMemberAdapter;
+
+    private DdConfig.Group openMemberGroup;
+
+    private String openWaterCid;
+
+    private MemberAdapter openWaterAdapter;
+
+    private DdConfig.Group openWaterGroup;
+
+    private TextView openWaterStatus;
+
+    /** 浇水排行当前展示: false=日榜, true=总榜 */
+    private boolean openWaterTotalMode;
+
+    /** “TA贴”选项卡的群列表容器 */
+    private LinearLayout taGroupListContainer;
+
+    private String openTaMemberCid;
+
+    private MemberAdapter openTaMemberAdapter;
+
+    private DdConfig.Group openTaMemberGroup;
+
+    /** “应贴”选项卡的群列表容器 */
+    private LinearLayout beGroupListContainer;
+
+    /** “盲贴”选项卡的群列表容器 */
+    private LinearLayout blindGroupListContainer;
+
+    /** 三个贴贴选项卡的群名模糊筛选关键字 */
+    private String emotionGroupFilter = "";
+
+    private String taGroupFilter = "";
+
+    private String beGroupFilter = "";
+
+    private String blindGroupFilter = "";
+
+    /** “提醒”选项卡每日群发消息的群列表容器 */
+    private LinearLayout dailyMsgGroupListContainer;
+
+    /** “提醒”选项卡每日群发消息的群名筛选关键字 */
+    private String dailyMsgGroupFilter = "";
+
+    private String openBeMemberCid;
+
+    private MemberAdapter openBeMemberAdapter;
+
+    private DdConfig.Group openBeMemberGroup;
+
+    /** “设置计划浇水”弹窗当前展示 */
+    private String openPlanCid;
+
+    private DdConfig.Group openPlanGroup;
+
+    private MemberAdapter openPlanAdapter;
+
+    private TextView openPlanStatus;
+
+    /** 互贴详情弹窗当前展示: 群 + 选中的 pivot 成员 */
+    private String openPairCid;
+
+    private long openPairPivotUid;
+
+    private DdConfig.Group openPairGroup;
+
+    private MemberAdapter openPairAdapter;
+
+    /** 统一管理延时刷新任务, 页面结束时移除, 避免回调操作已销毁的界面 */
+    private final Handler uiHandler = new Handler(Looper.getMainLooper());
+
+    @Override
+    public String getBaseSubtitle() {
+        return getString(R.string.dd_sticker_water);
+    }
+
+    @SuppressLint("MissingInflatedId")
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        userId = null;
+        userName = null;
+        Intent intent = getIntent();
+        if (intent != null) {
+            userId = intent.getStringExtra("userId");
+            userName = intent.getStringExtra("userName");
+        }
+        DdConfigV2.INSTANCE.load(userId);
+        config = DdConfigV2.INSTANCE.toRuntimeConfig();
+        savedConfigJson = JsonUtil.toFormatJsonString(DdConfigV2.INSTANCE);
+        setContentView(R.layout.activity_dd_settings);
+        // 优先显示钉钉当前登录账号, 取不到才回退到支付宝侧账号名
+        String dingTalkAccount = DdAccount.getDisplay();
+        String subtitleAccount = dingTalkAccount.isEmpty() ? userName : dingTalkAccount;
+        if (subtitleAccount != null) {
+            setBaseSubtitle(getString(R.string.dd_sticker_water) + ": " + subtitleAccount);
+        }
+        setBaseSubtitleTextColor(ContextCompat.getColor(this, R.color.textColorPrimary));
+
+        tabHost = findViewById(R.id.tab_dd_settings);
+        svTabs = findViewById(R.id.sv_dd_tabs);
+        svContent = findViewById(R.id.sv_dd_content);
+        tabHost.setup();
+
+        addTab("basic", "基础", buildBasicTab());
+        addTab("remind", "提醒", buildRemindTab());
+        addTab("watering", "浇水", buildWateringTab());
+        addTab("blindEmotion", "盲贴", buildBlindEmotionTab());
+        addTab("emotion", "互贴", buildEmotionTab());
+        addTab("taEmotion", "贴情", buildTaEmotionTab());
+        addTab("beEmotion", "应贴", buildBeEmotionTab());
+        addTab("records", "记录", buildRecordsTab());
+        addTab("runtime", "运行", buildRuntimeTab());
+        addTab("capture", "抓包", buildCaptureTab());
+        // 进入“贴贴”页自动向钉钉进程刷新群列表, 不再放手动按钮
+        tabHost.setOnTabChangedListener(tabTag -> {
+            // 切换选项卡时回到顶部, 避免沿用上一个选项卡的滚动位置
+            if (svContent != null) {
+                svContent.scrollTo(0, 0);
+                svContent.post(() -> svContent.scrollTo(0, 0));
+            }
+            if ("emotion".equals(tabTag)) {
+                notifyDingTalk(DdHostEntry.ACTION_QUERY_GROUPS);
+                uiHandler.postDelayed(this::buildGroupList, 1500);
+            } else if ("blindEmotion".equals(tabTag)) {
+                notifyDingTalk(DdHostEntry.ACTION_QUERY_GROUPS);
+                buildBlindGroupList();
+                uiHandler.postDelayed(this::buildBlindGroupList, 1500);
+                resetContentFocusAndScroll();
+            } else if ("basic".equals(tabTag)) {
+                refreshAccountSwitchSection();
+                buildAccountMappingList();
+                resetContentFocusAndScroll();
+            } else if ("taEmotion".equals(tabTag)) {
+                notifyDingTalk(DdHostEntry.ACTION_QUERY_GROUPS);
+                buildTaGroupList();
+                uiHandler.postDelayed(this::buildTaGroupList, 1500);
+            } else if ("beEmotion".equals(tabTag)) {
+                notifyDingTalk(DdHostEntry.ACTION_QUERY_GROUPS);
+                buildBeGroupList();
+                uiHandler.postDelayed(this::buildBeGroupList, 1500);
+            } else if ("remind".equals(tabTag)) {
+                notifyDingTalk(DdHostEntry.ACTION_QUERY_GROUPS);
+                buildDailyMsgGroupList();
+                uiHandler.postDelayed(this::buildDailyMsgGroupList, 1500);
+                resetContentFocusAndScroll();
+            }
+        });
+        tabHost.setCurrentTab(0);
+        // 首次进入默认展示“基础”, 同样需要清掉输入框默认焦点并回到顶部
+        svContent.setFocusableInTouchMode(true);
+        pendingBasicFocusReset = true;
+        svContent.post(this::resetContentFocusAndScroll);
+        registerMembersUpdatedReceiver();
+    }
+
+    private void addTab(String tag, String title, View content) {
+        tabHost.addTab(tabHost.newTabSpec(tag).setIndicator(title).setContent(new TabHost.TabContentFactory() {
+            @Override
+            public View createTabContent(String tabTag) {
+                return content;
+            }
+        }));
+    }
+
+    private LinearLayout newContent() {
+        LinearLayout layout = new LinearLayout(this);
+        layout.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        layout.setOrientation(LinearLayout.VERTICAL);
+        layout.setGravity(Gravity.START);
+        return layout;
+    }
+
+    private TextView addTitle(LinearLayout parent, String text) {
+        TextView title = new TextView(this);
+        title.setText(text);
+        title.setTextSize(16f);
+        title.setPadding(0, 18, 0, 6);
+        parent.addView(title);
+        return title;
+    }
+
+    private View buildEmotionTab() {
+        LinearLayout layout = newContent();
+        TextView accountView = new TextView(this);
+        accountView.setText("设置本账号给每个群成员每天贴贴的上限，和每个群成员给本账号贴贴的上限");
+        accountView.setTextSize(13f);
+        accountView.setPadding(0, 0, 0, 8);
+        layout.addView(accountView);
+        // 贴贴页已取消总开关, 由各群已配置成员数决定是否执行
+        layout.addView(buildGroupFilterRow(emotionGroupFilter,
+                s -> { emotionGroupFilter = s; }, this::buildGroupList));
+        addGroupPicker(layout);
+        return layout;
+    }
+
+    private View buildTaEmotionTab() {
+        LinearLayout layout = newContent();
+        TextView accountView = new TextView(this);
+        accountView.setText("显示当天单个群成员被所有人贴的总数和所有人给其贴的总数，以及该群成员和每个成员的互贴情况");
+        accountView.setTextSize(13f);
+        accountView.setPadding(0, 0, 0, 8);
+        layout.addView(accountView);
+        layout.addView(buildGroupFilterRow(taGroupFilter,
+                s -> { taGroupFilter = s; }, this::buildTaGroupList));
+        taGroupListContainer = new LinearLayout(this);
+        taGroupListContainer.setOrientation(LinearLayout.VERTICAL);
+        layout.addView(taGroupListContainer);
+        buildTaGroupList();
+        // 进入页面即自动刷新群列表
+        notifyDingTalk(DdHostEntry.ACTION_QUERY_GROUPS);
+        uiHandler.postDelayed(this::buildTaGroupList, 2000);
+        TextView hint = new TextView(this);
+        hint.setText("点群查看成员; 点成员查看 TA 与群内其他人的互贴详情(仅统计当天)。");
+        hint.setTextSize(12f);
+        hint.setPadding(dp(12), dp(12), dp(12), dp(12));
+        layout.addView(hint);
+        return layout;
+    }
+
+    private View buildBeEmotionTab() {
+        LinearLayout layout = newContent();
+        TextView accountView = new TextView(this);
+        accountView.setText("设置每天单个群成员在群内被贴的总数和贴别人的总数，每日查贴用");
+        accountView.setTextSize(13f);
+        accountView.setPadding(0, 0, 0, 8);
+        layout.addView(accountView);
+        layout.addView(buildGroupFilterRow(beGroupFilter,
+                s -> { beGroupFilter = s; }, this::buildBeGroupList));
+        beGroupListContainer = new LinearLayout(this);
+        beGroupListContainer.setOrientation(LinearLayout.VERTICAL);
+        layout.addView(beGroupListContainer);
+        buildBeGroupList();
+        // 进入页面即自动刷新群列表
+        notifyDingTalk(DdHostEntry.ACTION_QUERY_GROUPS);
+        uiHandler.postDelayed(this::buildBeGroupList, 2000);
+        TextView hint = new TextView(this);
+        hint.setText("点群查看成员; 点成员分别设置“TA应贴别人总数/别人应贴TA总数”, 或用顶部按钮批量设置。");
+        hint.setTextSize(12f);
+        hint.setPadding(dp(12), dp(12), dp(12), dp(12));
+        layout.addView(hint);
+        return layout;
+    }
+
+    private void buildBeGroupList() {
+        buildGroupListInto(beGroupListContainer, this::openBeMemberList, beGroupFilter);
+    }
+
+    /** “盲贴”选项卡: 按时间段 + 正则匹配群内消息, 勾选的群按指定能量贴贴。 */
+    private View buildBlindEmotionTab() {
+        LinearLayout layout = newContent();
+        TextView accountView = new TextView(this);
+        accountView.setText("根据指定时间给指定格式的消息贴贴指定的能量，时间格式：开始时间-结束时间，例如08:00-10:00；消息正则样式：^\\d+$ 匹配纯数字消息，我的第\\d+条消息 匹配「我的第12条消息」，^帮我贴.*$ 匹配以「帮我贴」开头的消息，第(1|2|3)条 匹配「第1条/第2条/第3条」");
+        accountView.setTextSize(13f);
+        accountView.setPadding(0, 0, 0, 8);
+        // 支持选择和复制, 方便把示例正则复制到输入框
+        accountView.setTextIsSelectable(true);
+        layout.addView(accountView);
+        layout.addView(buildGroupFilterRow(blindGroupFilter,
+                s -> { blindGroupFilter = s; }, this::buildBlindGroupList));
+        blindGroupListContainer = new LinearLayout(this);
+        blindGroupListContainer.setOrientation(LinearLayout.VERTICAL);
+        layout.addView(blindGroupListContainer);
+        buildBlindGroupList();
+        // 进入页面即自动刷新群列表
+        notifyDingTalk(DdHostEntry.ACTION_QUERY_GROUPS);
+        uiHandler.postDelayed(this::buildBlindGroupList, 2000);
+        return layout;
+    }
+
+    /** 切换选项卡时清除输入焦点并回到页面顶部, 避免自动滚动到搜索框。 */
+    private void resetContentFocusAndScroll() {
+        if (svContent == null) {
+            return;
+        }
+        View focus = getCurrentFocus();
+        if (focus instanceof EditText) {
+            focus.clearFocus();
+        }
+        svContent.requestFocus();
+        InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        if (imm != null) {
+            imm.hideSoftInputFromWindow(svContent.getWindowToken(), 0);
+        }
+        svContent.post(() -> svContent.scrollTo(0, 0));
+        svContent.postDelayed(() -> {
+            if (isFinishing() || isDestroyed()) {
+                return;
+            }
+            // 布局完成后可能因输入控件再次获得焦点而滚动, 这里再复位一次
+            View current = getCurrentFocus();
+            if (current instanceof EditText) {
+                current.clearFocus();
+            }
+            svContent.requestFocus();
+            svContent.scrollTo(0, 0);
+        }, 150);
+    }
+
+    private void buildBlindGroupList() {
+        if (blindGroupListContainer == null || isFinishing() || isDestroyed()) {
+            return;
+        }
+        // 正在编辑某个群的盲贴参数时不重建列表, 避免输入焦点和光标丢失
+        View blindFocus = blindGroupListContainer.findFocus();
+        if (blindFocus instanceof EditText && blindFocus.isShown()) {
+            return;
+        }
+        DdAvatarLoader.refreshUrls();
+        blindGroupListContainer.removeAllViews();
+        Map<String, String> groups = mergedGroups();
+        if (groups.isEmpty()) {
+            TextView empty = new TextView(this);
+            empty.setText("暂无群数据, 正在向钉钉请求群列表...");
+            empty.setTextSize(13f);
+            empty.setPadding(dp(12), dp(12), dp(12), dp(12));
+            blindGroupListContainer.addView(empty);
+            return;
+        }
+        String keyword = blindGroupFilter == null ? "" : blindGroupFilter.trim().toLowerCase();
+        int matched = 0;
+        for (Map.Entry<String, String> entry : groups.entrySet()) {
+            String cid = entry.getKey();
+            String name = entry.getValue().isEmpty() ? cid : entry.getValue();
+            if (!keyword.isEmpty() && !name.toLowerCase().contains(keyword)) {
+                continue;
+            }
+            matched++;
+            blindGroupListContainer.addView(createBlindGroupBlock(ensureGroup(cid, name)));
+        }
+        if (matched == 0) {
+            TextView empty = new TextView(this);
+            empty.setText("没有匹配的群");
+            empty.setTextSize(13f);
+            empty.setPadding(dp(12), dp(12), dp(12), dp(12));
+            blindGroupListContainer.addView(empty);
+        }
+    }
+
+    /** 盲贴群块: 勾选框 + 群头像/名称, 下方三个等宽输入框和一条浅灰分隔线。 */
+    private View createBlindGroupBlock(DdConfig.Group group) {
+        LinearLayout block = new LinearLayout(this);
+        block.setOrientation(LinearLayout.VERTICAL);
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setMinimumHeight(dp(50));
+        row.setPadding(dp(12), dp(12), dp(12), dp(12));
+        CheckBox check = new CheckBox(this);
+        check.setChecked(group.blindEmotionEnabled);
+        LinearLayout.LayoutParams checkParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        checkParams.setMarginEnd(dp(6));
+        row.addView(check, checkParams);
+        ImageView avatar = new ImageView(this);
+        LinearLayout.LayoutParams avatarParams = new LinearLayout.LayoutParams(dp(40), dp(40));
+        avatarParams.setMarginEnd(dp(10));
+        avatar.setLayoutParams(avatarParams);
+        avatar.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        DdAvatarLoader.loadGroup(avatar, group.cid, group.name);
+        row.addView(avatar);
+        TextView title = new TextView(this);
+        title.setText(group.name == null || group.name.isEmpty() ? group.cid : group.name);
+        title.setTextSize(14f);
+        title.setSingleLine(false);
+        title.setMaxLines(2);
+        title.setEllipsize(null);
+        title.setLayoutParams(new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        row.addView(title);
+        block.addView(row);
+
+        LinearLayout inputRow = new LinearLayout(this);
+        inputRow.setOrientation(LinearLayout.HORIZONTAL);
+        inputRow.setGravity(Gravity.CENTER_VERTICAL);
+        inputRow.setPadding(dp(8), 0, dp(8), dp(8));
+        if (group.blindTimeRange == null || group.blindTimeRange.trim().isEmpty()) {
+            group.blindTimeRange = "0:00-23:00";
+        }
+        EditText timeInput = addBlindInput(inputRow, group.blindTimeRange,
+                "时间开始-时间结束", InputType.TYPE_CLASS_TEXT, 3f);
+        EditText energyInput = addBlindInput(inputRow,
+                group.blindEnergy > 0 ? String.valueOf(group.blindEnergy) : "",
+                "能量", InputType.TYPE_CLASS_NUMBER, 1f);
+        EditText regexInput = addBlindInput(inputRow, group.blindRegex,
+                "消息正则", InputType.TYPE_CLASS_TEXT, 4f);
+        bindBlindInput(timeInput, value -> group.blindTimeRange = value);
+        bindBlindInput(energyInput, value -> {
+            try {
+                group.blindEnergy = Integer.parseInt(value.trim());
+            } catch (Throwable ignored) {
+                group.blindEnergy = 0;
+            }
+        });
+        bindBlindInput(regexInput, value -> group.blindRegex = value);
+        block.addView(inputRow);
+
+        View divider = new View(this);
+        // 比浅灰更清楚一档, 仍保持页面轻量分隔的观感
+        divider.setBackgroundColor(0xFFBDBDBD);
+        block.addView(divider, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
+
+        // 勾选后输入框才可编辑, 未勾选置灰
+        setBlindInputsEnabled(group.blindEmotionEnabled, timeInput, energyInput, regexInput);
+        check.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            group.blindEmotionEnabled = isChecked;
+            setBlindInputsEnabled(isChecked, timeInput, energyInput, regexInput);
+        });
+        return block;
+    }
+
+    private void setBlindInputsEnabled(boolean enabled, EditText... inputs) {
+        for (EditText input : inputs) {
+            input.setEnabled(enabled);
+            input.setAlpha(enabled ? 1f : 0.5f);
+        }
+    }
+
+    private EditText addBlindInput(LinearLayout row, String text, String hint, int inputType,
+                                   float weight) {
+        EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setTextSize(13f);
+        input.setGravity(Gravity.CENTER);
+        input.setInputType(inputType);
+        input.setMinWidth(0);
+        input.setBackgroundTintList(editTextUnderlineTint());
+        input.setHint(hint);
+        input.setHintTextColor(0xFF9E9E9E);
+        if (text != null && !text.isEmpty()) {
+            input.setText(text);
+        }
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, weight);
+        lp.setMargins(dp(4), 0, dp(4), 0);
+        row.addView(input, lp);
+        return input;
+    }
+
+    private interface BlindFieldSetter {
+        void set(String value);
+    }
+
+    /** 与群筛选“搜索”输入框一致, 使用主题 accent 作为下划线颜色。 */
+    private ColorStateList editTextUnderlineTint() {
+        TypedValue value = new TypedValue();
+        if (getTheme().resolveAttribute(androidx.appcompat.R.attr.colorAccent, value, true)) {
+            if (value.type >= TypedValue.TYPE_FIRST_COLOR_INT
+                    && value.type <= TypedValue.TYPE_LAST_COLOR_INT) {
+                return ColorStateList.valueOf(value.data);
+            }
+            if (value.resourceId != 0) {
+                ColorStateList tint = ContextCompat.getColorStateList(this, value.resourceId);
+                if (tint != null) {
+                    return tint;
+                }
+            }
+        }
+        return ColorStateList.valueOf(0xFF4CAF50);
+    }
+
+    private void bindBlindInput(EditText input, BlindFieldSetter setter) {
+        input.addTextChangedListener(new android.text.TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+                setter.set(s == null ? "" : s.toString());
+            }
+
+            @Override
+            public void afterTextChanged(android.text.Editable s) {
+            }
+        });
+    }
+
+    private View buildWateringTab() {
+        LinearLayout layout = newContent();
+        layout.addView(DdConfigV2.INSTANCE.get(DdConfigV2.F_WATERING_ENABLED).getView(this));
+        waterListField = new SelectAndCountModelField("cooperateWaterList", "浇水 | 日浇水量列表",
+                config.cooperateWaterList, this::cooperateGroupList, 500);
+        layout.addView(waterListField.getView(this));
+        waterTotalListField = new SelectAndCountModelField("cooperateWaterTotalLimitList",
+                "浇水 | 总浇水量列表", config.cooperateWaterTotalLimitList, this::cooperateGroupList);
+        layout.addView(waterTotalListField.getView(this));
+        layout.addView(createModelEntryRow("浇水 | 查询浇水情况", v -> showWaterGroupDialog()));
+        layout.addView(createModelEntryRow("浇水 | 设置计划浇水情况", v -> showPlanGroupDialog()));
+        return layout;
+    }
+
+    /** 与 SelectAndCountModelField 完全一致的行样式, 只是不带“已设置数”。 */
+    private View createModelEntryRow(String titleText, View.OnClickListener listener) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        row.setBackground(ContextCompat.getDrawable(this, R.drawable.button));
+        row.setMinimumHeight(150);
+        row.setPaddingRelative(40, 0, 40, 0);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        TextView title = new TextView(this);
+        title.setText(titleText);
+        title.setTextColor(ContextCompat.getColor(this, R.color.button));
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        title.setLayoutParams(new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        row.addView(title);
+        row.setOnClickListener(listener);
+        return row;
+    }
+
+    private List<CooperateUser> cooperateGroupList() {
+        List<CooperateUser> list = new ArrayList<>();
+        Map<String, String> customIcons = DdGroupCache.loadGroupCustomIcons();
+        Map<String, String> urls = DdGroupCache.loadAvatarUrls();
+        for (Map.Entry<String, String> entry : mergedGroups().entrySet()) {
+            CooperateUser user = new CooperateUser(entry.getKey(),
+                    entry.getValue().isEmpty() ? entry.getKey() : entry.getValue());
+            // 群头像: 专属 groupIcon 转出的 URL; 没有则由 IdAndName 走首字占位
+            String icon = customIcons.get(entry.getKey());
+            if (icon != null && !icon.isEmpty()) {
+                String url = urls.get(icon);
+                user.icon = url != null && !url.isEmpty() ? url
+                        : (icon.startsWith("http") ? icon : null);
+            }
+            list.add(user);
+        }
+        return list;
+    }
+
+    /** 合种查询入口: 先列出合种群, 行样式与贴贴群列表一致。 */
+    private void showWaterGroupDialog() {
+        DdAvatarLoader.refreshUrls();
+        List<DdConfig.Group> groups = new ArrayList<>();
+        for (Map.Entry<String, String> entry : mergedGroups().entrySet()) {
+            groups.add(ensureGroup(entry.getKey(),
+                    entry.getValue().isEmpty() ? entry.getKey() : entry.getValue()));
+        }
+        GroupAdapter adapter = new GroupAdapter(groups);
+        ListView listView = new ListView(this);
+        listView.setAdapter(adapter);
+        listView.setFastScrollEnabled(true);
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.addView(listView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, listMaxHeight()));
+        // 群名筛选行, 位于对话框“关闭”按钮上方
+        content.addView(buildFilterRow(adapter, listView), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("浇水 | 查询浇水情况")
+                .setView(content)
+                .setPositiveButton(R.string.close, null)
+                .create();
+        listView.setOnItemClickListener((parent, view, position, id) -> {
+            DdConfig.Group group = adapter.getItem(position);
+            dialog.dismiss();
+            uiHandler.post(() -> showWaterRankDialog(group));
+        });
+        dialog.show();
+    }
+
+    /** 计划浇水入口: 群列表与“查询浇水情况”一致, 点群进入成员计划设置。 */
+    private void showPlanGroupDialog() {
+        DdAvatarLoader.refreshUrls();
+        List<DdConfig.Group> groups = new ArrayList<>();
+        for (Map.Entry<String, String> entry : mergedGroups().entrySet()) {
+            groups.add(ensureGroup(entry.getKey(),
+                    entry.getValue().isEmpty() ? entry.getKey() : entry.getValue()));
+        }
+        GroupAdapter adapter = new GroupAdapter(groups);
+        ListView listView = new ListView(this);
+        listView.setAdapter(adapter);
+        listView.setFastScrollEnabled(true);
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.addView(listView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, listMaxHeight()));
+        content.addView(buildFilterRow(adapter, listView), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("浇水 | 设置计划浇水情况")
+                .setView(content)
+                .setPositiveButton(R.string.close, null)
+                .create();
+        listView.setOnItemClickListener((parent, view, position, id) -> {
+            DdConfig.Group group = adapter.getItem(position);
+            dialog.dismiss();
+            uiHandler.post(() -> openPlanMemberList(group));
+        });
+        dialog.show();
+    }
+
+    private class GroupAdapter extends BaseAdapter implements FilterAccessor {
+        private final List<DdConfig.Group> allGroups;
+        private List<DdConfig.Group> groups;
+        private String filterKeyword = "";
+
+        GroupAdapter(List<DdConfig.Group> groups) {
+            this.allGroups = groups;
+            this.groups = groups;
+        }
+
+        @Override
+        public void setFilter(String keyword) {
+            filterKeyword = keyword == null ? "" : keyword.trim();
+            if (filterKeyword.isEmpty()) {
+                groups = allGroups;
+            } else {
+                String kw = filterKeyword.toLowerCase();
+                List<DdConfig.Group> filtered = new ArrayList<>();
+                for (DdConfig.Group g : allGroups) {
+                    String n = g.name == null ? "" : g.name;
+                    if (n.toLowerCase().contains(kw)) {
+                        filtered.add(g);
+                    }
+                }
+                groups = filtered;
+            }
+            notifyDataSetChanged();
+        }
+
+        @Override
+        public int getFilteredCount() {
+            return groups.size();
+        }
+
+        @Override
+        public int getCount() {
+            return groups.size();
+        }
+
+        @Override
+        public DdConfig.Group getItem(int position) {
+            return groups.get(position);
+        }
+
+        @Override
+        public long getItemId(int position) {
+            return position;
+        }
+
+        @Override
+        public View getView(int position, View convertView, ViewGroup parent) {
+            return createCompactGroupRow(getItem(position));
+        }
+    }
+
+    /** 与“日浇水/总浇水”列表一致的群行: 28dp 群头像 + 14sp 群名。 */
+    private View createCompactGroupRow(DdConfig.Group group) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setMinimumHeight(dp(50));
+        row.setPadding(dp(12), dp(10), dp(12), dp(10));
+        ImageView avatar = new ImageView(this);
+        LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(dp(28), dp(28));
+        ap.setMarginEnd(dp(8));
+        avatar.setLayoutParams(ap);
+        avatar.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        DdAvatarLoader.loadGroup(avatar, group.cid, group.name);
+        row.addView(avatar);
+        TextView title = new TextView(this);
+        title.setText(group.name == null || group.name.isEmpty() ? group.cid : group.name);
+        title.setTextSize(14f);
+        title.setSingleLine(true);
+        row.addView(title);
+        return row;
+    }
+
+    private void showWaterRankDialog(DdConfig.Group group) {
+        requestGroupMembersIfNeeded(group.cid);
+        DdAvatarLoader.refreshUrls();
+        openWaterTotalMode = false;
+        MemberAdapter adapter = new MemberAdapter(group, buildWaterItems(group), true, false);
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(dp(16), dp(10), dp(16), dp(4));
+        ImageView avatar = new ImageView(this);
+        LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(dp(36), dp(36));
+        ap.setMarginEnd(dp(10));
+        avatar.setLayoutParams(ap);
+        avatar.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        DdAvatarLoader.loadGroup(avatar, group.cid, group.name);
+        header.addView(avatar);
+        LinearLayout headerTexts = new LinearLayout(this);
+        headerTexts.setOrientation(LinearLayout.VERTICAL);
+        headerTexts.setLayoutParams(new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView title = new TextView(this);
+        title.setText(group.name);
+        title.setTextSize(14f);
+        headerTexts.addView(title);
+        TextView status = new TextView(this);
+        status.setTextSize(11f);
+        headerTexts.addView(status);
+        header.addView(headerTexts);
+        content.addView(header);
+        ListView listView = new ListView(this);
+        listView.setAdapter(adapter);
+        listView.setFastScrollEnabled(true);
+        content.addView(listView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, listMaxHeight()));
+        // 昵称筛选行, 位于对话框“关闭”按钮上方
+        content.addView(buildFilterRow(adapter, listView));
+        openWaterCid = group.cid;
+        openWaterGroup = group;
+        openWaterAdapter = adapter;
+        openWaterStatus = status;
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("浇水 | 浇水日榜排行")
+                .setView(content)
+                .setPositiveButton(R.string.close, null)
+                .setNegativeButton("去看总榜", null)
+                .setNeutralButton("刷新", null)
+                .create();
+        dialog.setOnDismissListener(d -> {
+            openWaterCid = null;
+            openWaterGroup = null;
+            openWaterAdapter = null;
+            openWaterStatus = null;
+            openWaterTotalMode = false;
+            // 关闭排行榜后退回“查询浇水情况”群列表, 而不是直接回到设置页
+            if (!isFinishing() && !isDestroyed()) {
+                uiHandler.post(this::showWaterGroupDialog);
+            }
+        });
+        dialog.show();
+        // “去看总榜/日榜”与“刷新”并排, 点击后不关闭窗口
+        Button switchRank = dialog.getButton(DialogInterface.BUTTON_NEGATIVE);
+        switchRank.setOnClickListener(v -> {
+            openWaterTotalMode = !openWaterTotalMode;
+            switchRank.setText(openWaterTotalMode ? "去看日榜" : "去看总榜");
+            dialog.setTitle(openWaterTotalMode ? "浇水 | 浇水总榜排行" : "浇水 | 浇水日榜排行");
+            adapter.replace(buildWaterItems(group));
+            refreshWaterStatus();
+            status.setText("正在查询...");
+            notifyDingTalk(DdHostEntry.ACTION_QUERY_WATER_RANK, group.cid, openWaterTotalMode);
+        });
+        Button refreshRank = dialog.getButton(DialogInterface.BUTTON_NEUTRAL);
+        refreshRank.setOnClickListener(v -> {
+            status.setText("正在查询...");
+            notifyDingTalk(DdHostEntry.ACTION_QUERY_WATER_RANK, group.cid, openWaterTotalMode);
+        });
+        refreshWaterStatus();
+        notifyDingTalk(DdHostEntry.ACTION_QUERY_WATER_RANK, group.cid, openWaterTotalMode);
+    }
+
+    private void refreshWaterStatus() {
+        if (openWaterStatus == null || openWaterGroup == null) {
+            return;
+        }
+        String label = openWaterTotalMode ? "总榜" : "日榜";
+        JSONObject cached = openWaterTotalMode
+                ? DdGroupCache.loadWaterTotalRank(openWaterGroup.cid)
+                : DdGroupCache.loadWaterRank(openWaterGroup.cid);
+        long time = cached.optLong("time", 0L);
+        JSONArray list = cached.optJSONArray("list");
+        if (time <= 0L) {
+            openWaterStatus.setText("正在查询" + label + "...");
+            return;
+        }
+        String when = new java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault())
+                .format(new java.util.Date(time));
+        long remainEnergy = cached.optLong("remainEnergy", -1L);
+        String poolText = remainEnergy >= 0L ? "蓄水池剩余 " + remainEnergy + "g; " : "";
+        openWaterStatus.setText(poolText + label + "查询于 " + when + ", 上榜 "
+                + (list == null ? 0 : list.length()) + " 人");
+    }
+
+    /** 按榜单返回顺序排列; 未上榜成员补在最后(0g), 名字/头像用日榜响应覆盖。 */
+    private List<MemberItem> buildWaterItems(DdConfig.Group group) {
+        DdAvatarLoader.refreshUrls();
+        List<MemberItem> members = buildMemberItems(group);
+        Map<Long, MemberItem> byUid = new LinkedHashMap<>();
+        Map<String, MemberItem> byName = new LinkedHashMap<>();
+        for (MemberItem item : members) {
+            byUid.put(item.uid, item);
+            byName.put(item.name, item);
+        }
+        List<MemberItem> ordered = new ArrayList<>();
+        Set<Long> used = new HashSet<>();
+        JSONArray rank = (openWaterTotalMode
+                ? DdGroupCache.loadWaterTotalRank(group.cid)
+                : DdGroupCache.loadWaterRank(group.cid)).optJSONArray("list");
+        if (rank != null) {
+            for (int i = 0; i < rank.length(); i++) {
+                JSONObject entry = rank.optJSONObject(i);
+                if (entry == null) {
+                    continue;
+                }
+                long uid = longValue(entry, "userId", "uid", "openId", "senderUid");
+                String name = stringValue(entry, "displayName", "nick", "name", "userNick");
+                String avatar = stringValue(entry, "headerPicUrl", "avatarMediaId", "userIcon",
+                        "avatar", "icon");
+                int water = (int) longValue(entry, "totalEnergy", "personalTotalEnergy",
+                        "energy", "waterEnergy");
+                MemberItem item = uid > 0L ? byUid.get(uid) : null;
+                if (item == null && !name.isEmpty()) {
+                    item = byName.get(name);
+                }
+                if (item == null) {
+                    if (uid <= 0L) {
+                        continue;
+                    }
+                    item = new MemberItem(uid, name.isEmpty() ? "用户" + uid : name, avatar, 0);
+                    byUid.put(uid, item);
+                    byName.put(item.name, item);
+                }
+                item.water = Math.max(0, water);
+                if (item.mediaId.isEmpty() && !avatar.isEmpty()) {
+                    item.mediaId = avatar;
+                }
+                if (used.add(item.uid)) {
+                    ordered.add(item);
+                }
+            }
+        }
+        // 未上榜的群成员排在榜单之后
+        for (MemberItem item : members) {
+            if (used.add(item.uid)) {
+                ordered.add(item);
+            }
+        }
+        return ordered;
+    }
+
+    private long longValue(JSONObject json, String... names) {
+        for (String name : names) {
+            String value = json.optString(name, "");
+            if (!value.isEmpty()) {
+                try {
+                    return Long.parseLong(value);
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        return 0L;
+    }
+
+    private String stringValue(JSONObject json, String... names) {
+        for (String name : names) {
+            String value = json.optString(name, "");
+            if (!value.isEmpty() && !"null".equals(value)) {
+                return value;
+            }
+        }
+        return "";
+    }
+
+    private void refreshOpenWaterRank() {
+        if (openWaterAdapter != null && openWaterGroup != null) {
+            openWaterAdapter.replace(buildWaterItems(openWaterGroup));
+            refreshWaterStatus();
+        }
+    }
+
+    private void addGroupPicker(LinearLayout layout) {
+        groupListContainer = new LinearLayout(this);
+        groupListContainer.setOrientation(LinearLayout.VERTICAL);
+        layout.addView(groupListContainer);
+        buildGroupList();
+        // 进入页面即自动刷新, 不再提供手动按钮
+        notifyDingTalk(DdHostEntry.ACTION_QUERY_GROUPS);
+        uiHandler.postDelayed(this::buildGroupList, 2000);
+    }
+
+    /** 贴贴页直接列出群, 行高/左右留白与支付宝旧 UI 配置列表一致。 */
+    private void buildGroupList() {
+        buildGroupListInto(groupListContainer, this::openMemberList, emotionGroupFilter);
+    }
+
+    /** “TA贴”页的群列表, 点群进入成员列表(点成员看互贴详情)。 */
+    private void buildTaGroupList() {
+        buildGroupListInto(taGroupListContainer, this::openTaMemberList, taGroupFilter);
+    }
+
+    private interface GroupClickListener {
+        void onGroupClick(DdConfig.Group group);
+    }
+
+    private void buildGroupListInto(LinearLayout container, GroupClickListener onGroupClick,
+                                    String filter) {
+        if (container == null || isFinishing() || isDestroyed()) {
+            return;
+        }
+        DdAvatarLoader.refreshUrls();
+        container.removeAllViews();
+        Map<String, String> groups = mergedGroups();
+        if (groups.isEmpty()) {
+            TextView empty = new TextView(this);
+            empty.setText("暂无群数据, 正在向钉钉请求群列表...");
+            empty.setTextSize(13f);
+            empty.setPadding(dp(12), dp(12), dp(12), dp(12));
+            container.addView(empty);
+            return;
+        }
+        String keyword = filter == null ? "" : filter.trim().toLowerCase();
+        List<DdConfig.Group> matchedGroups = new ArrayList<>();
+        Map<DdConfig.Group, Integer> configuredMap = new LinkedHashMap<>();
+        for (Map.Entry<String, String> entry : groups.entrySet()) {
+            String cid = entry.getKey();
+            String name = entry.getValue().isEmpty() ? cid : entry.getValue();
+            if (!keyword.isEmpty() && !name.toLowerCase().contains(keyword)) {
+                continue;
+            }
+            DdConfig.Group group = ensureGroup(cid, name);
+            int configured = configuredCount(group);
+            if (configured > 0) {
+                group.enabled = true;
+            }
+            matchedGroups.add(group);
+            configuredMap.put(group, configured);
+        }
+        // 按已设置数降序排列, 已设置的群排在前面
+        Collections.sort(matchedGroups, (a, b) -> Integer.compare(
+                configuredMap.get(b), configuredMap.get(a)));
+        for (DdConfig.Group group : matchedGroups) {
+            int configured = configuredMap.get(group);
+            container.addView(createGroupRow(group, configured,
+                    v -> onGroupClick.onGroupClick(group)));
+        }
+        if (matchedGroups.isEmpty()) {
+            TextView empty = new TextView(this);
+            empty.setText("没有匹配的群");
+            empty.setTextSize(13f);
+            empty.setPadding(dp(12), dp(12), dp(12), dp(12));
+            container.addView(empty);
+        }
+    }
+
+    private View createGroupRow(DdConfig.Group group, int configured, View.OnClickListener listener) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setMinimumHeight(dp(50));
+        row.setPadding(dp(12), dp(12), dp(12), dp(12));
+        row.setBackground(selectableBackground());
+        ImageView avatar = new ImageView(this);
+        LinearLayout.LayoutParams avatarParams = new LinearLayout.LayoutParams(dp(40), dp(40));
+        avatarParams.setMarginEnd(dp(10));
+        avatar.setLayoutParams(avatarParams);
+        avatar.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        DdAvatarLoader.loadGroup(avatar, group.cid, group.name);
+        row.addView(avatar);
+        TextView title = new TextView(this);
+        title.setText(group.name == null || group.name.isEmpty() ? group.cid : group.name);
+        title.setTextSize(14f);
+        title.setSingleLine(false);
+        title.setMaxLines(2);
+        title.setEllipsize(null);
+        title.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        row.addView(title);
+        TextView count = new TextView(this);
+        count.setText("已设置数：" + configured);
+        count.setTextSize(12f);
+        count.setPadding(dp(12), 0, 0, 0);
+        if (configured < 0) {
+            count.setVisibility(View.GONE);
+        }
+        row.addView(count);
+        row.setOnClickListener(listener);
+        return row;
+    }
+
+    private int configuredCount(DdConfig.Group group) {
+        // target 存在即表示该成员已配置; count<=0 的旧数据仍按全局每日次数执行
+        return group.targets.size();
+    }
+
+    private void openMemberList(DdConfig.Group group) {
+        requestGroupMembersIfNeeded(group.cid);
+        MemberAdapter adapter = new MemberAdapter(group, buildSelfExcludedItems(group), false, false);
+        ListView listView = new ListView(this);
+        listView.setAdapter(adapter);
+        listView.setFastScrollEnabled(true);
+        // 三个控件一行等宽: [设置克数输入框][一键设置我给TA贴][一键设置TA给我贴]
+        final EditText taAllInput = new EditText(this);
+        taAllInput.setInputType(InputType.TYPE_CLASS_NUMBER);
+        taAllInput.setHint("设置克数");
+        Button taGiveBtn = new Button(this);
+        taGiveBtn.setText("一键设置我给TA贴");
+        styleAsLinkButton(taGiveBtn);
+        taGiveBtn.setOnClickListener(v -> {
+            final int target = parseAllInput(taAllInput);
+            final List<MemberItem> members = buildSelfExcludedItems(group);
+            new AlertDialog.Builder(this)
+                    .setTitle("一键设置所有成员我给TA贴")
+                    .setMessage("将对本群全部 " + members.size() + " 个成员的“我给TA贴”设为 "
+                            + target + "g, 是否确认?")
+                    .setPositiveButton("确定", (d, w) -> {
+                        for (MemberItem m : members) {
+                            setTargetEnergyKeepBe(group, m.uid, m.name, target);
+                        }
+                        group.enabled = configuredCount(group) > 0;
+                        saveQuietly(true);
+                        buildGroupList();
+                        refreshOpenMemberList();
+                        ToastUtil.show(this, group.name + " 已将 " + members.size()
+                                + " 人我给TA贴统一设为 " + target + "g");
+                    })
+                    .setNegativeButton("取消", null)
+                    .show();
+        });
+        Button taReceiveBtn = new Button(this);
+        taReceiveBtn.setText("一键设置TA给我贴");
+        styleAsLinkButton(taReceiveBtn);
+        taReceiveBtn.setOnClickListener(v -> {
+            final int target = parseAllInput(taAllInput);
+            final List<MemberItem> members = buildSelfExcludedItems(group);
+            new AlertDialog.Builder(this)
+                    .setTitle("一键设置所有成员TA给我贴")
+                    .setMessage("将对本群全部 " + members.size() + " 个成员的“TA给我贴”设为 "
+                            + target + "g, 是否确认?")
+                    .setPositiveButton("确定", (d, w) -> {
+                        for (MemberItem m : members) {
+                            setTargetBeEmotion(group, m.uid, m.name, target);
+                        }
+                        group.enabled = configuredCount(group) > 0;
+                        saveQuietly(true);
+                        buildGroupList();
+                        refreshOpenMemberList();
+                        ToastUtil.show(this, group.name + " 已将 " + members.size()
+                                + " 人TA给我贴统一设为 " + target + "g");
+                    })
+                    .setNegativeButton("取消", null)
+                    .show();
+        });
+        LinearLayout taHeader = new LinearLayout(this);
+        taHeader.setOrientation(LinearLayout.HORIZONTAL);
+        taHeader.setGravity(Gravity.CENTER_VERTICAL);
+        taHeader.setPadding(dp(12), dp(8), dp(12), dp(8));
+        LinearLayout.LayoutParams taCell1 = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        taCell1.setMargins(0, 0, dp(4), 0);
+        taHeader.addView(taAllInput, taCell1);
+        LinearLayout.LayoutParams taCell2 = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        taCell2.setMargins(0, 0, dp(4), 0);
+        taHeader.addView(taGiveBtn, taCell2);
+        taHeader.addView(taReceiveBtn, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        // 昵称模糊筛选行, 位于对话框“关闭”按钮上方
+        LinearLayout taContent = new LinearLayout(this);
+        taContent.setOrientation(LinearLayout.VERTICAL);
+        taContent.addView(taHeader, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        taContent.addView(listView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, listMaxHeight()));
+        taContent.addView(buildFilterRow(adapter, listView), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        openMemberCid = group.cid;
+        openMemberGroup = group;
+        openMemberAdapter = adapter;
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(group.name)
+                .setView(taContent)
+                .setPositiveButton(R.string.close, null)
+                .create();
+        dialog.setOnDismissListener(d -> {
+            openMemberCid = null;
+            openMemberGroup = null;
+            openMemberAdapter = null;
+            buildGroupList();
+        });
+        // 点成员直接配置“我给ta贴贴”的每日能量
+        listView.setOnItemClickListener((parent, view, position, id) -> {
+            MemberItem item = adapter.getItem(position);
+            showMemberCountDialog2(group, item.uid, item.name);
+        });
+        dialog.show();
+    }
+
+    /** “TA贴”页的成员列表: 右侧显示当天“所有给TA贴/TA给所有贴”, 点成员弹出互贴详情。 */
+    private void openTaMemberList(DdConfig.Group group) {
+        requestGroupMembersIfNeeded(group.cid);
+        MemberAdapter adapter = new MemberAdapter(group, buildTaMemberItems(group), false, false);
+        adapter.setTaTotalsMode(true);
+        ListView listView = new ListView(this);
+        listView.setAdapter(adapter);
+        listView.setFastScrollEnabled(true);
+        LinearLayout taContent = new LinearLayout(this);
+        taContent.setOrientation(LinearLayout.VERTICAL);
+        taContent.addView(listView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, listMaxHeight()));
+        // 昵称模糊筛选行, 位于对话框“关闭”按钮上方
+        taContent.addView(buildFilterRow(adapter, listView), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        openTaMemberCid = group.cid;
+        openTaMemberGroup = group;
+        openTaMemberAdapter = adapter;
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(group.name)
+                .setView(taContent)
+                .setPositiveButton(R.string.close, null)
+                .create();
+        dialog.setOnDismissListener(d -> {
+            openTaMemberCid = null;
+            openTaMemberGroup = null;
+            openTaMemberAdapter = null;
+            buildTaGroupList();
+        });
+        listView.setOnItemClickListener((parent, view, position, id) -> {
+            MemberItem item = adapter.getItem(position);
+            showTaPairDialog(group, item.uid, item.name);
+        });
+        dialog.show();
+    }
+
+    private void requestGroupMembersIfNeeded(String cid) {
+        Map<Long, String> members = DdGroupCache.loadMembers(cid);
+        boolean needMembers = needRefreshMembers(members);
+        // 头像只有群拼图里的 4 个时也要补一次, 用 queryDisplayName 拿全量头像
+        boolean needAvatars = DdGroupCache.loadAvatars(cid).size() < members.size()
+                && avatarRequestedGroups.add(cid);
+        if (needMembers || needAvatars) {
+            notifyDingTalk(DdHostEntry.ACTION_QUERY_MEMBERS, cid);
+        }
+    }
+
+    private List<MemberItem> buildMemberItems(DdConfig.Group group) {
+        Map<Long, String> members = new LinkedHashMap<>(DdGroupCache.loadMembers(group.cid));
+        // 小群或成员接口暂未返回时, 先用已有浇水榜补齐可选择的成员
+        appendWaterRankMembers(members, DdGroupCache.loadWaterRank(group.cid));
+        appendWaterRankMembers(members, DdGroupCache.loadWaterTotalRank(group.cid));
+        for (DdConfig.Target target : group.targets) {
+            if (!members.containsKey(target.uid) || members.get(target.uid) == null
+                    || members.get(target.uid).isEmpty()) {
+                members.put(target.uid, target.name == null ? "" : target.name);
+            }
+        }
+        Map<Long, String> avatars = DdGroupCache.loadAvatars(group.cid);
+        List<MemberItem> items = new ArrayList<>();
+        for (Map.Entry<Long, String> entry : members.entrySet()) {
+            long uid = entry.getKey();
+            String name = entry.getValue() == null || entry.getValue().isEmpty()
+                    ? "用户" + uid : entry.getValue();
+            MemberItem item = new MemberItem(uid, name, avatars.get(uid), targetEnergyOf(group, uid));
+            item.beEmotionTarget = beEmotionTargetOf(group, uid);
+            items.add(item);
+        }
+        return items;
+    }
+
+    private static void appendWaterRankMembers(Map<Long, String> members, JSONObject rank) {
+        JSONArray list = rank == null ? null : rank.optJSONArray("list");
+        if (list == null) {
+            return;
+        }
+        for (int i = 0; i < list.length(); i++) {
+            JSONObject item = list.optJSONObject(i);
+            if (item == null) {
+                continue;
+            }
+            long uid = item.optLong("userId", item.optLong("uid", 0L));
+            if (uid <= 0L) {
+                continue;
+            }
+            String name = item.optString("displayName", "");
+            if (name.isEmpty()) {
+                name = item.optString("nick", item.optString("name", ""));
+            }
+            if (!members.containsKey(uid) || members.get(uid) == null || members.get(uid).isEmpty()) {
+                members.put(uid, name);
+            }
+        }
+    }
+
+    /** “设贴”页成员列表: 排除当前登录账号本人, 避免出现自己贴自己。 */
+    private List<MemberItem> buildSelfExcludedItems(DdConfig.Group group) {
+        List<MemberItem> items = buildMemberItems(group);
+        long selfUid = 0L;
+        try {
+            selfUid = DdAccount.load().optLong("uid", 0L);
+        } catch (Throwable ignored) {
+        }
+        if (selfUid <= 0L) {
+            return items;
+        }
+        List<MemberItem> filtered = new ArrayList<>();
+        for (MemberItem item : items) {
+            if (item.uid != selfUid) {
+                filtered.add(item);
+            }
+        }
+        return filtered;
+    }
+
+    /** “TA贴”成员列表: 在 buildMemberItems 基础上回填当天贴出/被贴总量。 */
+    private List<MemberItem> buildTaMemberItems(DdConfig.Group group) {
+        Map<Long, int[]> totals = DdEmotionJournal.loadMemberTotals(group.cid,
+                config.perUserDailyLimit);
+        List<MemberItem> items = buildMemberItems(group);
+        // 统计以 emotion_messages + status 记录中的 UID 为准, 补齐当天已退群等不在成员缓存里的人
+        appendStatOnlyMembers(group, items, totals.keySet());
+        for (MemberItem item : items) {
+            int[] v = totals.get(item.uid);
+            item.totalGiven = v == null ? 0 : v[0];
+            item.totalReceived = v == null ? 0 : v[1];
+        }
+        return items;
+    }
+
+    /** 把统计记录中出现、但成员列表中还没有的 UID 补进来; 昵称/头像优先取缓存, 缺失用“用户+UID”。 */
+    private void appendStatOnlyMembers(DdConfig.Group group, List<MemberItem> items,
+                                       Set<Long> statUids) {
+        if (items == null || statUids == null || statUids.isEmpty()) {
+            return;
+        }
+        Set<Long> known = new HashSet<>();
+        for (MemberItem item : items) {
+            known.add(item.uid);
+        }
+        Map<Long, String> names = null;
+        Map<Long, String> avatars = null;
+        for (Long value : statUids) {
+            long uid = value == null ? 0L : value;
+            if (uid <= 0L || !known.add(uid)) {
+                continue;
+            }
+            if (names == null) {
+                names = DdGroupCache.loadMembers(group.cid);
+                avatars = DdGroupCache.loadAvatars(group.cid);
+            }
+            String name = names.get(uid);
+            if (name == null || name.isEmpty()) {
+                name = "用户" + uid;
+            }
+            items.add(new MemberItem(uid, name, avatars.get(uid), 0));
+        }
+    }
+
+    private void refreshOpenMemberList() {
+        if (openMemberAdapter != null && openMemberGroup != null) {
+            DdAvatarLoader.refreshUrls();
+            openMemberAdapter.replace(buildSelfExcludedItems(openMemberGroup));
+        }
+    }
+
+    private void refreshOpenTaMemberList() {
+        if (openTaMemberAdapter != null && openTaMemberGroup != null) {
+            DdAvatarLoader.refreshUrls();
+            openTaMemberAdapter.replace(buildTaMemberItems(openTaMemberGroup));
+        }
+    }
+
+    /** “被贴”成员列表: 在 buildMemberItems 基础上回填当天已被贴总量与配置的应被贴目标。 */
+    private List<MemberItem> buildBeMemberItems(DdConfig.Group group) {
+        Map<Long, int[]> totals = DdEmotionJournal.loadMemberTotals(group.cid,
+                config.perUserDailyLimit);
+        List<MemberItem> items = buildMemberItems(group);
+        for (MemberItem item : items) {
+            int[] v = totals.get(item.uid);
+            item.totalReceived = v == null ? 0 : v[1];
+            item.beEmotionTarget = beEmotionTargetOf(group, item.uid);
+        }
+        return items;
+    }
+
+    private void refreshOpenBeMemberList() {
+        if (openBeMemberAdapter != null && openBeMemberGroup != null) {
+            DdAvatarLoader.refreshUrls();
+            openBeMemberAdapter.replace(buildBeMemberItems(openBeMemberGroup));
+        }
+    }
+
+    /** “设置计划浇水”成员列表: 回填每人计划克数与当天该成员浇出总量。 */
+    private List<MemberItem> buildPlanMemberItems(DdConfig.Group group) {
+        DdAvatarLoader.refreshUrls();
+        List<MemberItem> items = buildMemberItems(group);
+        Map<Long, Integer> actual = new LinkedHashMap<>();
+        JSONArray rank = DdGroupCache.loadWaterRank(group.cid).optJSONArray("list");
+        if (rank != null) {
+            for (int i = 0; i < rank.length(); i++) {
+                JSONObject entry = rank.optJSONObject(i);
+                if (entry == null) {
+                    continue;
+                }
+                long uid = entry.optLong("userId", entry.optLong("uid", 0L));
+                if (uid <= 0L) {
+                    continue;
+                }
+                actual.put(uid, Math.max(0, (int) longValue(entry, "totalEnergy",
+                        "personalTotalEnergy", "energy", "waterEnergy")));
+            }
+        }
+        for (MemberItem item : items) {
+            item.plannedWater = plannedWaterOf(group, item.uid);
+            Integer a = actual.get(item.uid);
+            item.water = a == null ? 0 : a;
+        }
+        return items;
+    }
+
+    private void refreshOpenPlanMemberList() {
+        if (openPlanAdapter != null && openPlanGroup != null) {
+            DdAvatarLoader.refreshUrls();
+            openPlanAdapter.replace(buildPlanMemberItems(openPlanGroup));
+            refreshPlanSummary();
+        }
+    }
+
+    /** “设置计划浇水”成员列表: 右侧只显示设置数, 顶部一个输入框+一键设置; 头部汇总缺水。 */
+    private void openPlanMemberList(DdConfig.Group group) {
+        requestGroupMembersIfNeeded(group.cid);
+        MemberAdapter adapter = new MemberAdapter(group, buildPlanMemberItems(group), false, false);
+        adapter.setPlanMode(true);
+        ListView listView = new ListView(this);
+        listView.setAdapter(adapter);
+        listView.setFastScrollEnabled(true);
+
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(dp(12), dp(8), dp(12), dp(4));
+        final EditText planAllInput = new EditText(this);
+        planAllInput.setInputType(InputType.TYPE_CLASS_NUMBER);
+        planAllInput.setHint("设置克数");
+        Button planSetAllBtn = new Button(this);
+        planSetAllBtn.setText("一键设置");
+        styleAsLinkButton(planSetAllBtn);
+        planSetAllBtn.setOnClickListener(v -> {
+            final int target = parseAllInput(planAllInput);
+            final List<MemberItem> members = buildMemberItems(group);
+            new AlertDialog.Builder(this)
+                    .setTitle("一键设置所有成员计划浇水")
+                    .setMessage("将对本群全部 " + members.size() + " 个成员的“计划浇水”设为 "
+                            + target + "g, 是否确认?")
+                    .setPositiveButton("确定", (d, w) -> {
+                        for (MemberItem m : members) {
+                            setPlannedWater(group, m.uid, m.name, target);
+                        }
+                        group.enabled = configuredCount(group) > 0;
+                        saveQuietly(true);
+                        refreshOpenPlanMemberList();
+                        ToastUtil.show(this, group.name + " 已将 " + members.size()
+                                + " 人计划浇水统一设为 " + target + "g");
+                    })
+                    .setNegativeButton("取消", null)
+                    .show();
+        });
+        LinearLayout.LayoutParams inLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        inLp.setMargins(0, 0, dp(4), 0);
+        header.addView(planAllInput, inLp);
+        header.addView(planSetAllBtn, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        content.addView(header);
+
+        final TextView summary = new TextView(this);
+        summary.setTextSize(12f);
+        summary.setPadding(dp(12), 0, dp(12), dp(4));
+        content.addView(summary);
+
+        content.addView(listView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, listMaxHeight()));
+        content.addView(buildFilterRow(adapter, listView), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        openPlanCid = group.cid;
+        openPlanGroup = group;
+        openPlanAdapter = adapter;
+        openPlanStatus = summary;
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(group.name + " 计划浇水")
+                .setView(content)
+                .setPositiveButton(R.string.close, null)
+                .create();
+        dialog.setOnDismissListener(d -> {
+            openPlanCid = null;
+            openPlanGroup = null;
+            openPlanAdapter = null;
+            openPlanStatus = null;
+        });
+        listView.setOnItemClickListener((parent, view, position, id) -> {
+            MemberItem item = adapter.getItem(position);
+            showPlanWaterDialog(group, item.uid, item.name);
+        });
+        refreshPlanSummary();
+        dialog.show();
+    }
+
+    /** 头部汇总: 计划合计、当天已浇、缺水。 */
+    private void refreshPlanSummary() {
+        if (openPlanStatus == null) {
+            return;
+        }
+        int planned = 0;
+        int actual = 0;
+        if (openPlanAdapter != null) {
+            for (int i = 0; i < openPlanAdapter.getCount(); i++) {
+                MemberItem item = openPlanAdapter.getItem(i);
+                planned += item.plannedWater;
+                actual += item.water;
+            }
+        }
+        int shortfall = Math.max(0, planned - actual);
+        openPlanStatus.setText("计划合计 " + planned + "g; 当天已浇 " + actual
+                + "g; 缺水 " + shortfall + "g");
+    }
+
+    /** 单成员设置计划浇水。 */
+    private void showPlanWaterDialog(DdConfig.Group group, long uid, String name) {
+        EditText input = new EditText(this);
+        input.setInputType(InputType.TYPE_CLASS_NUMBER);
+        input.setHint("设置数(克)");
+        input.setText(String.valueOf(plannedWaterOf(group, uid)));
+        new AlertDialog.Builder(this)
+                .setTitle(name + " 计划浇水")
+                .setMessage("0 表示不设置; 填该成员每日计划浇水克数, 用于统计缺水(计划-当天已浇)")
+                .setView(input)
+                .setPositiveButton("确定", (dialog, which) -> {
+                    int value = 0;
+                    try {
+                        value = Integer.parseInt(input.getText().toString().trim());
+                    } catch (Throwable ignored) {
+                    }
+                    final int planned = Math.max(0, value);
+                    setPlannedWater(group, uid, name, planned);
+                    group.enabled = configuredCount(group) > 0;
+                    saveQuietly(true);
+                    refreshOpenPlanMemberList();
+                    ToastUtil.show(this, name + " 计划浇水已设为 " + planned + "g");
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void openBeMemberList(DdConfig.Group group) {
+        requestGroupMembersIfNeeded(group.cid);
+        MemberAdapter adapter = new MemberAdapter(group, buildBeMemberItems(group), false, false);
+        adapter.setBeEmotionMode(true);
+        ListView listView = new ListView(this);
+        listView.setAdapter(adapter);
+        listView.setFastScrollEnabled(true);
+        // 设置克数 + 两个一键设置按钮(TA应贴别人总数 / 别人应贴TA总数)
+        final EditText beAllInput = new EditText(this);
+        beAllInput.setInputType(InputType.TYPE_CLASS_NUMBER);
+        beAllInput.setHint("设置克数");
+        Button setSelfBtn = new Button(this);
+        setSelfBtn.setText("一键设置TA应贴别人总数");
+        setSelfBtn.setOnClickListener(v -> {
+            int value = 0;
+            try {
+                value = Integer.parseInt(beAllInput.getText().toString().trim());
+            } catch (Throwable ignored) {
+            }
+            final int target = Math.max(0, value);
+            final List<MemberItem> members = buildMemberItems(group);
+            new AlertDialog.Builder(this)
+                    .setTitle("一键设置TA应贴别人总数")
+                    .setMessage("将对本群全部 " + members.size() + " 个成员的“TA应贴别人总数”设为 "
+                            + target + "g, 是否确认?")
+                    .setPositiveButton("确定", (d, w) -> {
+                        for (MemberItem m : members) {
+                            setTargetEnergyKeepBe(group, m.uid, m.name, target);
+                        }
+                        group.enabled = configuredCount(group) > 0;
+                        saveQuietly(true);
+                        buildBeGroupList();
+                        refreshOpenBeMemberList();
+                        ToastUtil.show(this, group.name + " 已将 " + members.size()
+                                + " 人TA应贴别人总数统一设为 " + target + "g");
+                    })
+                    .setNegativeButton("取消", null)
+                    .show();
+        });
+        Button setOtherBtn = new Button(this);
+        setOtherBtn.setText("一键设置别人应贴TA总数");
+        setOtherBtn.setOnClickListener(v -> {
+            int value = 0;
+            try {
+                value = Integer.parseInt(beAllInput.getText().toString().trim());
+            } catch (Throwable ignored) {
+            }
+            final int target = Math.max(0, value);
+            final List<MemberItem> members = buildMemberItems(group);
+            new AlertDialog.Builder(this)
+                    .setTitle("一键设置别人应贴TA总数")
+                    .setMessage("将对本群全部 " + members.size() + " 个成员的“别人应贴TA总数”设为 "
+                            + target + "g, 是否确认?")
+                    .setPositiveButton("确定", (d, w) -> {
+                        for (MemberItem m : members) {
+                            setTargetBeEmotion(group, m.uid, m.name, target);
+                        }
+                        group.enabled = configuredCount(group) > 0;
+                        saveQuietly(true);
+                        buildBeGroupList();
+                        refreshOpenBeMemberList();
+                        ToastUtil.show(this, group.name + " 已将 " + members.size()
+                                + " 人别人应贴TA总数统一设为 " + target + "g");
+                    })
+                    .setNegativeButton("取消", null)
+                    .show();
+        });
+        styleAsLinkButton(setSelfBtn);
+        styleAsLinkButton(setOtherBtn);
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(dp(12), dp(8), dp(12), dp(4));
+        LinearLayout.LayoutParams cell1 = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        cell1.setMargins(0, 0, dp(4), 0);
+        header.addView(beAllInput, cell1);
+        LinearLayout.LayoutParams cell2 = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        cell2.setMargins(0, 0, dp(4), 0);
+        header.addView(setSelfBtn, cell2);
+        header.addView(setOtherBtn, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.addView(header, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        content.addView(listView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, listMaxHeight()));
+        // 昵称模糊筛选行, 位于对话框“关闭”按钮上方
+        content.addView(buildFilterRow(adapter, listView), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        openBeMemberCid = group.cid;
+        openBeMemberGroup = group;
+        openBeMemberAdapter = adapter;
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(group.name)
+                .setView(content)
+                .setPositiveButton(R.string.close, null)
+                .create();
+        dialog.setOnDismissListener(d -> {
+            openBeMemberCid = null;
+            openBeMemberGroup = null;
+            openBeMemberAdapter = null;
+            buildBeGroupList();
+        });
+        listView.setOnItemClickListener((parent, view, position, id) -> {
+            MemberItem item = adapter.getItem(position);
+            showBeEmotionCountDialog(group, item.uid, item.name);
+        });
+        listView.setOnItemLongClickListener((parent, view, position, id) -> {
+            MemberItem item = adapter.getItem(position);
+            showBeEmotionCountDialog(group, item.uid, item.name);
+            return true;
+        });
+        dialog.show();
+    }
+
+    private void refreshOpenPairList() {
+        if (openPairAdapter != null && openPairGroup != null) {
+            DdAvatarLoader.refreshUrls();
+            openPairAdapter.replace(buildPairItems(openPairGroup, openPairPivotUid));
+        }
+    }
+
+    /** 列表筛选能力, 供通用筛选行使用。 */
+    private interface FilterAccessor {
+        void setFilter(String keyword);
+
+        int getFilteredCount();
+    }
+
+    /** 群名筛选关键字的写入回调。 */
+    private interface GroupFilterSetter {
+        void set(String keyword);
+    }
+
+    /** 构建“筛选按钮 + 群名模糊输入框”行, 放在选项卡文字描述下方、群列表上方。 */
+    private View buildGroupFilterRow(String initial, GroupFilterSetter setter, Runnable rebuild) {
+        return buildGroupFilterRow(initial, setter, rebuild, null);
+    }
+
+    private View buildGroupFilterRow(String initial, GroupFilterSetter setter, Runnable rebuild,
+                                     EditText[] inputHolder) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(12), dp(8), dp(12), dp(4));
+        Button filterBtn = new Button(this);
+        filterBtn.setText("筛选");
+        styleAsLinkButton(filterBtn);
+        EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setHint("搜索");
+        input.setText(initial == null ? "" : initial);
+        if (inputHolder != null) {
+            inputHolder[0] = input;
+        }
+        // 与贴情筛选框/盲贴输入框统一使用同一套下划线样式
+        input.setBackgroundTintList(editTextUnderlineTint());
+        filterBtn.setOnClickListener(v -> {
+            setter.set(input.getText().toString());
+            rebuild.run();
+        });
+        input.addTextChangedListener(new android.text.TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+                setter.set(s == null ? "" : s.toString());
+                rebuild.run();
+            }
+
+            @Override
+            public void afterTextChanged(android.text.Editable s) {
+            }
+        });
+        input.setGravity(Gravity.CENTER);
+        input.setTextSize(14f);
+        filterBtn.setTextSize(14f);
+        LinearLayout.LayoutParams inputLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        inputLp.setMargins(0, 0, dp(4), 0);
+        row.addView(input, inputLp);
+        row.addView(filterBtn, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        return row;
+    }
+
+    /** 构建“昵称筛选 + 上一个/下一个”行, 放在对话框“关闭”按钮上方; 输入实时过滤, 上/下在过滤结果中定位。 */
+    private View buildFilterRow(FilterAccessor accessor, ListView listView) {
+        final int[] cursor = {0};
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(12), dp(8), dp(12), dp(8));
+        EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setHint("搜索");
+        input.setGravity(Gravity.CENTER);
+        // 与群筛选搜索框/盲贴输入框统一使用同一套下划线样式
+        input.setBackgroundTintList(editTextUnderlineTint());
+        input.addTextChangedListener(new android.text.TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+                accessor.setFilter(s == null ? "" : s.toString());
+                cursor[0] = 0;
+            }
+
+            @Override
+            public void afterTextChanged(android.text.Editable s) {
+            }
+        });
+        input.setTextSize(14f);
+        LinearLayout.LayoutParams inputLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        inputLp.setMargins(0, 0, dp(4), 0);
+        row.addView(input, inputLp);
+        Button prevBtn = new Button(this);
+        prevBtn.setText("向上翻");
+        styleAsLinkButton(prevBtn);
+        prevBtn.setTextSize(14f);
+        prevBtn.setOnClickListener(v -> scrollToFilteredMatch(accessor, listView, -1, cursor));
+        LinearLayout.LayoutParams prevLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        prevLp.setMargins(0, 0, dp(4), 0);
+        row.addView(prevBtn, prevLp);
+        Button nextBtn = new Button(this);
+        nextBtn.setText("向下翻");
+        styleAsLinkButton(nextBtn);
+        nextBtn.setTextSize(14f);
+        nextBtn.setOnClickListener(v -> scrollToFilteredMatch(accessor, listView, 1, cursor));
+        row.addView(nextBtn, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        return row;
+    }
+
+    /** 在筛选结果中循环定位到上/下一项并滚动到可见位置。 */
+    private void scrollToFilteredMatch(FilterAccessor accessor, ListView listView, int step, int[] cursor) {
+        int count = accessor.getFilteredCount();
+        if (count <= 0) {
+            return;
+        }
+        int pos = (cursor[0] + step) % count;
+        if (pos < 0) {
+            pos += count;
+        }
+        cursor[0] = pos;
+        listView.smoothScrollToPosition(pos);
+        listView.setSelection(pos);
+    }
+
+    /** 选中成员 pivot 后, 列出其与群内其他成员的当天互贴详情。 */
+    private void showTaPairDialog(DdConfig.Group group, long pivotUid, String pivotName) {
+        requestGroupMembersIfNeeded(group.cid);
+        DdAvatarLoader.refreshUrls();
+        List<MemberItem> items = buildPairItems(group, pivotUid);
+        if (items.isEmpty()) {
+            ToastUtil.show(this, "该群暂无其他成员");
+            return;
+        }
+        MemberAdapter adapter = new MemberAdapter(group, items, false, true);
+        openPairCid = group.cid;
+        openPairPivotUid = pivotUid;
+        openPairGroup = group;
+        openPairAdapter = adapter;
+        ListView listView = new ListView(this);
+        listView.setAdapter(adapter);
+        listView.setFastScrollEnabled(true);
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        TextView header = new TextView(this);
+        String taName = (pivotName == null || pivotName.isEmpty()) ? "用户" + pivotUid : pivotName;
+        header.setText("TA：" + taName + "  与群内其他人的互贴详情(当天)");
+        header.setTextSize(13f);
+        header.setPadding(dp(16), dp(10), dp(16), dp(6));
+        content.addView(header);
+        content.addView(listView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, listMaxHeight()));
+        // 昵称模糊筛选行, 位于对话框“关闭”按钮上方
+        content.addView(buildFilterRow(adapter, listView));
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(group.name)
+                .setView(content)
+                .setPositiveButton(R.string.close, null)
+                .create();
+        dialog.setOnDismissListener(d -> {
+            openPairCid = null;
+            openPairPivotUid = 0L;
+            openPairGroup = null;
+            openPairAdapter = null;
+        });
+        dialog.show();
+    }
+
+    private List<MemberItem> buildPairItems(DdConfig.Group group, long pivotUid) {
+        Map<Long, int[]> pair = DdEmotionJournal.loadPairEmotions(group.cid, pivotUid,
+                config.perUserDailyLimit);
+        List<MemberItem> members = buildMemberItems(group);
+        List<MemberItem> result = new ArrayList<>();
+        for (MemberItem member : members) {
+            if (member.uid == pivotUid) {
+                continue;
+            }
+            MemberItem item = new MemberItem(member.uid, member.name, member.mediaId, member.energy);
+            result.add(item);
+        }
+        // 互贴详情同样以统计记录为准, 补上当天已退群等不在成员缓存里的对方
+        appendStatOnlyMembers(group, result, pair.keySet());
+        for (MemberItem item : result) {
+            int[] value = pair.get(item.uid);
+            item.pairGiven = value == null ? 0 : value[0];
+            item.pairReceived = value == null ? 0 : value[1];
+        }
+        return result;
+    }
+
+    /**
+     * 缓存为空, 或存在任意未解析昵称, 都重新向钉钉查询一次。
+     * 旧缓存可能只有自己一条有名字, 不能因为存在个别非空昵称就跳过刷新。
+     */
+    private boolean needRefreshMembers(Map<Long, String> members) {
+        if (members.isEmpty()) {
+            return true;
+        }
+        for (String name : members.values()) {
+            if (name == null || name.isEmpty()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void showMemberCountDialog(DdConfig.Group group, long uid, String name,
+                                       Runnable... after) {
+        EditText input = new EditText(this);
+        input.setInputType(InputType.TYPE_CLASS_NUMBER);
+        input.setText(String.valueOf(targetEnergyOf(group, uid)));
+        new AlertDialog.Builder(this)
+                .setTitle(name + " 每日贴TA能量")
+                .setMessage("0 表示不贴; 填每天要贴出的总能量(克), 按 99/66/10/5/3/1 档位累计")
+                .setView(input)
+                .setPositiveButton("确定", (dialog, which) -> {
+                    int energy = 0;
+                    try {
+                        energy = Integer.parseInt(input.getText().toString().trim());
+                    } catch (Throwable ignored) {
+                    }
+                    int value = Math.max(0, energy);
+                    setTargetEnergy(group, uid, name, value);
+                    group.enabled = configuredCount(group) > 0;
+                    saveQuietly(true);
+                    buildGroupList();
+                    refreshOpenMemberList();
+                    if (after != null) {
+                        for (Runnable callback : after) {
+                            if (callback != null) {
+                                callback.run();
+                            }
+                        }
+                    }
+                    ToastUtil.show(this, name + " 已设置 " + value + "g/天");
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    /** “设贴”页单成员设置: 同时设置“我给TA贴”与“TA给我贴”, 两输入框一行等宽。 */
+    private void showMemberCountDialog2(DdConfig.Group group, long uid, String name) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.HORIZONTAL);
+        box.setGravity(Gravity.CENTER_VERTICAL);
+        box.setPadding(dp(16), dp(8), dp(16), dp(8));
+        EditText giveInput = new EditText(this);
+        giveInput.setInputType(InputType.TYPE_CLASS_NUMBER);
+        giveInput.setHint("我给TA贴");
+        giveInput.setText(String.valueOf(targetEnergyOf(group, uid)));
+        EditText receiveInput = new EditText(this);
+        receiveInput.setInputType(InputType.TYPE_CLASS_NUMBER);
+        receiveInput.setHint("TA给我贴");
+        receiveInput.setText(String.valueOf(beEmotionTargetOf(group, uid)));
+        LinearLayout.LayoutParams giveLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        giveLp.setMargins(0, 0, dp(6), 0);
+        box.addView(giveInput, giveLp);
+        box.addView(receiveInput, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        new AlertDialog.Builder(this)
+                .setTitle(name + " 互贴")
+                .setMessage("左边设置“我给TA贴”(按 99/66/10/5/3/1 档位累计, 0 表示不贴); "
+                        + "右边设置“TA给我贴”(填目标能量克, 0 表示不设置)")
+                .setView(box)
+                .setPositiveButton("确定", (dialog, which) -> {
+                    int give = 0;
+                    int receive = 0;
+                    try {
+                        give = Integer.parseInt(giveInput.getText().toString().trim());
+                    } catch (Throwable ignored) {
+                    }
+                    try {
+                        receive = Integer.parseInt(receiveInput.getText().toString().trim());
+                    } catch (Throwable ignored) {
+                    }
+                    final int giveValue = Math.max(0, give);
+                    final int receiveValue = Math.max(0, receive);
+                    setTargetEnergyKeepBe(group, uid, name, giveValue);
+                    setTargetBeEmotion(group, uid, name, receiveValue);
+                    group.enabled = configuredCount(group) > 0;
+                    saveQuietly(true);
+                    buildGroupList();
+                    refreshOpenMemberList();
+                    ToastUtil.show(this, name + " 已设置 我给TA贴 " + giveValue
+                            + "g / TA给我贴 " + receiveValue + "g");
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void showBeEmotionCountDialog(DdConfig.Group group, long uid, String name) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.HORIZONTAL);
+        box.setGravity(Gravity.CENTER_VERTICAL);
+        box.setPadding(dp(16), dp(8), dp(16), dp(8));
+        EditText selfInput = new EditText(this);
+        selfInput.setInputType(InputType.TYPE_CLASS_NUMBER);
+        selfInput.setHint("TA应贴别人总数");
+        selfInput.setText(String.valueOf(targetEnergyOf(group, uid)));
+        EditText otherInput = new EditText(this);
+        otherInput.setInputType(InputType.TYPE_CLASS_NUMBER);
+        otherInput.setHint("别人应贴TA总数");
+        otherInput.setText(String.valueOf(beEmotionTargetOf(group, uid)));
+        LinearLayout.LayoutParams selfLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        selfLp.setMargins(0, 0, dp(6), 0);
+        box.addView(selfInput, selfLp);
+        box.addView(otherInput, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        new AlertDialog.Builder(this)
+                .setTitle(name + " 应贴设置")
+                .setMessage("左边设置“TA应贴别人总数”, 右边设置“别人应贴TA总数”, 均填目标能量(克); 0 表示不设置")
+                .setView(box)
+                .setPositiveButton("确定", (dialog, which) -> {
+                    int self = 0;
+                    int other = 0;
+                    try {
+                        self = Integer.parseInt(selfInput.getText().toString().trim());
+                    } catch (Throwable ignored) {
+                    }
+                    try {
+                        other = Integer.parseInt(otherInput.getText().toString().trim());
+                    } catch (Throwable ignored) {
+                    }
+                    final int selfValue = Math.max(0, self);
+                    final int otherValue = Math.max(0, other);
+                    setTargetEnergyKeepBe(group, uid, name, selfValue);
+                    setTargetBeEmotion(group, uid, name, otherValue);
+                    group.enabled = configuredCount(group) > 0;
+                    saveQuietly(true);
+                    buildBeGroupList();
+                    refreshOpenBeMemberList();
+                    ToastUtil.show(this, name + " 已设置 TA应贴别人总数 " + selfValue
+                            + "g / 别人应贴TA总数 " + otherValue + "g");
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private static class MemberItem {
+        final long uid;
+        final String name;
+        String mediaId;
+        final int energy;
+        int water;
+        /** 互贴详情模式: pivot(选中成员) 给该成员的能量 */
+        int pairGiven;
+        /** 互贴详情模式: 该成员给 pivot(选中成员) 的能量 */
+        int pairReceived;
+        /** TA贴成员列表: 该成员贴给所有人的能量(uid->all) */
+        int totalGiven;
+        /** TA贴成员列表: 所有人贴给该成员的能量(all->uid) */
+        int totalReceived;
+        /** 被贴成员列表: 配置的“应被贴”目标能量(克), 0=未设置 */
+        int beEmotionTarget;
+        /** 计划浇水: 每日计划浇水克数 */
+        int plannedWater;
+
+        MemberItem(long uid, String name, String mediaId, int energy) {
+            this.uid = uid;
+            this.name = name;
+            this.mediaId = mediaId == null ? "" : mediaId;
+            this.energy = energy;
+        }
+    }
+
+    /** 钉钉独立成员列表控件; waterMode 时右侧显示当日克数, 否则显示贴贴能量。 */
+    private class MemberAdapter extends BaseAdapter implements FilterAccessor {
+        private final DdConfig.Group group;
+        private final boolean waterMode;
+        private final boolean pairMode;
+        /** TA贴成员列表: 右侧显示该成员贴出/被贴总量, 而非默认的“我给TA贴/TA给我贴”。 */
+        private boolean taTotalsMode;
+        /** 被贴成员列表: 右侧显示“应被贴/已被贴”。 */
+        private boolean beEmotionMode;
+        /** 计划浇水成员列表: 右侧只显示“设置数”。 */
+        private boolean planMode;
+        /** 完整成员列表(未筛选) */
+        private List<MemberItem> allItems;
+        /** 当前展示列表(按昵称筛选后) */
+        private List<MemberItem> items;
+        /** 昵称模糊筛选关键字, 空串表示不筛选 */
+        private String filterKeyword = "";
+
+        MemberAdapter(DdConfig.Group group, List<MemberItem> items, boolean waterMode,
+                      boolean pairMode) {
+            this.group = group;
+            this.allItems = items;
+            this.items = items;
+            this.waterMode = waterMode;
+            this.pairMode = pairMode;
+            sortItems();
+        }
+
+        void setTaTotalsMode(boolean v) {
+            this.taTotalsMode = v;
+            sortItems();
+            notifyDataSetChanged();
+        }
+
+        void setBeEmotionMode(boolean v) {
+            this.beEmotionMode = v;
+            sortItems();
+            notifyDataSetChanged();
+        }
+
+        void setPlanMode(boolean v) {
+            this.planMode = v;
+            sortItems();
+            notifyDataSetChanged();
+        }
+
+        void replace(List<MemberItem> value) {
+            allItems = value;
+            applyFilter();
+        }
+
+        /** 按昵称模糊筛选(不区分大小写), 空串恢复全部。 */
+        @Override
+        public void setFilter(String keyword) {
+            filterKeyword = keyword == null ? "" : keyword.trim();
+            applyFilter();
+        }
+
+        @Override
+        public int getFilteredCount() {
+            return getCount();
+        }
+
+        private void applyFilter() {
+            if (allItems == null) {
+                items = new ArrayList<>();
+            } else if (filterKeyword.isEmpty()) {
+                items = allItems;
+            } else {
+                String kw = filterKeyword.toLowerCase();
+                List<MemberItem> filtered = new ArrayList<>();
+                for (MemberItem it : allItems) {
+                    if (it.name != null && it.name.toLowerCase().contains(kw)) {
+                        filtered.add(it);
+                    }
+                }
+                items = filtered;
+            }
+            sortItems();
+            notifyDataSetChanged();
+        }
+
+        /**
+         * 按右侧上面一行数值降序排列, 相同时再按右侧下面一行数值降序。
+         * 设贴: 我给TA贴 / TA给我贴; 贴情: 所有给TA贴 / TA给所有贴;
+         * 应贴: TA应贴别人总数 / 别人应贴TA总数; 互贴详情: TA给这个人贴 / 这个人给TA贴。
+         */
+        private void sortItems() {
+            if (items == null || items.size() < 2) {
+                return;
+            }
+            Collections.sort(items, (a, b) -> {
+                int primary = Integer.compare(sortPrimary(b), sortPrimary(a));
+                if (primary != 0) {
+                    return primary;
+                }
+                return Integer.compare(sortSecondary(b), sortSecondary(a));
+            });
+        }
+
+        private int sortPrimary(MemberItem it) {
+            if (waterMode) {
+                return it.water;
+            }
+            if (pairMode) {
+                return it.pairGiven;
+            }
+            if (taTotalsMode) {
+                return it.totalReceived;
+            }
+            if (planMode) {
+                return it.plannedWater;
+            }
+            return it.energy;
+        }
+
+        private int sortSecondary(MemberItem it) {
+            if (waterMode) {
+                return 0;
+            }
+            if (pairMode) {
+                return it.pairReceived;
+            }
+            if (taTotalsMode) {
+                return it.totalGiven;
+            }
+            if (beEmotionMode) {
+                return it.beEmotionTarget;
+            }
+            if (planMode) {
+                return 0;
+            }
+            return it.beEmotionTarget;
+        }
+
+        @Override
+        public int getCount() {
+            return items == null ? 0 : items.size();
+        }
+
+        @Override
+        public MemberItem getItem(int position) {
+            return items.get(position);
+        }
+
+        @Override
+        public long getItemId(int position) {
+            return getItem(position).uid;
+        }
+
+        @Override
+        public View getView(int position, View convertView, ViewGroup parent) {
+            LinearLayout row;
+            ImageView avatar;
+            TextView name;
+            TextView id;
+            TextView line1;
+            TextView line2;
+            if (convertView == null) {
+                row = new LinearLayout(DdSettingsActivity.this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setMinimumHeight(dp(50));
+                row.setPadding(dp(12), dp(10), dp(12), dp(10));
+                row.setLayoutParams(new AbsListView.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT));
+                avatar = new ImageView(DdSettingsActivity.this);
+                LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(dp(40), dp(40));
+                ap.setMarginEnd(dp(10));
+                avatar.setLayoutParams(ap);
+                avatar.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                row.addView(avatar);
+                LinearLayout texts = new LinearLayout(DdSettingsActivity.this);
+                texts.setOrientation(LinearLayout.VERTICAL);
+                texts.setLayoutParams(new LinearLayout.LayoutParams(0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                name = new TextView(DdSettingsActivity.this);
+                name.setTextSize(13f);
+                name.setSingleLine(true);
+                name.setEllipsize(TextUtils.TruncateAt.END);
+                texts.addView(name);
+                id = new TextView(DdSettingsActivity.this);
+                id.setTextSize(11f);
+                texts.addView(id);
+                row.addView(texts);
+                LinearLayout values = new LinearLayout(DdSettingsActivity.this);
+                values.setOrientation(LinearLayout.VERTICAL);
+                values.setGravity(Gravity.END);
+                values.setMinimumWidth(dp(76));
+                LinearLayout.LayoutParams valuesParams = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+                valuesParams.gravity = Gravity.END | Gravity.CENTER_VERTICAL;
+                values.setLayoutParams(valuesParams);
+                line1 = new TextView(DdSettingsActivity.this);
+                line1.setTextSize(12f);
+                line1.setGravity(Gravity.END);
+                values.addView(line1);
+                line2 = new TextView(DdSettingsActivity.this);
+                line2.setTextSize(12f);
+                line2.setGravity(Gravity.END);
+                values.addView(line2);
+                row.addView(values);
+                row.setTag(new Object[]{avatar, name, id, line1, line2});
+            } else {
+                row = (LinearLayout) convertView;
+                Object[] views = (Object[]) row.getTag();
+                avatar = (ImageView) views[0];
+                name = (TextView) views[1];
+                id = (TextView) views[2];
+                line1 = (TextView) views[3];
+                line2 = (TextView) views[4];
+            }
+            MemberItem item = getItem(position);
+            name.setText(item.name);
+            id.setText("ID：" + item.uid);
+            if (waterMode) {
+                line1.setText(item.water + "g");
+                line2.setVisibility(View.GONE);
+            } else if (pairMode) {
+                line1.setText("TA给这个人贴：" + item.pairGiven + "g");
+                line2.setVisibility(View.VISIBLE);
+                line2.setText("这个人给TA贴：" + item.pairReceived + "g");
+            } else if (taTotalsMode) {
+                line1.setText("所有给TA贴：" + item.totalReceived + "g");
+                line2.setVisibility(View.VISIBLE);
+                line2.setText("TA给所有贴：" + item.totalGiven + "g");
+            } else if (beEmotionMode) {
+                line1.setText("TA应贴别人总数：" + item.energy + "g");
+                line2.setVisibility(View.VISIBLE);
+                line2.setText("别人应贴TA总数：" + item.beEmotionTarget + "g");
+            } else if (planMode) {
+                line1.setText("设置数：" + item.plannedWater + "g");
+                line2.setVisibility(View.GONE);
+            } else {
+                line1.setText("我给TA贴：" + item.energy + "g");
+                line2.setVisibility(View.VISIBLE);
+                line2.setText("TA给我贴：" + item.beEmotionTarget + "g");
+            }
+            DdAvatarLoader.loadMember(avatar, item.mediaId, item.name);
+            return row;
+        }
+    }
+
+    private int dp(int value) {
+        return (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value,
+                getResources().getDisplayMetrics());
+    }
+
+    /** 弹窗列表的受控高度: 让列表下方的筛选行始终可见, 不被列表撑出可视区。 */
+    private int listMaxHeight() {
+        int screenH = getResources().getDisplayMetrics().heightPixels;
+        int h = (int) (screenH * 0.5f);
+        int min = dp(220);
+        int max = dp(460);
+        if (h < min) {
+            h = min;
+        }
+        if (h > max) {
+            h = max;
+        }
+        return h;
+    }
+
+    /** 把按钮样式成“蓝色纯文字”: 去掉背景/边框, 只留蓝色文字, 融入背景。 */
+    private void styleAsLinkButton(Button btn) {
+        btn.setBackground(null);
+        btn.setTextColor(android.graphics.Color.parseColor("#1A73E8"));
+        btn.setTextSize(13f);
+        btn.setAllCaps(false);
+        btn.setMinWidth(0);
+        btn.setMinimumWidth(0);
+        btn.setMinHeight(0);
+        btn.setMinimumHeight(0);
+        btn.setPadding(dp(4), dp(6), dp(4), dp(6));
+    }
+
+    /** 读取一键设置输入框的克数, 非法或负数按 0 处理。 */
+    private int parseAllInput(EditText input) {
+        int value = 0;
+        try {
+            value = Integer.parseInt(input.getText().toString().trim());
+        } catch (Throwable ignored) {
+        }
+        return Math.max(0, value);
+    }
+
+    private Drawable selectableBackground() {
+        TypedValue value = new TypedValue();
+        getTheme().resolveAttribute(android.R.attr.selectableItemBackground, value, true);
+        return ContextCompat.getDrawable(this, value.resourceId);
+    }
+
+    private void setTargetEnergy(DdConfig.Group group, long uid, String name, int energy) {
+        DdConfig.Target existing = null;
+        for (DdConfig.Target target : group.targets) {
+            if (target.uid == uid) {
+                existing = target;
+                break;
+            }
+        }
+        if (energy <= 0) {
+            if (existing != null) {
+                existing.energy = 0;
+                if (existing.beEmotionEnergy <= 0 && existing.plannedWater <= 0) {
+                    group.targets.remove(existing);
+                }
+            }
+            return;
+        }
+        if (existing == null) {
+            existing = new DdConfig.Target(uid, name);
+            group.targets.add(existing);
+        }
+        existing.energy = energy;
+        if (name != null && !name.isEmpty()) {
+            existing.name = name;
+        }
+    }
+
+    private int targetEnergyOf(DdConfig.Group group, long uid) {
+        for (DdConfig.Target target : group.targets) {
+            if (target.uid == uid) {
+                return target.energy;
+            }
+        }
+        return 0;
+    }
+
+    private void setTargetBeEmotion(DdConfig.Group group, long uid, String name, int energy) {
+        DdConfig.Target existing = null;
+        for (DdConfig.Target target : group.targets) {
+            if (target.uid == uid) {
+                existing = target;
+                break;
+            }
+        }
+        if (energy <= 0) {
+            // 注意: 同一 Target 还承载“我给TA贴”(energy) 配置, 这里只清零被贴目标;
+            // 仅当整条配置已无任何目标时才删除, 避免误删“我给TA贴”配置
+            if (existing != null) {
+                existing.beEmotionEnergy = 0;
+                if (existing.energy <= 0 && existing.plannedWater <= 0) {
+                    group.targets.remove(existing);
+                }
+            }
+            return;
+        }
+        if (existing == null) {
+            existing = new DdConfig.Target(uid, name);
+            group.targets.add(existing);
+        }
+        existing.beEmotionEnergy = energy;
+        if (name != null && !name.isEmpty()) {
+            existing.name = name;
+        }
+    }
+
+    /** 设置“TA应贴别人总数”(energy), 0 时只清零并保留“别人应贴TA总数”, 两者都为 0 才删除整条。 */
+    private void setTargetEnergyKeepBe(DdConfig.Group group, long uid, String name, int energy) {
+        DdConfig.Target existing = null;
+        for (DdConfig.Target target : group.targets) {
+            if (target.uid == uid) {
+                existing = target;
+                break;
+            }
+        }
+        if (energy <= 0) {
+            if (existing != null) {
+                existing.energy = 0;
+                if (existing.beEmotionEnergy <= 0 && existing.plannedWater <= 0) {
+                    group.targets.remove(existing);
+                }
+            }
+            return;
+        }
+        if (existing == null) {
+            existing = new DdConfig.Target(uid, name);
+            group.targets.add(existing);
+        }
+        existing.energy = energy;
+        if (name != null && !name.isEmpty()) {
+            existing.name = name;
+        }
+    }
+
+    private int beEmotionTargetOf(DdConfig.Group group, long uid) {
+        for (DdConfig.Target target : group.targets) {
+            if (target.uid == uid) {
+                return target.beEmotionEnergy;
+            }
+        }
+        return 0;
+    }
+
+    private int plannedWaterOf(DdConfig.Group group, long uid) {
+        for (DdConfig.Target target : group.targets) {
+            if (target.uid == uid) {
+                return target.plannedWater;
+            }
+        }
+        return 0;
+    }
+
+    /** 设置“计划浇水”(plannedWater), 0 时只清零; 三个字段都为 0 才删除整条。 */
+    private void setPlannedWater(DdConfig.Group group, long uid, String name, int value) {
+        DdConfig.Target existing = null;
+        for (DdConfig.Target target : group.targets) {
+            if (target.uid == uid) {
+                existing = target;
+                break;
+            }
+        }
+        if (value <= 0) {
+            if (existing != null) {
+                existing.plannedWater = 0;
+                if (existing.energy <= 0 && existing.beEmotionEnergy <= 0) {
+                    group.targets.remove(existing);
+                }
+            }
+            return;
+        }
+        if (existing == null) {
+            existing = new DdConfig.Target(uid, name);
+            group.targets.add(existing);
+        }
+        existing.plannedWater = value;
+        if (name != null && !name.isEmpty()) {
+            existing.name = name;
+        }
+    }
+
+    private DdConfig.Group ensureGroup(String cid, String name) {
+        for (DdConfig.Group group : config.groups) {
+            if (cid.equals(group.cid)) {
+                if ((group.name == null || group.name.isEmpty()) && name != null) {
+                    group.name = name;
+                }
+                return group;
+            }
+        }
+        DdConfig.Group group = new DdConfig.Group();
+        group.cid = cid;
+        group.name = name == null ? cid : name;
+        group.enabled = true;
+        config.groups.add(group);
+        return group;
+    }
+
+    private Map<String, String> mergedGroups() {
+        Map<String, String> groups = new LinkedHashMap<>(DdGroupCache.loadGroups());
+        for (DdConfig.Group group : config.groups) {
+            if (group.cid == null || group.cid.isEmpty()) {
+                continue;
+            }
+            if (!groups.containsKey(group.cid) || groups.get(group.cid).isEmpty()) {
+                groups.put(group.cid, group.name == null ? "" : group.name);
+            }
+        }
+        return groups;
+    }
+
+    private View buildBasicTab() {
+        LinearLayout layout = newContent();
+        for (String code : DdConfigV2.BASIC_FIELD_CODES) {
+            View view = DdConfigV2.INSTANCE.get(code).getView(this);
+            if (view != null) {
+                layout.addView(view);
+            }
+        }
+        switchSectionContainer = newContent();
+        layout.addView(switchSectionContainer);
+        refreshAccountSwitchSection();
+        // 所有设置最后、说明文字之前: 钉钉账号与实名支付宝账号的关联配置
+        layout.addView(buildAccountMappingSection());
+        // 说明文字统一放到选项卡最后
+        TextView logHint = new TextView(this);
+        logHint.setTextSize(12f);
+        logHint.setPadding(0, 12, 0, 0);
+        logHint.setText("抓包: 开启后在钉钉里手动操作(进入群聊、查看群成员、打开贴TA/合种页面等), "
+                + "会记录 LWP 请求/响应、Wukong IM 调用/返回和 Callback 回调。\n"
+                + "运行: 记录 hook 账号/群成员/LWP 请求响应等执行过程; 关闭后不再写入运行日志。");
+        layout.addView(logHint);
+        TextView hint = new TextView(this);
+        hint.setText("需要钉钉进程存活才会按时执行; 执行间隔=上一轮结束后等待的分钟数, "
+                + "定时执行=固定时间点(HH/HHmm/HHmmss, 逗号分隔, -1 关闭), 落在执行间隔内会提前执行; "
+                + "修改配置后会自动通知钉钉进程重新加载。");
+        hint.setTextSize(12f);
+        hint.setPadding(0, 12, 0, 0);
+        layout.addView(hint);
+        return layout;
+    }
+
+    /** “提醒”选项卡: 每日群消息与各类提醒开关、文案。 */
+    private View buildRemindTab() {
+        LinearLayout layout = newContent();
+        for (String code : DdConfigV2.REMIND_FIELD_CODES) {
+            View view = DdConfigV2.INSTANCE.get(code).getView(this);
+            if (view != null) {
+                layout.addView(view);
+            }
+        }
+        remindWaterGroupField = new SelectModelField("remindWaterGroups", "浇水 | 提醒群列表",
+                config.remindWaterGroups, this::cooperateGroupList);
+        layout.addView(remindWaterGroupField.getView(this));
+        // 所有设置最后、说明文字之前: 分群配置每日群发消息
+        layout.addView(buildDailyMessageSection());
+        TextView hint = new TextView(this);
+        hint.setTextSize(12f);
+        hint.setPadding(0, 12, 0, 0);
+        hint.setText("说明: 消息发送间隔对所有文本/@消息生效; 提醒间隔仅在“不同提醒最多提醒次数”大于1时生效。\n"
+                + "消息未被贴提醒使用“每天扫描消息条数”和当天消息; "
+                + "浇水提醒使用“设置计划浇水情况”和当天日榜对比; "
+                + "应贴提醒按“别人应贴TA总数 ÷ 除自己外的成员数”计算平均值。\n"
+                + "所有提醒沿用上方“群成员提醒方式”(逐一/统一)，并各自受对应“时间范围”限制；"
+                + "每日群发消息仅在勾选群的“发送时间范围”内、且当天还没发过消息时按内容顺序发送。");
+        layout.addView(hint);
+        return layout;
+    }
+
+    /** “提醒”选项卡: 分群配置每日群发消息(勾选群 + 时间范围 + 消息内容)。 */
+    private View buildDailyMessageSection() {
+        LinearLayout section = newContent();
+        TextView desc = new TextView(this);
+        desc.setText("每日群发消息: 勾选群后，在设置的时间范围内，如果当天还没发过消息，"
+                + "就按下面设置的内容一行一条顺序发送，最多10条，仅为发送内容非正则表达式；已发过消息则不再发送。");
+        desc.setTextSize(13f);
+        desc.setPadding(0, 12, 0, 8);
+        section.addView(desc);
+        section.addView(buildGroupFilterRow(dailyMsgGroupFilter,
+                s -> { dailyMsgGroupFilter = s; }, this::buildDailyMsgGroupList));
+        dailyMsgGroupListContainer = new LinearLayout(this);
+        dailyMsgGroupListContainer.setOrientation(LinearLayout.VERTICAL);
+        section.addView(dailyMsgGroupListContainer);
+        buildDailyMsgGroupList();
+        // 进入页面即自动刷新群列表
+        notifyDingTalk(DdHostEntry.ACTION_QUERY_GROUPS);
+        uiHandler.postDelayed(this::buildDailyMsgGroupList, 2000);
+        return section;
+    }
+
+    private void buildDailyMsgGroupList() {
+        if (dailyMsgGroupListContainer == null || isFinishing() || isDestroyed()) {
+            return;
+        }
+        // 正在编辑某个群的参数时不重建列表, 避免输入焦点和光标丢失
+        View focus = dailyMsgGroupListContainer.findFocus();
+        if (focus instanceof EditText && focus.isShown()) {
+            return;
+        }
+        DdAvatarLoader.refreshUrls();
+        dailyMsgGroupListContainer.removeAllViews();
+        Map<String, String> groups = mergedGroups();
+        if (groups.isEmpty()) {
+            TextView empty = new TextView(this);
+            empty.setText("暂无群数据, 正在向钉钉请求群列表...");
+            empty.setTextSize(13f);
+            empty.setPadding(dp(12), dp(12), dp(12), dp(12));
+            dailyMsgGroupListContainer.addView(empty);
+            return;
+        }
+        String keyword = dailyMsgGroupFilter == null ? "" : dailyMsgGroupFilter.trim().toLowerCase();
+        List<DdConfig.Group> visibleGroups = new ArrayList<>();
+        for (Map.Entry<String, String> entry : groups.entrySet()) {
+            String cid = entry.getKey();
+            String name = entry.getValue().isEmpty() ? cid : entry.getValue();
+            if (!keyword.isEmpty() && !name.toLowerCase().contains(keyword)) {
+                continue;
+            }
+            visibleGroups.add(ensureGroup(cid, name));
+        }
+        // 已勾选优先, 勾选状态相同按已设置的消息条数降序, 最后按群名稳定排序
+        Collections.sort(visibleGroups, (left, right) -> {
+            int checked = Boolean.compare(right.dailyMessageEnabled, left.dailyMessageEnabled);
+            if (checked != 0) {
+                return checked;
+            }
+            int count = Integer.compare(dailyMsgLinesOf(right).size(), dailyMsgLinesOf(left).size());
+            if (count != 0) {
+                return count;
+            }
+            String leftName = left.name == null ? left.cid : left.name;
+            String rightName = right.name == null ? right.cid : right.name;
+            return leftName.compareToIgnoreCase(rightName);
+        });
+        int matched = visibleGroups.size();
+        for (DdConfig.Group group : visibleGroups) {
+            dailyMsgGroupListContainer.addView(createDailyMsgGroupBlock(group));
+        }
+        if (matched == 0) {
+            TextView empty = new TextView(this);
+            empty.setText("没有匹配的群");
+            empty.setTextSize(13f);
+            empty.setPadding(dp(12), dp(12), dp(12), dp(12));
+            dailyMsgGroupListContainer.addView(empty);
+        }
+    }
+
+    /** 群每日消息块: 勾选框 + 群头像/名称 + 消息数, 下方为时间范围(4)与发送消息内容(6)。 */
+    private View createDailyMsgGroupBlock(DdConfig.Group group) {
+        LinearLayout block = new LinearLayout(this);
+        block.setOrientation(LinearLayout.VERTICAL);
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setMinimumHeight(dp(50));
+        row.setPadding(dp(12), dp(12), dp(12), dp(12));
+        CheckBox check = new CheckBox(this);
+        check.setChecked(group.dailyMessageEnabled);
+        LinearLayout.LayoutParams checkParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        checkParams.setMarginEnd(dp(6));
+        row.addView(check, checkParams);
+        ImageView avatar = new ImageView(this);
+        LinearLayout.LayoutParams avatarParams = new LinearLayout.LayoutParams(dp(40), dp(40));
+        avatarParams.setMarginEnd(dp(10));
+        avatar.setLayoutParams(avatarParams);
+        avatar.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        DdAvatarLoader.loadGroup(avatar, group.cid, group.name);
+        row.addView(avatar);
+        TextView title = new TextView(this);
+        title.setText(group.name == null || group.name.isEmpty() ? group.cid : group.name);
+        title.setTextSize(14f);
+        title.setSingleLine(false);
+        title.setMaxLines(2);
+        title.setEllipsize(null);
+        title.setLayoutParams(new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        row.addView(title);
+        TextView countView = new TextView(this);
+        countView.setTextSize(12f);
+        countView.setTextColor(0xFF757575);
+        countView.setPadding(dp(6), 0, 0, 0);
+        row.addView(countView);
+        block.addView(row);
+
+        LinearLayout inputRow = new LinearLayout(this);
+        inputRow.setOrientation(LinearLayout.HORIZONTAL);
+        inputRow.setGravity(Gravity.CENTER_VERTICAL);
+        inputRow.setPadding(dp(8), 0, dp(8), dp(8));
+        if (group.dailyMessageTimeRange == null || group.dailyMessageTimeRange.trim().isEmpty()) {
+            group.dailyMessageTimeRange = "01:00-12:00";
+        }
+        EditText timeInput = addBlindInput(inputRow, group.dailyMessageTimeRange,
+                "时间开始-时间结束", InputType.TYPE_CLASS_TEXT, 4f);
+        bindBlindInput(timeInput, value -> group.dailyMessageTimeRange = value);
+        Button msgBtn = new Button(this);
+        msgBtn.setText("发送消息内容");
+        msgBtn.setAllCaps(false);
+        msgBtn.setTextSize(13f);
+        msgBtn.setTextColor(ContextCompat.getColor(this, R.color.button));
+        msgBtn.setBackground(ContextCompat.getDrawable(this, R.drawable.button));
+        msgBtn.setMinHeight(0);
+        msgBtn.setMinimumHeight(0);
+        msgBtn.setPadding(dp(8), dp(6), dp(8), dp(6));
+        LinearLayout.LayoutParams msgParams = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 6f);
+        msgParams.setMargins(dp(4), 0, dp(4), 0);
+        inputRow.addView(msgBtn, msgParams);
+        block.addView(inputRow);
+
+        View divider = new View(this);
+        divider.setBackgroundColor(0xFFBDBDBD);
+        block.addView(divider, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
+
+        updateDailyMsgCount(countView, group);
+        setDailyMsgControlsEnabled(timeInput, msgBtn, group.dailyMessageEnabled);
+        check.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            group.dailyMessageEnabled = isChecked;
+            setDailyMsgControlsEnabled(timeInput, msgBtn, isChecked);
+            // 勾选状态变化后按“勾选优先”重新排序
+            if (dailyMsgGroupListContainer != null) {
+                dailyMsgGroupListContainer.post(this::buildDailyMsgGroupList);
+            }
+        });
+        msgBtn.setOnClickListener(v -> showDailyMessagesDialog(group, countView));
+        return block;
+    }
+
+    private void setDailyMsgControlsEnabled(EditText timeInput, Button msgBtn, boolean enabled) {
+        timeInput.setEnabled(enabled);
+        msgBtn.setEnabled(enabled);
+        timeInput.setAlpha(enabled ? 1f : 0.5f);
+        msgBtn.setAlpha(enabled ? 1f : 0.5f);
+    }
+
+    private void updateDailyMsgCount(TextView countView, DdConfig.Group group) {
+        int count = dailyMsgLinesOf(group).size();
+        countView.setText(count > 0 ? "消息数：" + count : "");
+    }
+
+    /** 读取群每日消息, 去空行, 最多10行。 */
+    private List<String> dailyMsgLinesOf(DdConfig.Group group) {
+        List<String> lines = new ArrayList<>();
+        if (group == null || group.dailyMessages == null) {
+            return lines;
+        }
+        for (String raw : group.dailyMessages.split("\\r?\\n")) {
+            String line = raw == null ? "" : raw.trim();
+            if (line.isEmpty()) {
+                continue;
+            }
+            lines.add(line);
+            if (lines.size() >= 10) {
+                break;
+            }
+        }
+        return lines;
+    }
+
+    /** 点开按行输入群每日消息, 最多10条。 */
+    private void showDailyMessagesDialog(DdConfig.Group group, TextView countView) {
+        EditText editText = new EditText(this);
+        editText.setSingleLine(false);
+        editText.setMinLines(5);
+        editText.setMaxLines(10);
+        editText.setGravity(Gravity.TOP | Gravity.START);
+        editText.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        String current = group.dailyMessages == null ? "" : group.dailyMessages.trim();
+        // 未配置过内容时, 输入框默认给出两行示例: 第一行 1, 第二行 2
+        editText.setText(current.isEmpty() ? "1\n2" : group.dailyMessages);
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("发送消息内容(一行一条, 最多10条)")
+                .setView(editText)
+                .setPositiveButton(R.string.ok, null)
+                .setNegativeButton(R.string.cancel, null)
+                .create();
+        dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+                .setOnClickListener(v -> {
+                    String text = editText.getText() == null ? "" : editText.getText().toString();
+                    group.dailyMessages = MultilineStringModelField.normalize(text);
+                    updateDailyMsgCount(countView, group);
+                    dialog.dismiss();
+                    // 消息条数变化后按“设置数降序”重新排序
+                    if (dailyMsgGroupListContainer != null) {
+                        dailyMsgGroupListContainer.post(this::buildDailyMsgGroupList);
+                    }
+                }));
+        dialog.show();
+    }
+
+    private View buildRecordsTab() {
+        return buildLogTab("记录(贴浇/观察/失败)", false);
+    }
+
+    private View buildRuntimeTab() {
+        return buildLogTab(null, true);
+    }
+
+    private View buildLogTab(String title, boolean runtime) {
+        LinearLayout layout = newContent();
+        if (title != null) {
+            addTitle(layout, title);
+        }
+        TextView path = new TextView(this);
+        path.setTextSize(11f);
+        layout.addView(path);
+        TextView body = new TextView(this);
+        body.setTextSize(11f);
+        body.setTypeface(Typeface.MONOSPACE);
+        body.setTextIsSelectable(true);
+        layout.addView(body);
+        Button refresh = new Button(this);
+        refresh.setText("刷新");
+        layout.addView(refresh);
+
+        File file = currentLogFile(runtime);
+        path.setText(file.getAbsolutePath());
+        body.setText(readTail(file, 300));
+        refresh.setOnClickListener(v -> {
+            File latest = currentLogFile(runtime);
+            path.setText(latest.getAbsolutePath());
+            body.setText(readTail(latest, 300));
+        });
+        return layout;
+    }
+
+    private File currentLogFile(boolean runtime) {
+        return runtime ? DdRuntime.getLogFile() : DdRecord.getLogFile();
+    }
+
+    /**
+     * 抓包页: 开关即时保存并通知钉钉进程, 下方展示独立抓包日志。
+     */
+    private View buildCaptureTab() {
+        LinearLayout layout = newContent();
+        TextView path = new TextView(this);
+        path.setTextSize(11f);
+        layout.addView(path);
+        TextView body = new TextView(this);
+        body.setTextSize(11f);
+        body.setTypeface(Typeface.MONOSPACE);
+        body.setTextIsSelectable(true);
+        layout.addView(body);
+
+        LinearLayout buttons = new LinearLayout(this);
+        buttons.setOrientation(LinearLayout.HORIZONTAL);
+        Button refresh = new Button(this);
+        refresh.setText("刷新");
+        buttons.addView(refresh);
+        Button clear = new Button(this);
+        clear.setText("清空");
+        buttons.addView(clear);
+        layout.addView(buttons);
+
+        Runnable reload = () -> {
+            File file = DdCapture.getLogFile();
+            path.setText(file.getAbsolutePath());
+            body.setText(readTail(file, 300));
+        };
+        reload.run();
+        refresh.setOnClickListener(v -> reload.run());
+        clear.setOnClickListener(v -> {
+            DdCapture.clear();
+            reload.run();
+            ToastUtil.show(this, "抓包记录已清空");
+        });
+        return layout;
+    }
+
+    private String readTail(File file, int maxLines) {
+        String text;
+        try {
+            text = FileUtil.readFromFile(file);
+        } catch (Throwable t) {
+            text = null;
+        }
+        if (text == null || text.isEmpty()) {
+            return "(暂无记录)";
+        }
+        String[] lines = text.split("\n");
+        int start = Math.max(0, lines.length - maxLines);
+        StringBuilder builder = new StringBuilder();
+        for (int i = start; i < lines.length; i++) {
+            builder.append(lines[i]).append('\n');
+        }
+        return builder.toString();
+    }
+
+    private void collectConfig() {
+        // 设置页编辑的是字段内部副本, 保存前先回填到运行时配置
+        if (waterListField != null) {
+            config.cooperateWaterList.clear();
+            config.cooperateWaterList.putAll(waterListField.getValue());
+        }
+        if (waterTotalListField != null) {
+            config.cooperateWaterTotalLimitList.clear();
+            config.cooperateWaterTotalLimitList.putAll(waterTotalListField.getValue());
+        }
+        // 浇水列表里的群必须进入执行列表, 否则执行器遍历不到会静默不浇
+        Map<String, String> knownGroups = mergedGroups();
+        for (Map.Entry<String, Integer> entry : config.cooperateWaterList.entrySet()) {
+            Integer grams = entry.getValue();
+            if (entry.getKey() == null || entry.getKey().isEmpty() || grams == null || grams <= 0) {
+                continue;
+            }
+            String name = knownGroups.get(entry.getKey());
+            DdConfig.Group group = ensureGroup(entry.getKey(),
+                    name == null || name.isEmpty() ? entry.getKey() : name);
+            group.enabled = true;
+        }
+        // 浇水提醒群也从已选列表中补建群记录, 保证执行器能遍历到
+        for (String cid : config.remindWaterGroups) {
+            if (cid == null || cid.isEmpty()) {
+                continue;
+            }
+            String name = knownGroups.get(cid);
+            DdConfig.Group group = ensureGroup(cid,
+                    name == null || name.isEmpty() ? cid : name);
+            group.enabled = true;
+        }
+        // 群与水量列表在设置页直接修改, 保存前同步回配置对象
+        DdConfigV2.INSTANCE.setGroups(new ArrayList<>(config.groups));
+        DdConfigV2.INSTANCE.setCooperateWaterList(new LinkedHashMap<>(config.cooperateWaterList));
+        DdConfigV2.INSTANCE.setCooperateWaterTotalLimitList(
+                new LinkedHashMap<>(config.cooperateWaterTotalLimitList));
+        DdConfigV2.INSTANCE.setRemindWaterGroups(new LinkedHashSet<>(config.remindWaterGroups));
+
+        // 记录保存时钉钉当前账号, 供钉钉进程执行前校验
+        JSONObject account = DdAccount.load();
+        long accountUid = account.optLong("uid", 0L);
+        String accountUserId = account.optString("userId", "");
+        if (accountUid > 0L || !accountUserId.isEmpty()) {
+            DdConfigV2.INSTANCE.setAccountUid(accountUid);
+            DdConfigV2.INSTANCE.setAccountUserId(accountUserId);
+            DdConfigV2.INSTANCE.setAccountCorpId(account.optString("corpId", ""));
+        }
+    }
+
+    /** 收集后的配置是否与上次保存的快照不同 */
+    private boolean isModified() {
+        collectConfig();
+        String current = JsonUtil.toFormatJsonString(DdConfigV2.INSTANCE);
+        return savedConfigJson == null || !savedConfigJson.equals(current);
+    }
+
+    private void saveQuietly() {
+        saveQuietly(false);
+    }
+
+    /** 静默保存; run 为 true 时保存后立即通知钉钉执行一轮。 */
+    private void saveQuietly(boolean run) {
+        try {
+            if (!isModified()) {
+                return;
+            }
+            String current = JsonUtil.toFormatJsonString(DdConfigV2.INSTANCE);
+            if (DdConfigV2.INSTANCE.save(userId)) {
+                savedConfigJson = current;
+                notifyDingTalk(ACTION_RELOAD);
+                if (run) {
+                    notifyDingTalk(ACTION_RUN);
+                }
+            }
+        } catch (Throwable t) {
+            Log.printStackTrace(t);
+        }
+    }
+
+    /** 有改动才保存; 保存成功后立即通知钉钉执行一轮任务。 */
+    private boolean save() {
+        try {
+            if (!isModified()) {
+                return false;
+            }
+            String current = JsonUtil.toFormatJsonString(DdConfigV2.INSTANCE);
+            if (DdConfigV2.INSTANCE.save(userId)) {
+                savedConfigJson = current;
+                ToastUtil.show(this, "保存成功！");
+                notifyDingTalk(ACTION_RELOAD);
+                notifyDingTalk(ACTION_RUN);
+                return true;
+            }
+            ToastUtil.show(this, "保存失败！");
+        } catch (Throwable t) {
+            Log.printStackTrace(t);
+            ToastUtil.show(this, "保存失败！");
+        }
+        return false;
+    }
+
+    private void notifyDingTalk(String action) {
+        notifyDingTalk(action, null);
+    }
+
+    private void notifyDingTalk(String action, String cid) {
+        try {
+            Intent intent = new Intent(action);
+            intent.setPackage(DINGTALK_PACKAGE);
+            if (cid != null) {
+                intent.putExtra(DdHostEntry.EXTRA_CID, cid);
+            }
+            sendBroadcast(intent);
+        } catch (Throwable t) {
+            Log.printStackTrace(t);
+        }
+    }
+
+    private void notifyDingTalk(String action, String cid, boolean totalRank) {
+        try {
+            Intent intent = new Intent(action);
+            intent.setPackage(DINGTALK_PACKAGE);
+            if (cid != null) {
+                intent.putExtra(DdHostEntry.EXTRA_CID, cid);
+            }
+            intent.putExtra(DdHostEntry.EXTRA_RANK_TOTAL, totalRank);
+            sendBroadcast(intent);
+        } catch (Throwable t) {
+            Log.printStackTrace(t);
+        }
+    }
+
+    @Override
+    public void onBackPressed() {
+        save();
+        super.onBackPressed();
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        // 返回键路径已经在 onBackPressed 里保存并执行过; 切后台同样保存并立即执行
+        if (isFinishing()) {
+            return;
+        }
+        saveQuietly(true);
+    }
+
+    /** 成员昵称 RPC 完成时间不定, 由钉钉进程写缓存后广播触发重绘。 */
+    private void registerMembersUpdatedReceiver() {
+        if (membersUpdatedReceiver != null) {
+            return;
+        }
+        membersUpdatedReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                if (intent == null || intent.getAction() == null) {
+                    return;
+                }
+                String cid = intent.getStringExtra(DdHostEntry.EXTRA_CID);
+                if (DdHostEntry.ACTION_WATER_RANK_UPDATED.equals(intent.getAction())) {
+                    boolean total = intent.getBooleanExtra(DdHostEntry.EXTRA_RANK_TOTAL, false);
+                    if ((cid == null || cid.equals(openWaterCid)) && total == openWaterTotalMode) {
+                        refreshOpenWaterRank();
+                    }
+                    // 计划浇水页的“当天已浇/缺水”依赖日榜
+                    if (!total && (cid == null || cid.equals(openPlanCid))) {
+                        refreshOpenPlanMemberList();
+                    }
+                    return;
+                }
+                if (DdHostEntry.ACTION_SWITCH_ACCOUNTS_UPDATED.equals(intent.getAction())) {
+                    refreshAccountSwitchSection();
+                    return;
+                }
+                if (!DdHostEntry.ACTION_MEMBERS_UPDATED.equals(intent.getAction())) {
+                    return;
+                }
+                buildGroupList();
+                buildTaGroupList();
+                buildBeGroupList();
+                buildBlindGroupList();
+                if (cid == null || cid.equals(openMemberCid)) {
+                    refreshOpenMemberList();
+                }
+                if (cid == null || cid.equals(openTaMemberCid)) {
+                    refreshOpenTaMemberList();
+                }
+                if (cid == null || cid.equals(openBeMemberCid)) {
+                    refreshOpenBeMemberList();
+                }
+                if (cid == null || cid.equals(openPlanCid)) {
+                    refreshOpenPlanMemberList();
+                }
+                if (cid == null || cid.equals(openPairCid)) {
+                    refreshOpenPairList();
+                }
+                if (cid == null || cid.equals(openWaterCid)) {
+                    refreshOpenWaterRank();
+                }
+            }
+        };
+        IntentFilter filter = new IntentFilter(DdHostEntry.ACTION_MEMBERS_UPDATED);
+        filter.addAction(DdHostEntry.ACTION_WATER_RANK_UPDATED);
+        filter.addAction(DdHostEntry.ACTION_SWITCH_ACCOUNTS_UPDATED);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(membersUpdatedReceiver, filter, Context.RECEIVER_EXPORTED);
+        } else {
+            registerReceiver(membersUpdatedReceiver, filter);
+        }
+    }
+
+    private void refreshAccountSwitchSection() {
+        if (switchSectionContainer == null) {
+            return;
+        }
+        switchSectionContainer.removeAllViews();
+        DdAccountSwitchConfig.Snapshot snapshot = DdAccountSwitchConfig.readFresh();
+
+        TextView desc = new TextView(this);
+        desc.setTextSize(12f);
+        desc.setPadding(dp(8), dp(6), dp(8), dp(8));
+        switchSectionContainer.addView(desc);
+
+        addSwitchRow("解除登录账号数限制", snapshot.isUnlockAccountLimitEnabled(), (btn, checked) -> {
+            DdAccountSwitchConfig.Snapshot latest = DdAccountSwitchConfig.readFresh();
+            latest.setUnlockAccountLimitEnabled(checked);
+            DdAccountSwitchConfig.saveSnapshot(latest);
+            ToastUtil.show(this, checked ? "已开启解除登录账号数限制" : "已关闭解除登录账号数限制");
+        });
+
+        addSwitchRow("自动切换登录账号", snapshot.isAccountSwitchEnabled(), (btn, checked) -> {
+            DdAccountSwitchConfig.Snapshot latest = DdAccountSwitchConfig.readFresh();
+            latest.setAccountSwitchEnabled(checked);
+            DdAccountSwitchConfig.saveSnapshot(latest);
+            ToastUtil.show(this, checked ? "已开启自动切换登录账号" : "已关闭自动切换登录账号");
+        });
+
+        Button intervalBtn = new Button(this);
+        intervalBtn.setText("切号间隔(分钟,0任务完成立即切)");
+        styleFieldButton(intervalBtn);
+        intervalBtn.setOnClickListener(v -> showSwitchNumberDialog(
+                "切号间隔(分钟,0任务完成立即切)",
+                DdAccountSwitchConfig.readFresh().getAccountSwitchIntervalMinutes(), val -> {
+                    DdAccountSwitchConfig.Snapshot latest = DdAccountSwitchConfig.readFresh();
+                    latest.setAccountSwitchIntervalMinutes(val);
+                    DdAccountSwitchConfig.saveSnapshot(latest);
+                }));
+        switchSectionContainer.addView(intervalBtn);
+
+        Button roundBtn = new Button(this);
+        roundBtn.setText("切号轮次间隔(分钟,0不等待)");
+        styleFieldButton(roundBtn);
+        roundBtn.setOnClickListener(v -> showSwitchNumberDialog(
+                "切号轮次间隔(分钟,0不等待)",
+                DdAccountSwitchConfig.readFresh().getAccountSwitchRoundIntervalMinutes(), val -> {
+                    DdAccountSwitchConfig.Snapshot latest = DdAccountSwitchConfig.readFresh();
+                    latest.setAccountSwitchRoundIntervalMinutes(val);
+                    DdAccountSwitchConfig.saveSnapshot(latest);
+                }));
+        switchSectionContainer.addView(roundBtn);
+
+        Button orderBtn = new Button(this);
+        orderBtn.setText("账号顺序配置列表");
+        styleFieldButton(orderBtn);
+        orderBtn.setOnClickListener(v -> showAccountOrderDialog());
+        switchSectionContainer.addView(orderBtn);
+
+        Button holdBtn = new Button(this);
+        holdBtn.setText("常态保持账号(轮完切入)");
+        styleFieldButton(holdBtn);
+        holdBtn.setOnClickListener(v -> showHoldAccountDialog());
+        switchSectionContainer.addView(holdBtn);
+
+        List<String> times = snapshot.getAccountSwitchScheduleTimes();
+        Button timesBtn = new Button(this);
+        timesBtn.setText("切换账号定时执行(如0800,2000)");
+        styleFieldButton(timesBtn);
+        timesBtn.setOnClickListener(v -> showScheduleTimesDialog(times));
+        switchSectionContainer.addView(timesBtn);
+    }
+
+    /** 钉钉账号 ↔ 实名支付宝账号关联配置(公共配置, 所有账号共用)。 */
+    private View buildAccountMappingSection() {
+        LinearLayout section = newContent();
+        TextView desc = new TextView(this);
+        desc.setText("选择设置钉钉对应的实名支付宝账号信息，支付宝账户一栏点击有候选账户列表，也可以单独只输入支付宝UID：");
+        desc.setTextSize(12f);
+        desc.setPadding(dp(8), dp(12), dp(8), dp(4));
+        section.addView(desc);
+        section.addView(buildGroupFilterRow(accountMappingFilter,
+                s -> accountMappingFilter = s, this::buildAccountMappingList));
+        accountMappingContainer = newContent();
+        section.addView(accountMappingContainer);
+        buildAccountMappingList();
+        return section;
+    }
+
+    private void buildAccountMappingList() {
+        if (accountMappingContainer == null || isFinishing() || isDestroyed()) {
+            return;
+        }
+        // 正在编辑关联输入时不重建列表, 避免输入焦点和光标丢失
+        View focus = accountMappingContainer.findFocus();
+        if (focus instanceof EditText && focus.isShown()) {
+            return;
+        }
+        accountMappingContainer.removeAllViews();
+        List<DdAccountSwitchConfig.Account> dingAccounts = loadDingTalkAccounts();
+        if (dingAccounts.isEmpty()) {
+            accountMappingContainer.addView(accountMappingHint("暂无钉钉账号，模块启动时会自动同步钉钉账号列表"));
+            return;
+        }
+        List<String> alipayOptions = loadAlipayAccountOptions();
+        Map<String, String> mapping = DdAccountSwitchConfig.read().getDingTalkAlipayUidMap();
+        String keyword = accountMappingFilter == null ? "" : accountMappingFilter.trim().toLowerCase();
+        List<DdAccountSwitchConfig.Account> matchedAccounts = new ArrayList<>();
+        for (DdAccountSwitchConfig.Account account : dingAccounts) {
+            String label = dingTalkAccountLabel(account);
+            if (!keyword.isEmpty() && !label.toLowerCase().contains(keyword)
+                    && !account.getUid().toLowerCase().contains(keyword)) {
+                continue;
+            }
+            matchedAccounts.add(account);
+        }
+        if (matchedAccounts.isEmpty()) {
+            accountMappingContainer.addView(accountMappingHint("没有匹配的钉钉账号"));
+            return;
+        }
+        for (int i = 0; i < matchedAccounts.size(); i++) {
+            DdAccountSwitchConfig.Account account = matchedAccounts.get(i);
+            accountMappingContainer.addView(createAccountMappingRow(account,
+                    dingTalkAccountLabel(account), mapping.get(account.getUid()), alipayOptions));
+            // 账号之间用灰色横线分隔, 最后一组下面不画线
+            if (i < matchedAccounts.size() - 1) {
+                View divider = new View(this);
+                divider.setBackgroundColor(0xFFBDBDBD);
+                accountMappingContainer.addView(divider, new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
+            }
+        }
+    }
+
+    private TextView accountMappingHint(String text) {
+        TextView hint = new TextView(this);
+        hint.setText(text);
+        hint.setTextSize(13f);
+        hint.setPadding(dp(12), dp(12), dp(12), dp(12));
+        return hint;
+    }
+
+    private List<DdAccountSwitchConfig.Account> loadDingTalkAccounts() {
+        LinkedHashMap<String, DdAccountSwitchConfig.Account> result = new LinkedHashMap<>();
+        for (DdAccountSwitchConfig.Account account
+                : DdAccountSwitchConfig.read().getAccountSwitchAccounts()) {
+            if (account != null && !TextUtils.isEmpty(account.getUid())) {
+                result.put(account.getUid(), account);
+            }
+        }
+        JSONObject current = DdAccount.load();
+        String currentUid = String.valueOf(current.optLong("uid", 0L));
+        if (!"0".equals(currentUid) && !result.containsKey(currentUid)) {
+            result.put(currentUid, new DdAccountSwitchConfig.Account(
+                    currentUid, "", current.optString("nick", "")));
+        }
+        return new ArrayList<>(result.values());
+    }
+
+    private List<String> loadAlipayAccountOptions() {
+        List<String> options = new ArrayList<>();
+        try {
+            for (AccountSwitchConfig.Account account
+                    : AccountSwitchConfig.readFresh().getAccountSwitchAccounts()) {
+                if (account == null || TextUtils.isEmpty(account.getUid())) {
+                    continue;
+                }
+                String name = alipayNickname(account);
+                if (TextUtils.isEmpty(name)) {
+                    name = account.getLoginId();
+                }
+                if (TextUtils.isEmpty(name)) {
+                    name = account.getUid();
+                }
+                String label = name + "（" + account.getUid() + "）";
+                if (!options.contains(label)) {
+                    options.add(label);
+                }
+            }
+        } catch (Throwable t) {
+            Log.printStackTrace("DdSettingsActivity#读取支付宝账号列表失败", t);
+        }
+        return options;
+    }
+
+    /** 支付宝账号昵称: 去掉 buildLabel 拼在昵称后面的登录账号, 只保留昵称。 */
+    private String alipayNickname(AccountSwitchConfig.Account account) {
+        String name = account.getName();
+        if (TextUtils.isEmpty(name)) {
+            return "";
+        }
+        String nickname = name.replaceFirst("\\s*[（(][^（）()]*[）)]\\s*$", "").trim();
+        return nickname.isEmpty() ? name.trim() : nickname;
+    }
+
+    private String dingTalkAccountLabel(DdAccountSwitchConfig.Account account) {
+        String name = account.getName();
+        if (TextUtils.isEmpty(name)) {
+            name = account.getMobile();
+        }
+        return TextUtils.isEmpty(name)
+                ? account.getUid() : name + "（" + account.getUid() + "）";
+    }
+
+    private View createAccountMappingRow(DdAccountSwitchConfig.Account account, String label,
+                                         String mappedUid, List<String> alipayOptions) {
+        LinearLayout block = new LinearLayout(this);
+        block.setOrientation(LinearLayout.VERTICAL);
+        block.setPadding(dp(12), dp(8), dp(12), dp(8));
+
+        TextView dingName = new TextView(this);
+        dingName.setText(label);
+        dingName.setTextSize(13f);
+        dingName.setSingleLine(true);
+        dingName.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        block.addView(dingName);
+
+        AutoCompleteTextView alipayInput = new AutoCompleteTextView(this);
+        alipayInput.setSingleLine(true);
+        alipayInput.setTextSize(13f);
+        alipayInput.setHint("支付宝UID或选择账号");
+        alipayInput.setHintTextColor(0xFF9E9E9E);
+        alipayInput.setThreshold(0);
+        alipayInput.setBackgroundTintList(editTextUnderlineTint());
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(this,
+                android.R.layout.simple_dropdown_item_1line, alipayOptions);
+        alipayInput.setAdapter(adapter);
+        alipayInput.setText(findAlipayAccountLabel(mappedUid, alipayOptions));
+        alipayInput.setOnClickListener(v -> alipayInput.showDropDown());
+        alipayInput.setOnFocusChangeListener((v, hasFocus) -> {
+            if (hasFocus) {
+                alipayInput.showDropDown();
+            } else {
+                saveAccountMapping(account.getUid(), alipayInput.getText().toString());
+            }
+        });
+        alipayInput.setOnItemClickListener((parent, view, position, id) ->
+                saveAccountMapping(account.getUid(), adapter.getItem(position)));
+        alipayInput.setOnEditorActionListener((v, actionId, event) -> {
+            saveAccountMapping(account.getUid(), alipayInput.getText().toString());
+            return false;
+        });
+        LinearLayout.LayoutParams inputParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        inputParams.topMargin = dp(4);
+        block.addView(alipayInput, inputParams);
+        return block;
+    }
+
+    private String findAlipayAccountLabel(String uid, List<String> alipayOptions) {
+        if (TextUtils.isEmpty(uid)) {
+            return "";
+        }
+        for (String option : alipayOptions) {
+            if (uid.equals(resolveAlipayUid(option))) {
+                return option;
+            }
+        }
+        return uid;
+    }
+
+    /** 下拉项为“名字（UID）”, 手动输入时直接当 UID 使用。 */
+    private String resolveAlipayUid(String value) {
+        if (value == null) {
+            return "";
+        }
+        String text = value.trim();
+        int end = text.lastIndexOf('）');
+        int start = text.lastIndexOf('（', end >= 0 ? end : text.length() - 1);
+        if (start >= 0 && end > start) {
+            return text.substring(start + 1, end).trim();
+        }
+        end = text.lastIndexOf(')');
+        start = text.lastIndexOf('(', end >= 0 ? end : text.length() - 1);
+        if (start >= 0 && end > start) {
+            return text.substring(start + 1, end).trim();
+        }
+        return text;
+    }
+
+    private void saveAccountMapping(String dingUid, String value) {
+        String alipayUid = resolveAlipayUid(value);
+        if (!TextUtils.isEmpty(alipayUid) && !DdAccountSwitchConfig.isValidUid(alipayUid)) {
+            ToastUtil.show(this, "请输入正确的支付宝UID");
+            return;
+        }
+        DdAccountSwitchConfig.Snapshot latest = DdAccountSwitchConfig.readFresh();
+        String old = latest.getDingTalkAlipayUidMap().get(dingUid);
+        if (alipayUid.equals(old == null ? "" : old)) {
+            return;
+        }
+        Map<String, String> mapping = new LinkedHashMap<>(latest.getDingTalkAlipayUidMap());
+        if (TextUtils.isEmpty(alipayUid)) {
+            mapping.remove(dingUid);
+        } else {
+            mapping.put(dingUid, alipayUid);
+        }
+        latest.setDingTalkAlipayUidMap(mapping);
+        DdAccountSwitchConfig.saveSnapshot(latest);
+        ToastUtil.show(this, TextUtils.isEmpty(alipayUid)
+                ? "已清除钉钉与支付宝账号的关联"
+                : "已关联支付宝账号 " + alipayUid);
+    }
+
+    /** 支付宝样式的开关行: 单个 Switch, 左侧文案右侧开关。 */
+    private void addSwitchRow(String label, boolean checked,
+                              CompoundButton.OnCheckedChangeListener listener) {
+        Switch sw = new Switch(this);
+        sw.setText(label);
+        sw.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        sw.setMinHeight(150);
+        sw.setMaxHeight(180);
+        sw.setPaddingRelative(40, 0, 40, 0);
+        sw.setChecked(checked);
+        sw.setOnCheckedChangeListener(listener);
+        switchSectionContainer.addView(sw);
+    }
+
+    /** 与支付宝旧版账号字段按钮一致: 蓝字、透明底、左对齐、固定高度。 */
+    private void styleFieldButton(Button btn) {
+        btn.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        btn.setTextColor(ContextCompat.getColor(this, R.color.button));
+        btn.setBackground(ContextCompat.getDrawable(this, R.drawable.button));
+        btn.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        btn.setMinHeight(150);
+        btn.setMaxHeight(180);
+        btn.setPaddingRelative(40, 0, 40, 0);
+        btn.setAllCaps(false);
+    }
+
+    /** 账号顺序配置列表: 仿支付宝旧版 UI, 勾选 + 两行账号信息 + ↑↓ 调整顺序。 */
+    private void showAccountOrderDialog() {
+        List<DdAccountSwitchConfig.Account> accounts = new ArrayList<>();
+        for (DdAccountSwitchConfig.Account account
+                : DdAccountSwitchConfig.readFresh().getAccountSwitchAccounts()) {
+            if (account != null) {
+                accounts.add(account.copy());
+            }
+        }
+        LinearLayout container = new LinearLayout(this);
+        container.setOrientation(LinearLayout.VERTICAL);
+        container.setPadding(dp(20), dp(10), dp(20), dp(10));
+        ScrollView scrollView = new ScrollView(this);
+        scrollView.addView(container);
+
+        long currentUidLong = DdAccount.load().optLong("uid", 0L);
+        String currentUid = currentUidLong > 0L ? String.valueOf(currentUidLong) : "";
+        final Runnable[] refresh = new Runnable[1];
+        refresh[0] = () -> fillAccountOrderRows(container, accounts, currentUid,
+                () -> refresh[0].run());
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("账号顺序配置列表")
+                .setView(scrollView)
+                .setPositiveButton("确定", (d, w) -> {
+                    DdAccountSwitchConfig.Snapshot latest = DdAccountSwitchConfig.readFresh();
+                    latest.setAccountSwitchAccounts(accounts);
+                    DdAccountSwitchConfig.saveSnapshot(latest);
+                    refreshAccountSwitchSection();
+                })
+                .setNegativeButton("取消", null)
+                .create();
+        refresh[0].run();
+        dialog.show();
+    }
+
+    private void fillAccountOrderRows(LinearLayout container,
+                                      List<DdAccountSwitchConfig.Account> accounts,
+                                      String currentUid,
+                                      Runnable refresh) {
+        container.removeAllViews();
+        if (accounts.isEmpty()) {
+            TextView empty = new TextView(this);
+            empty.setText("暂无已同步账号，模块启动时会自动同步钉钉账号列表");
+            empty.setPadding(0, dp(15), 0, dp(15));
+            container.addView(empty);
+            return;
+        }
+        TextView hint = new TextView(this);
+        hint.setText("勾选的账号参与自动切换，顺序即切换顺序；用 ↑ ↓ 调整顺序");
+        hint.setTextSize(12f);
+        hint.setPadding(0, 0, 0, dp(6));
+        container.addView(hint);
+
+        for (int i = 0; i < accounts.size(); i++) {
+            DdAccountSwitchConfig.Account account = accounts.get(i);
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(0, dp(6), 0, dp(6));
+
+            CheckBox checkBox = new CheckBox(this);
+            checkBox.setChecked(account.isSwitchEnabled());
+            checkBox.setPadding(0, 0, 0, 0);
+            checkBox.setMinWidth(0);
+            checkBox.setMinimumWidth(0);
+            checkBox.setOnCheckedChangeListener(
+                    (buttonView, isChecked) -> account.setSwitchEnabled(isChecked));
+            row.addView(checkBox);
+
+            LinearLayout info = new LinearLayout(this);
+            info.setOrientation(LinearLayout.VERTICAL);
+            info.setPadding(dp(2), 0, dp(2), 0);
+            info.setLayoutParams(new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            boolean isCurrent = !currentUid.isEmpty() && currentUid.equals(account.getUid());
+            TextView showName = new TextView(this);
+            showName.setText(accountPrimaryLabel(account) + (isCurrent ? " [当前]" : ""));
+            showName.setTextSize(14f);
+            info.addView(showName);
+
+            TextView accountLabel = new TextView(this);
+            accountLabel.setText(accountSecondaryLabel(account));
+            accountLabel.setTextSize(12f);
+            accountLabel.setAlpha(0.6f);
+            info.addView(accountLabel);
+            row.addView(info);
+
+            final int index = i;
+            Button up = createSmallArrowButton("↑");
+            up.setEnabled(index > 0);
+            up.setOnClickListener(v -> {
+                if (index <= 0) {
+                    return;
+                }
+                DdAccountSwitchConfig.Account previous = accounts.get(index - 1);
+                accounts.set(index - 1, accounts.get(index));
+                accounts.set(index, previous);
+                refresh.run();
+            });
+            row.addView(up);
+
+            Button down = createSmallArrowButton("↓");
+            down.setEnabled(index < accounts.size() - 1);
+            down.setOnClickListener(v -> {
+                if (index >= accounts.size() - 1) {
+                    return;
+                }
+                DdAccountSwitchConfig.Account next = accounts.get(index + 1);
+                accounts.set(index + 1, accounts.get(index));
+                accounts.set(index, next);
+                refresh.run();
+            });
+            row.addView(down);
+
+            container.addView(row);
+        }
+    }
+
+    private String accountPrimaryLabel(DdAccountSwitchConfig.Account account) {
+        if (account == null) {
+            return "未知";
+        }
+        if (!TextUtils.isEmpty(account.getName())) {
+            return account.getName().trim();
+        }
+        return "钉钉账号 " + (TextUtils.isEmpty(account.getUid()) ? "" : account.getUid());
+    }
+
+    private String accountSecondaryLabel(DdAccountSwitchConfig.Account account) {
+        if (account == null) {
+            return "";
+        }
+        String uid = account.getUid() == null ? "" : account.getUid();
+        if (!TextUtils.isEmpty(account.getMobile())) {
+            return account.getMobile().trim() + " / " + uid;
+        }
+        return uid;
+    }
+
+    /** 行内 ↑↓ 按钮: 宽度按内容测量, 避免默认 Button 的最小宽度撑太宽。 */
+    private Button createSmallArrowButton(String text) {
+        Button button = new Button(this);
+        button.setText(text);
+        button.setAllCaps(false);
+        button.setTextSize(12f);
+        button.setGravity(Gravity.CENTER);
+        button.setPadding(0, 0, 0, 0);
+        button.setMinWidth(0);
+        button.setMinimumWidth(0);
+        button.setMinHeight(0);
+        button.setMinimumHeight(0);
+        int textWidth = Math.round(button.getPaint().measureText(text));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                Math.max(dp(16), textWidth * 2), dp(32));
+        params.setMarginStart(dp(8));
+        button.setLayoutParams(params);
+        return button;
+    }
+
+    private interface IntConsumer {
+        void accept(int value);
+    }
+
+    private void showSwitchNumberDialog(String title, int current, IntConsumer onConfirm) {
+        EditText input = new EditText(this);
+        input.setInputType(InputType.TYPE_CLASS_NUMBER);
+        input.setText(String.valueOf(current));
+        new AlertDialog.Builder(this)
+                .setTitle(title)
+                .setView(input)
+                .setPositiveButton("确定", (d, w) -> {
+                    try {
+                        int val = Integer.parseInt(input.getText().toString().trim());
+                        onConfirm.accept(Math.max(0, val));
+                    } catch (Throwable ignored) {
+                        ToastUtil.show(this, "请输入有效数字");
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    /** 常态保持账号: 仿支付宝旧版单选项, 只列出参与切换的账号。 */
+    private void showHoldAccountDialog() {
+        List<DdAccountSwitchConfig.Account> accounts =
+                DdAccountSwitchConfig.readFresh().getSwitchEnabledAccounts();
+        if (accounts.isEmpty()) {
+            ToastUtil.show(this, "暂无参与切换的账号，请先在账号顺序配置列表里勾选");
+            return;
+        }
+        String currentHold = DdAccountSwitchConfig.getAccountSwitchFinalAccountUid();
+        String[] labels = new String[accounts.size()];
+        int checked = 0;
+        for (int i = 0; i < accounts.size(); i++) {
+            labels[i] = accounts.get(i).displayLabel();
+            if (!TextUtils.isEmpty(currentHold) && currentHold.equals(accounts.get(i).getUid())) {
+                checked = i;
+            }
+        }
+        final int[] selected = {checked};
+        new AlertDialog.Builder(this)
+                .setTitle("常态保持账号(轮完切入)")
+                .setSingleChoiceItems(labels, selected[0], (dialog, which) -> selected[0] = which)
+                .setPositiveButton("确定", (dialog, which) -> {
+                    DdAccountSwitchConfig.Snapshot latest = DdAccountSwitchConfig.readFresh();
+                    latest.setAccountSwitchFinalAccountUid(accounts.get(selected[0]).getUid());
+                    DdAccountSwitchConfig.saveSnapshot(latest);
+                    refreshAccountSwitchSection();
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void showScheduleTimesDialog(List<String> currentTimes) {
+        EditText input = new EditText(this);
+        input.setHint("如 0800,2000（支持 HH/HHmm/HHmmss，逗号分隔，留空关闭）");
+        input.setText(currentTimes == null ? "" : TextUtils.join(",", currentTimes));
+        new AlertDialog.Builder(this)
+                .setTitle("切换账号定时执行(如0800,2000)")
+                .setView(input)
+                .setPositiveButton("确定", (d, w) -> {
+                    String raw = input.getText().toString().trim();
+                    List<String> parsed = new ArrayList<>();
+                    if (!raw.isEmpty()) {
+                        for (String part : raw.split("[,，\\s]+")) {
+                            if (!part.trim().isEmpty()) {
+                                parsed.add(part.trim());
+                            }
+                        }
+                    }
+                    DdAccountSwitchConfig.Snapshot latest = DdAccountSwitchConfig.readFresh();
+                    latest.setAccountSwitchScheduleTimes(DdAccountSwitchConfig.normalizeScheduleTimes(parsed));
+                    DdAccountSwitchConfig.saveSnapshot(latest);
+                    refreshAccountSwitchSection();
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    @Override
+    protected void onDestroy() {
+        uiHandler.removeCallbacksAndMessages(null);
+        if (membersUpdatedReceiver != null) {
+            try {
+                unregisterReceiver(membersUpdatedReceiver);
+            } catch (Throwable ignored) {
+            }
+            membersUpdatedReceiver = null;
+        }
+        super.onDestroy();
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (svTabs == null || tabHost == null) {
+            return;
+        }
+        if (!isDraw && hasFocus) {
+            int width = svTabs.getWidth();
+            TabWidget tabWidget = tabHost.getTabWidget();
+            int childCount = tabWidget.getChildCount();
+            for (int i = 0; i < childCount; i++) {
+                tabWidget.getChildAt(i).getLayoutParams().width = width;
+            }
+            tabWidget.requestLayout();
+            isDraw = true;
+        }
+        // 窗口首次获得焦点时系统会把焦点给到“基础”页首个输入框(搜索筛选),
+        // 因此在这里再复位一次; 仅处理首次进入, 避免关闭弹窗后反复清焦点。
+        if (hasFocus && pendingBasicFocusReset
+                && "basic".equals(tabHost.getCurrentTabTag())) {
+            pendingBasicFocusReset = false;
+            resetContentFocusAndScroll();
+        }
+    }
+
+    @Override
+    public boolean onCreateOptionsMenu(Menu menu) {
+        menu.add(0, 1, 1, "导出配置");
+        menu.add(0, 2, 2, "导入配置");
+        menu.add(0, 3, 3, "删除配置");
+        return super.onCreateOptionsMenu(menu);
+    }
+
+    @Override
+    public boolean onOptionsItemSelected(MenuItem item) {
+        switch (item.getItemId()) {
+            case 1:
+                Intent exportIntent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                exportIntent.addCategory(Intent.CATEGORY_OPENABLE);
+                exportIntent.setType("*/*");
+                exportIntent.putExtra(Intent.EXTRA_TITLE,
+                        "[" + (userName == null ? "" : userName) + "]-config_v2.json");
+                startActivityForResult(exportIntent, EXPORT_REQUEST_CODE);
+                break;
+            case 2:
+                Intent importIntent = new Intent(Intent.ACTION_GET_CONTENT);
+                importIntent.addCategory(Intent.CATEGORY_OPENABLE);
+                importIntent.setType("*/*");
+                importIntent.putExtra(Intent.EXTRA_TITLE, "config_v2.json");
+                startActivityForResult(importIntent, IMPORT_REQUEST_CODE);
+                break;
+            case 3:
+                new AlertDialog.Builder(this).setTitle("警告").setMessage("确认删除该配置？")
+                        .setPositiveButton(R.string.ok, (dialog, id) -> {
+                            // 只删配置文件, 保留同目录下的 status.json(当天贴贴状态)等运行记录
+                            File target = userId == null || userId.trim().isEmpty()
+                                    ? DdConfigV2.getDefaultFile()
+                                    : DdConfigV2.getUserConfigFile(userId);
+                            if (FileUtil.deleteFile(target)) {
+                                ToastUtil.show(this, "配置删除成功");
+                            } else {
+                                ToastUtil.show(this, "配置删除失败");
+                            }
+                            finish();
+                        })
+                        .setNegativeButton(R.string.cancel, (dialog, id) -> dialog.dismiss())
+                        .create().show();
+                break;
+        }
+        return super.onOptionsItemSelected(item);
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (resultCode != RESULT_OK || data == null) {
+            return;
+        }
+        if (requestCode == EXPORT_REQUEST_CODE) {
+            Uri uri = data.getData();
+            if (uri != null) {
+                try {
+                    File configFile = userId == null || userId.trim().isEmpty()
+                            ? DdConfigV2.getDefaultFile()
+                            : DdConfigV2.getUserConfigFile(userId);
+                    FileInputStream inputStream = new FileInputStream(configFile);
+                    if (FileUtil.streamTo(inputStream, getContentResolver().openOutputStream(uri))) {
+                        ToastUtil.show(this, "导出成功！");
+                    } else {
+                        ToastUtil.show(this, "导出失败！");
+                    }
+                } catch (IOException e) {
+                    Log.printStackTrace(e);
+                    ToastUtil.show(this, "导出失败！");
+                }
+            }
+        } else if (requestCode == IMPORT_REQUEST_CODE) {
+            Uri uri = data.getData();
+            if (uri != null) {
+                try {
+                    if (DdConfigV2.importConfig(userId, getContentResolver().openInputStream(uri))) {
+                        ToastUtil.show(this, "导入成功！");
+                        notifyDingTalk(ACTION_RELOAD);
+                        Intent intent = getIntent();
+                        finish();
+                        startActivity(intent);
+                    } else {
+                        ToastUtil.show(this, "导入失败！");
+                    }
+                } catch (IOException e) {
+                    Log.printStackTrace(e);
+                    ToastUtil.show(this, "导入失败！");
+                }
+            }
+        }
+    }
+}

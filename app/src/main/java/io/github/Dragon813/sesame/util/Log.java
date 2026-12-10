@@ -20,8 +20,37 @@ import java.util.Locale;
 
 public class Log {
 
+    private static boolean crashHandlerInstalled;
+
     static {
         XLog.init(LogLevel.ALL);
+    }
+
+    /**
+     * 安装全局未捕获异常处理器, 把崩溃堆栈同步写入 crash 文件, 便于定位偶发退出。
+     */
+    public static synchronized void installCrashHandler() {
+        if (crashHandlerInstalled) {
+            return;
+        }
+        crashHandlerInstalled = true;
+        final Thread.UncaughtExceptionHandler previous = Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler((thread, throwable) -> {
+            try {
+                java.io.StringWriter buffer = new java.io.StringWriter();
+                throwable.printStackTrace(new java.io.PrintWriter(buffer));
+                String content = DATE_TIME_FORMAT_THREAD_LOCAL.get().format(new Date())
+                        + " thread=" + thread.getName() + "\n" + buffer + "\n";
+                FileWriter writer = new FileWriter(new File(FileUtil.LOG_DIRECTORY_FILE, "crash.log"), true);
+                writer.write(content);
+                writer.flush();
+                writer.close();
+            } catch (Throwable ignored) {
+            }
+            if (previous != null) {
+                previous.uncaughtException(thread, throwable);
+            }
+        });
     }
 
     public static final ThreadLocal<SimpleDateFormat> DATE_FORMAT_THREAD_LOCAL = new ThreadLocal<SimpleDateFormat>() {

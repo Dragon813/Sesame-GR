@@ -144,10 +144,10 @@ public enum GameTask {
                     return this.cachedToken;
                 }
             } else {
-                Log.error("登录接口❌报错(Code" + respCode + "):" + responseText);
+                Log.i("登录接口❌报错(Code" + respCode + "):" + responseText);
             }
         } catch (Exception e) {
-            Log.error("登录过程🚨抛出异常:" + e.getMessage());
+            Log.i("登录过程🚨抛出异常:" + e.getMessage());
         }
         return null;
     }
@@ -161,7 +161,7 @@ public enum GameTask {
         new Thread(() -> {
             this.cachedToken = login();
             if (this.cachedToken == null || this.cachedToken.isEmpty()) {
-                 Log.error("无法获取⚠️有效的Token，放弃上报任务");
+                 Log.i("无法获取⚠️有效的Token，放弃上报任务");
                 return;
             }
 
@@ -198,7 +198,7 @@ public enum GameTask {
         new Thread(() -> {
             this.cachedToken = login();
             if (this.cachedToken == null || this.cachedToken.isEmpty()) {
-                Log.error("无法获取⚠️有效的Token，放弃上报任务");
+                Log.i("无法获取⚠️有效的Token，放弃上报任务");
                 return;
             }
 
@@ -282,14 +282,14 @@ public enum GameTask {
                 }
                 return true;
             } else {
-                Log.error("⚠️ 第 " + current + " 次上报业务失败 (HTTP " + respCode + "): " + responseText);
+                Log.i("⚠️ 第 " + current + " 次上报业务失败 (HTTP " + respCode + "): " + responseText);
                 return false;
             }
         } catch (IOException e) {
-            Log.error("🚨 第 " + current + " 次请求发生网络崩溃:"+ e);
+            Log.i("🚨 第 " + current + " 次请求发生网络崩溃:"+ e);
             return false;
         } catch (Exception e) {
-            Log.error("🚨 第 " + current + " 次请求发生异常:"+ e);
+            Log.i("🚨 第 " + current + " 次请求发生异常:"+ e);
             return false;
         }
     }

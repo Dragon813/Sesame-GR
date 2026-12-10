@@ -107,6 +107,18 @@ public class BaseModel extends Model {
     private static AccountSwitchTimesModelField accountSwitchScheduleTimes;
 
     /**
+     * 保活 Rimet（钉钉，com.alibaba.android.rimet）：进程不在运行时尝试拉起。
+     * 统一保存在 config/config_common.json。
+     */
+    @Getter
+    private static AccountSwitchBooleanModelField keepAliveRimetEnabled;
+    /**
+     * 保活检测间隔（分钟），统一保存在 config/config_common.json。
+     */
+    @Getter
+    private static AccountSwitchIntervalModelField keepAliveIntervalMinutes;
+
+    /**
      * 带跳转链接的游戏任务，单个任务每天最多执行多少次（按「任务名[描述] + 列表」独立计数）。
      * 计数的是任务执行次数：一次执行内部提交几次接口都只算 1 次；不同任务互不影响；0=不执行，仅自动收集。
      */
@@ -199,6 +211,8 @@ public class BaseModel extends Model {
         modelFields.addField(accountSwitchAccounts = new AccountSwitchListModelField("accountSwitchAccounts", "账号顺序配置列表", new ArrayList<>()));
         modelFields.addField(accountSwitchFinalAccountUid = new AccountSwitchFinalAccountModelField("accountSwitchFinalAccountUid", "常态保持账号(轮完切入)"));
         modelFields.addField(accountSwitchScheduleTimes = new AccountSwitchTimesModelField("accountSwitchScheduleTimes", "切换账号定时执行(如0800,2000)", new ArrayList<>()));
+        modelFields.addField(keepAliveRimetEnabled = new AccountSwitchBooleanModelField("keepAliveRimetEnabled", "保活Rimet", true, AccountSwitchBooleanModelField.KIND_KEEP_ALIVE_RIMET));
+        modelFields.addField(keepAliveIntervalMinutes = new AccountSwitchIntervalModelField("keepAliveIntervalMinutes", "保活检测间隔(分钟)", AccountSwitchIntervalModelField.KIND_KEEP_ALIVE));
 
         modelFields.addField(debugMode = new BooleanModelField("debugMode", "开启抓包(含小程序数据)", false));
         modelFields.addField(maxGameTaskSubmitPerDay = new IntegerModelField("maxGameTaskSubmitPerDay", "链接任务单个每日最大执行次数(0仅收集不执行)", 1, 0, 10));
@@ -212,6 +226,12 @@ public class BaseModel extends Model {
         modelFields.addField(showToast = new BooleanModelField("showToast", "气泡提示", true));
         modelFields.addField(toastOffsetY = new IntegerModelField("toastOffsetY", "气泡纵向偏移", 0));
         modelFields.addField(enableOnGoing = new BooleanModelField("enableOnGoing", "开启状态栏禁删", false));
+
+        // 设置页分组：父开关开启时展开子项，关闭时收起
+        modelFields.bindParent("accountSwitchEnabled",
+                "accountSwitchIntervalMinutes", "accountSwitchRoundIntervalMinutes", "accountSwitchAccounts",
+                "accountSwitchFinalAccountUid", "accountSwitchScheduleTimes");
+        modelFields.bindParent("keepAliveRimetEnabled", "keepAliveIntervalMinutes");
 
         return modelFields;
     }

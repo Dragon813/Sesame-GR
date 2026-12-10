@@ -1655,7 +1655,7 @@ public final class PuzzleCaptchaHook {
         }
         SliderMode mode = detectSliderMode(view);
         boolean submitted = driveSlider(view);
-        Log.error(TAG, "自动提交: 模式=" + mode + (submitted ? "，已触发" : "，失败")
+        Log.i(TAG, "自动提交: 模式=" + mode + (submitted ? "，已触发" : "，失败")
                 + "，第 " + count + " 次"
                 + "（u=" + fieldType(view.getClass(), "u")
                 + ", t=" + fieldType(view.getClass(), "t")
@@ -1750,7 +1750,6 @@ public final class PuzzleCaptchaHook {
         String message = success ? "自动验证完成" : "自动验证失败，请手动完成";
         Log.i(TAG, message);
         Log.record("拼图验证" + (success ? "✅成功" : "❌失败"));
-        Log.error("拼图验证" + (success ? "✅成功" : "❌失败"));
         Toast.show(message, true);
     }
 

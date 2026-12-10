@@ -31,6 +31,9 @@ public class SelectAndCountModelField extends ModelField<Map<String, Integer>> i
 
     private List<? extends IdAndName> expandValue;
 
+    /** 可设置的数量上限, 默认不限制 */
+    private int maxCount = Integer.MAX_VALUE;
+
     public SelectAndCountModelField(String code, String name, Map<String, Integer> value, List<? extends IdAndName> expandValue) {
         super(code, name, value);
         this.expandValue = expandValue;
@@ -39,6 +42,12 @@ public class SelectAndCountModelField extends ModelField<Map<String, Integer>> i
     public SelectAndCountModelField(String code, String name, Map<String, Integer> value, SelectListFunc selectListFunc) {
         super(code, name, value);
         this.selectListFunc = selectListFunc;
+    }
+
+    public SelectAndCountModelField(String code, String name, Map<String, Integer> value, SelectListFunc selectListFunc, int maxCount) {
+        super(code, name, value);
+        this.selectListFunc = selectListFunc;
+        this.maxCount = maxCount;
     }
 
     public SelectAndCountModelField(String code, String name, Map<String, Integer> value, List<? extends IdAndName> expandValue, String description) {
@@ -58,6 +67,11 @@ public class SelectAndCountModelField extends ModelField<Map<String, Integer>> i
 
     public List<? extends IdAndName> getExpandValue() {
         return selectListFunc == null ? expandValue : selectListFunc.getList();
+    }
+
+    /** 单条可设置的数量上限 */
+    public int getMaxCount() {
+        return maxCount;
     }
 
     @Override

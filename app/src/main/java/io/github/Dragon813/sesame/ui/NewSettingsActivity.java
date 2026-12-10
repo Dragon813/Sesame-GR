@@ -377,6 +377,7 @@ public class NewSettingsActivity extends BaseActivity {
                     }
                 }
             }
+            saveQuietly();
             return "SUCCESS";
         }
         
@@ -416,6 +417,7 @@ public class NewSettingsActivity extends BaseActivity {
                             }
                         }
                     }
+                    saveQuietly();
                     return "SUCCESS";
                 }
                 catch (Exception e) {
@@ -585,15 +587,7 @@ public class NewSettingsActivity extends BaseActivity {
             Uri uri = data.getData();
             if (uri != null) {
                 try {
-                    File configV2File;
-                    if (StringUtil.isEmpty(userId)) {
-                        configV2File = FileUtil.getDefaultConfigV2File();
-                    }
-                    else {
-                        configV2File = FileUtil.getConfigV2File(userId);
-                    }
-                    FileOutputStream outputStream = new FileOutputStream(configV2File);
-                    if (FileUtil.streamTo(getContentResolver().openInputStream(data.getData()), outputStream)) {
+                    if (ConfigV2.importConfig(userId, getContentResolver().openInputStream(uri))) {
                         ToastUtil.show(this, "导入成功！");
                         if (!StringUtil.isEmpty(userId)) {
                             try {
@@ -640,6 +634,21 @@ public class NewSettingsActivity extends BaseActivity {
         }
         if (!StringUtil.isEmpty(userId)) {
             UserIdMap.save(userId);
+        }
+    }
+
+    /**
+     * 静默保存：用户切换大类/模型时自动落盘，不弹 Toast、不发广播、不保存 UserIdMap。
+     * ConfigV2.save 内部有字段级改动检查，无变化直接返回不写盘。
+     */
+    private void saveQuietly() {
+        try {
+            if (ConfigV2.isModify(userId)) {
+                ConfigV2.save(userId, false);
+            }
+        }
+        catch (Throwable t) {
+            Log.printStackTrace(t);
         }
     }
     

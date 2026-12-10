@@ -46,11 +46,18 @@ public class BooleanModelField extends ModelField<Boolean> {
         sw.setChecked(Boolean.TRUE.equals(getValue()));
         sw.setOnClickListener(v -> {
             setObjectValue(((Switch) v).isChecked());
-            if (onValueChanged != null) {
-                onValueChanged.run();
-            }
+            notifyValueChanged();
         });
         return sw;
+    }
+
+    /**
+     * 通知父级刷新子项显示状态（子类自定义开关控件需要显式调用）。
+     */
+    protected void notifyValueChanged() {
+        if (onValueChanged != null) {
+            onValueChanged.run();
+        }
     }
 
 }

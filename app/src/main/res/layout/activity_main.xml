@@ -9,7 +9,8 @@
 
     <LinearLayout
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
+            android:layout_height="0dp"
+            android:layout_weight="1"
             android:orientation="vertical"
             android:padding="6dp"
             android:gravity="center_horizontal"
@@ -25,17 +26,36 @@
                 android:textAppearance="?android:attr/textAppearanceSmall"
                 android:textColor="#FF000000" />
 
-        <ImageView
-                android:id="@+id/btn_test"
+        <FrameLayout
                 android:layout_width="match_parent"
                 android:layout_height="0dp"
-                android:layout_margin="50dp"
-                android:layout_weight="1"
-                android:contentDescription="@string/the_image_of_main"
-                android:gravity="center"
-                android:onClick="onClick"
-                android:scaleType="centerInside"
-                app:srcCompat="@drawable/main" />
+                android:layout_weight="1">
+
+            <!-- 可用空间小于图片固有尺寸时按 fitCenter 填满；更大时以图片固有尺寸为上限，不再放大 -->
+            <ImageView
+                    android:id="@+id/btn_test"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="center"
+                    android:layout_margin="8dp"
+                    android:adjustViewBounds="true"
+                    android:contentDescription="@string/the_image_of_main"
+                    android:onClick="onClick"
+                    android:scaleType="fitCenter"
+                    app:srcCompat="@drawable/main" />
+        </FrameLayout>
+
+        <TextView
+                android:id="@+id/tv_github_build"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
+                android:paddingTop="4dp"
+                android:gravity="end"
+                android:text="@string/github_build_unknown"
+                android:textAppearance="?android:attr/textAppearanceSmall"
+                android:textColor="@color/github_build_unknown" />
 
         <LinearLayout
                 android:id="@+id/lyt_bottom1"
@@ -125,14 +145,14 @@
                     android:layout_margin="6dp"
                     android:layout_weight="1"
                     android:background="@drawable/button_main"
-                    android:drawableTop="@drawable/friend"
+                    android:drawableTop="@drawable/info_log"
                     android:drawablePadding="5dp"
                     android:gravity="center"
                     android:onClick="onClick"
                     android:orientation="vertical"
                     android:paddingTop="10dp"
                     android:paddingBottom="10dp"
-                    android:text="@string/friend_watch"
+                    android:text="@string/dd_sticker_water"
                     android:textAlignment="gravity"
                     android:textColor="@color/main_button_text"
                     android:textSize="14sp" />
@@ -146,14 +166,14 @@
                     android:layout_margin="6dp"
                     android:layout_weight="1"
                     android:background="@drawable/button_main"
-                    android:drawableTop="@drawable/info_log"
+                    android:drawableTop="@drawable/water"
                     android:drawablePadding="5dp"
                     android:gravity="center"
                     android:onClick="onClick"
                     android:orientation="vertical"
                     android:paddingTop="10dp"
                     android:paddingBottom="10dp"
-                    android:text="@string/info_log"
+                    android:text="@string/dd_record"
                     android:textAlignment="gravity"
                     android:textColor="@color/main_button_text"
                     android:textSize="14sp" />

@@ -99,6 +99,16 @@ public class AntDodo extends ModelTask {
         modelFields.addField(giftToFriendMedalGenerationStatusType = new ChoiceModelField("giftToFriendMedalGenerationStatusType", "赠送卡片 | 勋章合成状态", MedalGenerationStatusType.ALL, MedalGenerationStatusType.nickNames));
         modelFields.addField(giftToFriendFantasticLevelType = new ChoiceModelField("giftToFriendFantasticLevelType", "赠送卡片 | 最低等级", FantasticLevelType.COMMON, FantasticLevelType.nickNames));
         modelFields.addField(giftToFriendList = new SelectModelField("giftToFriendList", "赠送卡片 | 好友列表", new LinkedHashSet<>(), AlipayUser::getList, "会赠送所有满足条件的卡片给已选择的好友"));
+
+        // 设置页分组：父开关开启时展开子项，关闭时收起
+        modelFields.bindParent("dodoTaskList", "AutoAntDodoTaskList", "AntDodoTaskList");
+        modelFields.bindParent("useProp", "usePropList", "useCollectTimingType", "useUniversalCardBookStatusType",
+                "useUniversalCardBookCollectedStatusType", "useUniversalCardBookCollectedhasCollected",
+                "useUniversalCardMedalGenerationStatusType", "useUniversalCardFantasticLevelType");
+        modelFields.bindParent("bookMedal", "bookMedalOptions");
+        modelFields.bindParent("giftToFriend", "giftToFriendBookStatusType", "giftToFriendBookCollectedStatusType",
+                "giftToFriendMedalGenerationStatusType", "giftToFriendFantasticLevelType", "giftToFriendList");
+
         return modelFields;
     }
 
@@ -769,7 +779,8 @@ public class AntDodo extends ModelTask {
                     String propGroup = prop.getJSONObject("propConfig").getString("propGroup");
                     JSONArray propIdList = prop.getJSONArray("propIdList");
                     String propId = propIdList.getString(0);
-                    long recentExpireTime = prop.getLong("recentExpireTime");
+                    // 部分道具服务端不下发 recentExpireTime，缺省视为不过期，避免整轮道具处理中断
+                    long recentExpireTime = prop.optLong("recentExpireTime", Long.MAX_VALUE);
                     boolean willExpireSoon = recentExpireTime - TimeUnit.DAYS.toMillis(1) < System.currentTimeMillis();
                     boolean isUseProp = usePropList.getValue().contains(propType);
                     if (!isUseProp && !willExpireSoon) {
@@ -806,7 +817,7 @@ public class AntDodo extends ModelTask {
             try {
                 JSONObject jo = new JSONObject(res);
                 if (!jo.optBoolean("success", false) && jo.optBoolean("retryable", false)) {
-                    Log.error(TAG, "图鉴分页查询[" + pageStart + "]系统异常，第" + attempt + "次重试");
+                    Log.i(TAG, "图鉴分页查询[" + pageStart + "]系统异常，第" + attempt + "次重试");
                     TimeUtil.sleep(1500L * attempt);
                     res = AntDodoRpcCall.queryBookList(pageSize, pageStart);
                     continue;

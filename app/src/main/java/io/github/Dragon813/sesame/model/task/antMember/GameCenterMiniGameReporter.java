@@ -1448,7 +1448,7 @@ public class GameCenterMiniGameReporter {
             String resp = jyPost(JY_BASE + "/api/v1/platform/action_report", params, token);
             JSONObject jo = jyJson(resp);
             boolean ok = jo != null && jo.optInt("code", -1) == 0;
-            Log.error("游戏中心🎮[" + spec.title + "]JY 上报第" + (i + 1) + "/" + times + "次"
+            Log.i("游戏中心🎮[" + spec.title + "]JY 上报第" + (i + 1) + "/" + times + "次"
                     + (ok ? " 成功" : " 失败：" + jyClip(resp)));
             if (ok) {
                 done++;

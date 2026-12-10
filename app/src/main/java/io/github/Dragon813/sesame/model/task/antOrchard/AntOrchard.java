@@ -163,6 +163,16 @@ public class AntOrchard extends ModelTask {
         modelFields.addField(goldenBeanExchangeManure = new BooleanModelField("goldenBeanExchangeManure", "金豆夺宝 | 肥料换金豆", false));
         modelFields.addField(goldenBeanDailyManureLimit = new IntegerModelField("goldenBeanDailyManureLimit", "金豆夺宝 | 当日兑换肥料上限(0不限制)", 0, 0, null));
         modelFields.addField(goldenBeanReserveManure = new IntegerModelField("goldenBeanReserveManure", "金豆夺宝 | 剩余肥料下限(0不限制)", 0, 0, null));
+
+        // 设置页分组：父开关开启时展开子项，关闭时收起
+        modelFields.bindParent("orchardListTask", "AutoAntOrchardTaskList", "AntOrchardTaskList");
+        modelFields.bindParent("orchardDrawListTask", "AutoAntOrchardDrawTaskList", "AntOrchardDrawTaskList");
+        modelFields.bindParent("assistFriend", "assistFriendList");
+        modelFields.bindParent("goldenBeans",
+                "goldenBeansTask", "AutoGoldenBeansTaskList", "GoldenBeansTaskList", "GoldenBeansGameCenter",
+                "goldenBeanExchangeManure", "goldenBeanDailyManureLimit", "goldenBeanReserveManure");
+        modelFields.bindParent("orchardSpreadManure", "useBatchSpread", "orchardSpreadManureSceneList");
+
          return modelFields;
     }
 
@@ -1005,6 +1015,11 @@ public class AntOrchard extends ModelTask {
 
             JSONObject taobaoData = new JSONObject(jo.getString("taobaoData"));
             int cost = taobaoData.getInt("currentCost");
+            // 返回的 statistics.dailyAppWateringCount 是今天已施肥次数(一键5次时按5累加)
+            JSONObject statistics = taobaoData.optJSONObject("statistics");
+            int dailySpreadCount = statistics == null ? -1 : statistics.optInt("dailyAppWateringCount", -1);
+            String dailySpreadText = dailySpreadCount >= 0 ? "已施肥" + dailySpreadCount + "次" : "";
+            String nameText = "#[" + UserIdMap.getShowName(UserIdMap.getCurrentUid()) + "]";
 
             // 检查施肥进度
             if (taobaoData.has("currentStage")) {
@@ -1030,12 +1045,12 @@ public class AntOrchard extends ModelTask {
                 }
                 int delta = newProgress - fertilizerProgress;
                 String levelText = (stageLevel != null && stageMaxLevel != null)
-                        ? " (等级" + stageLevel + "/" + stageMaxLevel + ")" : "";
+                        ? "（" + stageLevel + "/" + stageMaxLevel + "）" : "";
                 if (currentProgress >= 0) {
                     Log.farm("芭芭农场🌳" + scene.nickname() + "施肥#消耗[" + cost + "g] 进度+" + formatPercent(delta)
-                            + " 当前" + formatPercent(currentProgress) + " 升级还需" + formatPercent(totalProgress - currentProgress) + levelText);
+                            + " 升级还需" + formatPercent(totalProgress - currentProgress) + levelText + dailySpreadText + nameText);
                 } else {
-                    Log.farm("芭芭农场🌳" + scene.nickname() + "施肥#消耗[" + cost + "g]" + levelText);
+                    Log.farm("芭芭农场🌳" + scene.nickname() + "施肥#消耗[" + cost + "g]" + levelText + dailySpreadText + nameText);
                 }
                 if (delta <= 1) {
                     Log.record("施肥只加0.01%进度今日停止施肥！");
@@ -1043,7 +1058,7 @@ public class AntOrchard extends ModelTask {
                 }
                 fertilizerProgress = newProgress;
             } else {
-                Log.farm("芭芭农场🌳" + scene.nickname() + "施肥#消耗[" + cost + "g]");
+                Log.farm("芭芭农场🌳" + scene.nickname() + "施肥#消耗[" + cost + "g]" + dailySpreadText + nameText);
             }
             return true;
         } catch (Throwable t) {
@@ -1131,7 +1146,9 @@ public class AntOrchard extends ModelTask {
                     lastMainHappyPoint = happyPoint;
                     lastMainWateringCost = wateringCost;
 
-                    return happyPoint >= wateringCost && (200 - leftTimes) < limit;
+                    // 服务端主场景每日最多施肥 200 次，leftTimes 为今日剩余次数；
+                    // 配置超过 200（如 201）时不能再提交，否则必然返回「今天的施肥次数已经用完啦」
+                    return happyPoint >= wateringCost && leftTimes > 0 && (200 - leftTimes) < limit;
 
                 case yeb:
                     // 余额宝场景施肥检查

@@ -66,6 +66,11 @@ public class AntForestRpcCall {
         return ApplicationHook.requestString("alipay.antforest.forest.h5.queryDynamicsIndex", "[{\"autoRefresh" + "\":false,\"source\":\"chInfo_ch_appcenter__chsub_9patch\",\"version\":\"" + VERSION + "\"}]");
     }
 
+    //分页查询能量到账记录, nextId=0 为第一页, 后续使用上一页响应的 nextId
+    public static String pagingQueryEnergyRecord(long nextId) {
+        return ApplicationHook.requestString("alipay.antmember.forest.h5.pagingQueryEnergyRecord", "[{\"nextId\":" + nextId + ",\"pageSize\":15,\"source\":\"chInfo_ch_appcenter__chsub_9patch\",\"version\":\""+VERSION+"\"}]");
+    }
+
     //{"periodType":"day","rankType":"robRank","source":"chInfo_ch_appcenter__chsub_9patch","version":"20221001"}被偷
     //{"periodType":"day","rankType":"energyRank","source":"chInfo_ch_appcenter__chsub_9patch","version":"20221001"}获取
     public static String queryTopEnergyRanking(String rankType, String periodType) {

@@ -68,25 +68,33 @@ jobs:
           keyPassword: ${{ secrets.ANDROID_KEY_PASSWORD }}
           buildToolsVersion: 34.0.0
 
-      # 步骤4：生成签名后APK的校验和
+      # 步骤4：生成与签名APK同名的 .sha256.txt 校验文件(内容仅 sha256)
       - name: Generate signed APK checksums
         run: |
-          echo "SHORT_SHA=$(git rev-parse --short HEAD)" >> $GITHUB_ENV
-          # 为Normal版本生成校验和
-          sha256sum ${{ steps.sign_normal.outputs.signedFile }} > "CHECKSUMS-Sesame-Normal-${{ github.ref_name }}.${{ env.SHORT_SHA }}-signed.sha256"
-          # 为Compatible版本生成校验和
-          sha256sum ${{ steps.sign_compatible.outputs.signedFile }} > "CHECKSUMS-Sesame-Compatible-${{ github.ref_name }}.${{ env.SHORT_SHA }}-signed.sha256"
+          normal_apk="${{ steps.sign_normal.outputs.signedFile }}"
+          compatible_apk="${{ steps.sign_compatible.outputs.signedFile }}"
+          normal_name=$(basename "$normal_apk")
+          compatible_name=$(basename "$compatible_apk")
+          # 文件名为 APK 文件名 + .sha256.txt，内容为对应的 sha256
+          compatible_txt="${compatible_name}.sha256.txt"
+          normal_txt="${normal_name}.sha256.txt"
+          sha256sum "$compatible_apk" | cut -d ' ' -f 1 > "${compatible_txt}"
+          sha256sum "$normal_apk" | cut -d ' ' -f 1 > "${normal_txt}"
+          echo "COMPATIBLE_TXT=${compatible_txt}" >> $GITHUB_ENV
+          echo "NORMAL_TXT=${normal_txt}" >> $GITHUB_ENV
 
-      # 步骤5：上传签名后的APK及校验和到Release
+      # 步骤5：上传签名后的APK及同名 .sha256.txt 校验文件到Release
+      # preserve_order 保证按下面顺序逐个上传，资产顺序与 2.0.4 一致，仅在 APK 后插入两个 sha256 校验 txt
       - name: Upload signed assets to Release
         uses: softprops/action-gh-release@v2
         with:
           name: ${{ github.event.release.tag_name }}
+          preserve_order: true
           files: |
-            ${{ steps.sign_normal.outputs.signedFile }}
             ${{ steps.sign_compatible.outputs.signedFile }}
-            CHECKSUMS-Sesame-Normal-${{ github.ref_name }}.${{ env.SHORT_SHA }}-signed.sha256
-            CHECKSUMS-Sesame-Compatible-${{ github.ref_name }}.${{ env.SHORT_SHA }}-signed.sha256
+            ${{ steps.sign_normal.outputs.signedFile }}
+            ${{ env.COMPATIBLE_TXT }}
+            ${{ env.NORMAL_TXT }}
           tag_name: ${{ github.ref_name }}
           draft: false
           append_body: true

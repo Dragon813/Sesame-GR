@@ -242,14 +242,18 @@ public class HtmlViewerActivity extends BaseActivity {
 
     /**
      * 读取「记录自动刷新滚动间隔(秒)」配置。
-     * 主进程尚未加载过配置时（例如刚启动就直接查看记录），按当前账号或默认账号初始化一次。
+     * 尚未加载过配置时（例如刚启动就直接查看记录），仅在已有当前账号的情况下按账号加载一次。
      */
     private int getAutoScrollSeconds() {
         IntegerModelField field = BaseModel.getLogAutoScrollSeconds();
         if (field == null) {
+            String uid = UserIdMap.getCurrentUid();
             try {
                 Model.initAllModel();
-                ConfigV2.load(UserIdMap.getCurrentUid());
+                // 没有当前账号时跳过加载，避免记录页产生误导性的“加载配置: 默认”日志
+                if (uid != null && !uid.isEmpty()) {
+                    ConfigV2.load(uid);
+                }
             } catch (Throwable ignored) {
             }
             field = BaseModel.getLogAutoScrollSeconds();

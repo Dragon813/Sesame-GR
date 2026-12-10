@@ -26,6 +26,8 @@ import io.github.Dragon813.sesame.util.StringUtil;
  * accountSwitchScheduleTimes              切换账号定时执行时间点，如 ["0800","2000"]
  * autoSlideCaptchaEnabled                 自动验证(滑动和拼图)
  * unlockAccountLimitEnabled               解除登录账号数限制
+ * keepAliveRimetEnabled                   保活 Rimet（钉钉 com.alibaba.android.rimet 未运行时尝试拉起）
+ * keepAliveIntervalMinutes                保活检测间隔(分钟，默认30)
  *
  * 任意一项保存时都会把全部配置一起写回，避免多个字段分别落盘互相覆盖。
  */
@@ -211,6 +213,34 @@ public final class AccountSwitchConfig {
         return write(snapshot);
     }
 
+    public static boolean isKeepAliveRimetEnabled() {
+        try {
+            return peek().isKeepAliveRimetEnabled();
+        } catch (Throwable t) {
+            return true;
+        }
+    }
+
+    public static int getKeepAliveIntervalMinutes() {
+        try {
+            return peek().getKeepAliveIntervalMinutes();
+        } catch (Throwable t) {
+            return 15;
+        }
+    }
+
+    public static synchronized boolean setKeepAliveRimetEnabled(boolean enabled) {
+        Snapshot snapshot = readFresh();
+        snapshot.setKeepAliveRimetEnabled(enabled);
+        return write(snapshot);
+    }
+
+    public static synchronized boolean setKeepAliveIntervalMinutes(int minutes) {
+        Snapshot snapshot = readFresh();
+        snapshot.setKeepAliveIntervalMinutes(minutes);
+        return write(snapshot);
+    }
+
     public static String getAccountSwitchFinalAccountUid() {
         try {
             return read().getAccountSwitchFinalAccountUid();
@@ -329,6 +359,9 @@ public final class AccountSwitchConfig {
                     clampMinutes(json.optInt("accountSwitchRoundIntervalMinutes", 0)));
             snapshot.setAutoSlideCaptchaEnabled(json.optBoolean("autoSlideCaptchaEnabled", true));
             snapshot.setUnlockAccountLimitEnabled(json.optBoolean("unlockAccountLimitEnabled", true));
+            snapshot.setKeepAliveRimetEnabled(json.optBoolean("keepAliveRimetEnabled",
+                    json.optBoolean("keepAliveDingTalkEnabled", true)));
+            snapshot.setKeepAliveIntervalMinutes(json.optInt("keepAliveIntervalMinutes", 15));
             snapshot.setAccountSwitchFinalAccountUid(
                     json.optString("accountSwitchFinalAccountUid", ""));
             List<String> scheduleTimes = new ArrayList<>();
@@ -379,6 +412,8 @@ public final class AccountSwitchConfig {
                     clampMinutes(snapshot.getAccountSwitchRoundIntervalMinutes()));
             json.put("autoSlideCaptchaEnabled", snapshot.isAutoSlideCaptchaEnabled());
             json.put("unlockAccountLimitEnabled", snapshot.isUnlockAccountLimitEnabled());
+            json.put("keepAliveRimetEnabled", snapshot.isKeepAliveRimetEnabled());
+            json.put("keepAliveIntervalMinutes", snapshot.getKeepAliveIntervalMinutes());
             json.put("accountSwitchFinalAccountUid",
                     snapshot.getAccountSwitchFinalAccountUid());
             JSONArray scheduleArray = new JSONArray();
@@ -521,6 +556,14 @@ public final class AccountSwitchConfig {
         return Math.min(minutes, MAX_INTERVAL_MINUTES);
     }
 
+    /** 保活检测间隔最小 1 分钟。 */
+    private static int clampKeepAliveMinutes(int minutes) {
+        if (minutes < 1) {
+            return 1;
+        }
+        return Math.min(minutes, MAX_INTERVAL_MINUTES);
+    }
+
     public static final class Account {
         private String uid;
         private String loginId;
@@ -582,6 +625,8 @@ public final class AccountSwitchConfig {
         private int accountSwitchRoundIntervalMinutes;
         private boolean autoSlideCaptchaEnabled = true;
         private boolean unlockAccountLimitEnabled = true;
+        private boolean keepAliveRimetEnabled = true;
+        private int keepAliveIntervalMinutes = 15;
         private String accountSwitchFinalAccountUid = "";
         private List<String> accountSwitchScheduleTimes = new ArrayList<>();
         private List<Account> accountSwitchAccounts = new ArrayList<>();
@@ -625,6 +670,22 @@ public final class AccountSwitchConfig {
 
         public void setUnlockAccountLimitEnabled(boolean unlockAccountLimitEnabled) {
             this.unlockAccountLimitEnabled = unlockAccountLimitEnabled;
+        }
+
+        public boolean isKeepAliveRimetEnabled() {
+            return keepAliveRimetEnabled;
+        }
+
+        public void setKeepAliveRimetEnabled(boolean keepAliveRimetEnabled) {
+            this.keepAliveRimetEnabled = keepAliveRimetEnabled;
+        }
+
+        public int getKeepAliveIntervalMinutes() {
+            return keepAliveIntervalMinutes;
+        }
+
+        public void setKeepAliveIntervalMinutes(int keepAliveIntervalMinutes) {
+            this.keepAliveIntervalMinutes = clampKeepAliveMinutes(keepAliveIntervalMinutes);
         }
 
         public String getAccountSwitchFinalAccountUid() {
@@ -672,6 +733,8 @@ public final class AccountSwitchConfig {
             copy.accountSwitchRoundIntervalMinutes = accountSwitchRoundIntervalMinutes;
             copy.autoSlideCaptchaEnabled = autoSlideCaptchaEnabled;
             copy.unlockAccountLimitEnabled = unlockAccountLimitEnabled;
+            copy.keepAliveRimetEnabled = keepAliveRimetEnabled;
+            copy.keepAliveIntervalMinutes = keepAliveIntervalMinutes;
             copy.accountSwitchFinalAccountUid = accountSwitchFinalAccountUid;
             copy.accountSwitchScheduleTimes = new ArrayList<>(accountSwitchScheduleTimes);
             List<Account> list = new ArrayList<>();
