@@ -58,6 +58,9 @@ public class DdTaskRunner {
 
     private volatile boolean running;
 
+    /** 本次运行已检查过昵称缓存的群, 避免同一轮重复刷新 */
+    private final Set<String> memberCacheChecked = new HashSet<>();
+
     /** 本次运行各群(合种)今日总浇水能量, 仅本次实际查询到日榜的群才有记录。 */
     private final Map<String, Long> todayWaterEnergyByGroup = new LinkedHashMap<>();
 
@@ -113,7 +116,7 @@ public class DdTaskRunner {
             return;
         }
         if (adapter.getProfile() == null || !adapter.getProfile().supported) {
-            DdRuntime.log("跳过", "钉钉版本低于支持下限 7.6.55");
+            DdRuntime.log("跳过", "钉钉版本低于支持下限 7.6.20");
             return;
         }
         if (!config.enabled) {
@@ -313,17 +316,22 @@ public class DdTaskRunner {
         try {
             List<?> messages = adapter.loadMessages(group.cid, limit);
             messages = filterEmotionMessages(messages, config);
+            ensureMemberCache(group, messages);
             DdEmotionObserver.noteMessages(group.cid, messages);
             DdEmotionJournal.noteMessages(group.cid, messages, adapter);
+            // TODO(抓包校准): 查漏修正的触发时机与节流参数（10 分钟/每次 20 条）。
+            DdEmotionJournal.reconcileEmotionDetails(group.cid, messages, adapter, lwpClient);
             int emotionTotal = DdEmotionJournal.todayTotalEnergy(group.cid);
+            int participants = DdEmotionJournal.todayParticipants(group.cid);
             Long waterTotal = todayWaterEnergyByGroup.get(group.cid);
             if (waterTotal != null && waterTotal > 0L) {
                 DdRecord.record("浇水日榜", "群[" + group.name + "]今日总浇水能量" + waterTotal + "g",
                         rtGroup(group) + " 今日总浇水能量=" + waterTotal + "g");
             }
             if (emotionTotal > 0) {
-                DdRecord.record("贴贴汇总", "群[" + group.name + "]今日总贴贴能量" + emotionTotal + "g",
-                        rtGroup(group) + " 今日总贴贴能量=" + emotionTotal + "g");
+                DdRecord.record("贴贴汇总", "群[" + group.name + "]今日总贴贴能量" + emotionTotal
+                                + "g 参与" + participants + "人",
+                        rtGroup(group) + " 今日总贴贴能量=" + emotionTotal + "g 参与=" + participants + "人");
             }
             return messages;
         } catch (Throwable t) {
@@ -616,6 +624,33 @@ public class DdTaskRunner {
         return EMOTION_LIMIT_OK;
     }
 
+    /**
+     * 接收人当天已被多少个不同好友贴过, 达到上限时继续发送必然失败
+     * (提示"你今天赠送能量或TA被赠送能量的好友人数达到上限"), 直接跳过。
+     * 上限沿用“基础”页的每日可贴人数(dailyEmotionUserLimit)。
+     */
+    private boolean receiverFriendLimitReached(DdConfig config,
+                                               Map<Long, Set<Long>> receiverGivers,
+                                               long receiverUid, String name,
+                                               DdConfig.Group group) {
+        int limit = config == null ? 0 : config.dailyEmotionUserLimit;
+        if (limit <= 0 || receiverUid <= 0L || receiverGivers == null) {
+            return false;
+        }
+        Set<Long> givers = receiverGivers.get(receiverUid);
+        int count = givers == null ? 0 : givers.size();
+        if (count < limit) {
+            return false;
+        }
+        // 自己已经在该接收人的好友里, 重复贴不增加好友人数, 不受该上限影响
+        if (givers.contains(selfUidForRun)) {
+            return false;
+        }
+        DdRuntime.log("贴贴", rtGroup(group) + " 用户=" + name + "(" + receiverUid + ")"
+                + " 当天已被 " + count + " 个好友贴过, 达到好友人数上限(" + limit + "), 跳过发送");
+        return true;
+    }
+
     private void runEmotion(DdConfig config, DdConfig.Group group, long selfUid,
                             Map<Long, Integer> givenTotals, List<?> preloaded) {
         if (group.targets.isEmpty()) {
@@ -658,6 +693,8 @@ public class DdTaskRunner {
                     rtGroup(group) + " 无有效目标用户");
             return;
         }
+        // 接收人当天已被多少不同好友贴过, 达到服务端好友人数上限的直接跳过
+        Map<Long, Set<Long>> receiverGivers = DdEmotionJournal.giversByReceiverToday();
         StringBuilder targetText = new StringBuilder();
         for (Map.Entry<Long, String> entry : targets.entrySet()) {
             if (targetText.length() > 0) {
@@ -762,7 +799,7 @@ public class DdTaskRunner {
             int sent = 0;
             int failCount = 0;
             // 贴过补充: 明细里有我贴过该消息的记录但消息上贴贴消失(手动贴后被取消)的, 先补贴恢复标记
-            backfillCancelledEmotions(config, group, uid, name, own, selfGifts);
+            backfillCancelledEmotions(config, group, uid, name, own, selfGifts, receiverGivers);
             while (remaining > 0 && sent < 500 && failCount < 5) {
                 if (DdEmotionJournal.isEmotionBlocked()) {
                     DdRuntime.log("贴贴", group.name + " 服务端已限制能量表情, 停止继续贴贴");
@@ -811,6 +848,9 @@ public class DdTaskRunner {
                 if (dailyCheck == EMOTION_LIMIT_SKIP_USER) {
                     break;
                 }
+                if (receiverFriendLimitReached(config, receiverGivers, uid, name, group)) {
+                    break;
+                }
                 awaitEmotionSlot();
                 DdRuntime.log("贴贴", rtGroup(group) + " 用户=" + name + "(" + uid + ")"
                         + " 消息=\"" + adapter.messageText(message) + "\"(" + messageId + ")"
@@ -834,6 +874,13 @@ public class DdTaskRunner {
                             budget, given, adapter.messageText(message));
                     // 同步内存视图, 同一轮后续候选判断也能立即看到
                     selfGifts.computeIfAbsent(messageId, key -> new HashSet<>()).add(tier.id);
+                    // 本轮已给该接收人贴过, 好友人数统计随之更新
+                    Set<Long> receiverSet = receiverGivers.get(uid);
+                    if (receiverSet == null) {
+                        receiverSet = new HashSet<>();
+                        receiverGivers.put(uid, receiverSet);
+                    }
+                    receiverSet.add(selfUid);
                     // 贴贴成功会由 DdEmotionJournal 写入 water 日志(镜像 record/runtime)
                     if (emotionSentInRun % 9 == 0) {
                         DdHostEntry.showToast("贴贴运行中: 已发送 " + emotionSentInRun + " 条");
@@ -926,6 +973,8 @@ public class DdTaskRunner {
             return;
         }
         int perMessage = group.blindEnergy;
+        // 接收人当天已被多少不同好友贴过, 达到服务端好友人数上限的直接跳过
+        Map<Long, Set<Long>> receiverGivers = DdEmotionJournal.giversByReceiverToday();
         long todayStart = todayStart();
         List<Object> candidates = new ArrayList<>();
         for (Object message : messages) {
@@ -1003,6 +1052,10 @@ public class DdTaskRunner {
                 userLimitSkipped.add(uid);
                 continue;
             }
+            if (receiverFriendLimitReached(config, receiverGivers, uid, name, group)) {
+                userLimitSkipped.add(uid);
+                continue;
+            }
             awaitEmotionSlot();
             DdRuntime.log("盲贴", rtGroup(group) + " 用户=" + name + "(" + uid + ")"
                     + " 消息=\"" + text + "\"(" + messageId + ")"
@@ -1020,6 +1073,13 @@ public class DdTaskRunner {
                         adapter.createdTime(message), uid, name, selfUid, tier.id, tier.energy,
                         perMessage, tier.energy, text);
                 selfGifts.computeIfAbsent(messageId, key -> new HashSet<>()).add(tier.id);
+                // 本轮已给该接收人贴过, 好友人数统计随之更新
+                Set<Long> receiverSet = receiverGivers.get(uid);
+                if (receiverSet == null) {
+                    receiverSet = new HashSet<>();
+                    receiverGivers.put(uid, receiverSet);
+                }
+                receiverSet.add(selfUid);
                 if (emotionSentInRun % 9 == 0) {
                     DdHostEntry.showToast("贴贴运行中: 已发送 " + emotionSentInRun + " 条");
                 }
@@ -1153,7 +1213,12 @@ public class DdTaskRunner {
      */
     private void backfillCancelledEmotions(DdConfig config, DdConfig.Group group, long uid, String name,
                                            List<Object> own,
-                                           Map<Long, Set<String>> selfGifts) {
+                                           Map<Long, Set<String>> selfGifts,
+                                           Map<Long, Set<Long>> receiverGivers) {
+        // 接收人好友人数已达上限时, 补回被取消的贴也会失败
+        if (receiverFriendLimitReached(config, receiverGivers, uid, name, group)) {
+            return;
+        }
         for (Object candidate : new ArrayList<>(own)) {
             if (DdEmotionJournal.isEmotionBlocked()) {
                 DdRuntime.log("贴贴", group.name + " 服务端已限制能量表情, 停止贴过补充");
@@ -1341,6 +1406,56 @@ public class DdTaskRunner {
         }
         DdRuntime.log("群成员", group.name + " 最近消息成员 " + members.size() + " 人: " + text);
         DdGroupCache.mergeMembers(group.cid, fills);
+    }
+
+    /**
+     * 贴贴记录/查漏前补齐本次消息发送者的昵称缓存, 每个群每轮最多刷新一次。
+     * 刷新后仍缺昵称时提示打开群成员列表, 避免记录里只剩 uid。
+     */
+    private void ensureMemberCache(DdConfig.Group group, List<?> messages) {
+        if (group == null || messages == null || messages.isEmpty()) {
+            return;
+        }
+        Set<Long> uids = new HashSet<>();
+        for (Object message : messages) {
+            long uid = adapter.senderId(message);
+            if (uid > 0L) {
+                uids.add(uid);
+            }
+        }
+        if (uids.isEmpty()) {
+            return;
+        }
+        Map<Long, String> cached = DdGroupCache.loadMembers(group.cid);
+        int missing = 0;
+        for (Long uid : uids) {
+            String name = cached.get(uid);
+            if (name == null || name.isEmpty()) {
+                missing++;
+            }
+        }
+        if (missing == 0 || !memberCacheChecked.add(group.cid)) {
+            return;
+        }
+        Map<Long, String> fresh = adapter.queryMembers(group.cid);
+        if (fresh != null && !fresh.isEmpty()) {
+            DdGroupCache.mergeMembers(group.cid, fresh);
+        }
+        Map<Long, String> after = DdGroupCache.loadMembers(group.cid);
+        int stillMissing = 0;
+        for (Long uid : uids) {
+            String name = after.get(uid);
+            if (name == null || name.isEmpty()) {
+                stillMissing++;
+            }
+        }
+        DdRuntime.log("群成员", group.name + " 昵称缓存 缺少=" + missing
+                + " 刷新后缺少=" + stillMissing);
+        if (stillMissing > 0) {
+            DdRecord.record("群成员", "群[" + group.name + "]有" + stillMissing
+                            + "人缺少昵称，建议打开钉钉群成员列表刷新后重试",
+                    rtGroup(group) + " 缺少昵称=" + stillMissing);
+        }
     }
 
     /**

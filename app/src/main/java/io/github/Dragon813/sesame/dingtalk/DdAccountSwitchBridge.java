@@ -110,6 +110,8 @@ public final class DdAccountSwitchBridge {
 
     private static void onSwitchActivityResumed(Activity activity) {
         Intent intent = activity.getIntent();
+        // 用户进入切号页后开启手动抓包窗口, 页面上的账号服务调用才写入 debug 日志
+        DdCapture.beginManualCapture();
         String targetUid = intent == null ? null : intent.getStringExtra(EXTRA_AUTO_SWITCH_UID);
         boolean syncOnly = intent != null && intent.getBooleanExtra(EXTRA_SYNC_ONLY, false);
         long now = System.currentTimeMillis();
@@ -291,12 +293,21 @@ public final class DdAccountSwitchBridge {
     }
 
     /**
+     * 仅后台无界面同步账号, 任何情况下都不拉起切换账号页。
+     * 用于进程启动等自动场景, 避免打扰正在使用手机的用户。
+     */
+    public static boolean requestHeadlessSync() {
+        return appContext != null && tryHeadlessSyncOrSwitch(null);
+    }
+
+    /**
      * 优先在后台无界面同步全部已保存登录账号；失败时再降级拉起钉钉切换账号页。
      */
     public static boolean requestSyncFromSwitchPage() {
         if (appContext == null) {
             return false;
         }
+        DdCapture.beginModuleCapture();
         if (tryHeadlessSyncOrSwitch(null)) {
             return true;
         }
@@ -319,8 +330,14 @@ public final class DdAccountSwitchBridge {
             DdRuntime.log(TAG, "appContext 为空，无法发起切号");
             return false;
         }
+        DdCapture.beginModuleCapture();
         if (tryHeadlessSyncOrSwitch(targetUid)) {
             return true;
+        }
+        // 已知账号不足 2 个时切换页里也没有可切换的目标, 不再拉起页面
+        if (DdAccountSwitchConfig.getAccountSwitchAccounts().size() < 2) {
+            DdRuntime.log(TAG, "已知钉钉账号不足 2 个, 跳过切号: " + targetUid);
+            return false;
         }
         DdRuntime.log(TAG, "后台无界面切号不可用，降级拉起 SwitchAccountActivity");
         pendingSwitchUid = targetUid;

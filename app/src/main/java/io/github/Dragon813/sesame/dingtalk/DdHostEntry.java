@@ -197,9 +197,13 @@ public class DdHostEntry {
         lwpClient = new DdLwpClient(hostClassLoader);
         runner = new DdTaskRunner(adapter, lwpClient);
         DdCapture.install(hostClassLoader);
-        DdCapture.hookSender(profile.senderClass);
+        if (profile.emotionSupported) {
+            DdCapture.hookSender(profile.senderClass);
+        }
         DdEmotionObserver.install(hostClassLoader, adapter, appContext);
-        DdEmotionTiers.install(hostClassLoader, profile.senderClass);
+        if (profile.emotionSupported) {
+            DdEmotionTiers.install(hostClassLoader, profile.senderClass);
+        }
         DdAvatarCache.init(hostClassLoader);
         DdAccountLimitHook.install(hostClassLoader);
         DdAccountSwitchBridge.install(hostClassLoader, appContext, adapter);
@@ -226,13 +230,13 @@ public class DdHostEntry {
         startKeepAlive();
         if (!profile.supported) {
             DdRuntime.log("启动", "钉钉版本=" + versionName + "(" + versionCode
-                    + ") 低于支持下限 7.6.55, 已停用");
+                    + ") 低于支持下限 7.6.20, 已停用");
             return;
         }
         refreshAccount();
         DdAccountSwitchBridge.syncKnownAccountsSilently();
-        // 模块启动时自动同步钉钉已保存账号列表, 不再由设置页手动触发
-        runQueryAsync(() -> DdAccountSwitchBridge.requestSyncFromSwitchPage());
+        // 模块启动时只做后台无界面同步, 不拉起切换账号页(单账号时会弹出无意义的切号界面)
+        runQueryAsync(() -> DdAccountSwitchBridge.requestHeadlessSync());
         refreshLogSwitches();
         scheduleAlarm();
         runQueryAsync(() -> {
@@ -301,11 +305,18 @@ public class DdHostEntry {
                 DdRuntime.log("账号", "钉钉=" + nick + "(" + uid + ")"
                         + " userId=" + userId + " corpId=" + corpId);
                 boolean first = oldUid <= 0L && oldUserId.isEmpty();
-                DdRecord.record("账号信息",
-                        "账号[" + nick + "]" + (first ? "，首次获取并初始化" : ""),
-                        "当前钉钉账号=" + nick + "(" + uid + ")"
-                                + " userId=" + userId + " corpId=" + corpId
-                                + (first ? " (首次获取并初始化)" : ""));
+                // 只有首次获取或账号信息变化时才写 record, 避免每次刷新都输出一行
+                boolean changed = first || oldUid != uid
+                        || !nick.equals(old.optString("nick", ""))
+                        || !userId.equals(oldUserId)
+                        || !corpId.equals(old.optString("corpId", ""));
+                if (changed) {
+                    DdRecord.record("账号信息",
+                            "账号[" + nick + "]" + (first ? "，首次获取并初始化" : ""),
+                            "当前钉钉账号=" + nick + "(" + uid + ")"
+                                    + " userId=" + userId + " corpId=" + corpId
+                                    + (first ? " (首次获取并初始化)" : ""));
+                }
             }
         } catch (Throwable t) {
             Log.printStackTrace(t);
@@ -332,7 +343,7 @@ public class DdHostEntry {
                         break;
                     case ACTION_RUN:
                         if (!profile.supported) {
-                            DdRuntime.log("跳过", "钉钉版本低于支持下限 7.6.55");
+                            DdRuntime.log("跳过", "钉钉版本低于支持下限 7.6.20");
                             break;
                         }
                         DdRuntime.log("指令", "收到立即执行指令");
@@ -346,7 +357,7 @@ public class DdHostEntry {
                         break;
                     case ACTION_ALARM:
                         if (!profile.supported) {
-                            DdRuntime.log("跳过", "钉钉版本低于支持下限 7.6.55");
+                            DdRuntime.log("跳过", "钉钉版本低于支持下限 7.6.20");
                             break;
                         }
                         DdRuntime.log("定时", "闹钟触发");

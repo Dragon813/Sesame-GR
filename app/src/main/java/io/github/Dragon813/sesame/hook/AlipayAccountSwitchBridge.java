@@ -68,6 +68,23 @@ public final class AlipayAccountSwitchBridge {
         return ApplicationHook.getUserId();
     }
 
+    /**
+     * 宿主原始账号对象列表，供账号页适配器直接替换。
+     * 与 {@link #accounts()} 不同，这里保留宿主的 AlipayUser 对象类型，避免适配器渲染失败。
+     */
+    public static List<?> rawAccounts() {
+        try {
+            Object accountService = service("AccountService");
+            Object raw = XposedHelpers.callMethod(accountService, "getLoginedAlipayUser");
+            if (raw instanceof List && !((List<?>) raw).isEmpty()) {
+                return new ArrayList<>((List<?>) raw);
+            }
+        } catch (Throwable t) {
+            Log.printStackTrace(TAG + "#读取原始账号列表失败", t);
+        }
+        return new ArrayList<>();
+    }
+
     /** 支付宝本地保存的全部登录账号。 */
     public static List<HostAccount> accounts() throws Throwable {
         LinkedHashMap<String, HostAccount> result = new LinkedHashMap<>();

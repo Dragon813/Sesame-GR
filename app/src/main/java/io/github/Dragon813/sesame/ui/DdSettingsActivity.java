@@ -8,6 +8,7 @@ import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.res.ColorStateList;
+import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.net.Uri;
@@ -15,8 +16,13 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.Editable;
 import android.text.InputType;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
 import android.text.TextUtils;
+import android.text.TextWatcher;
+import android.text.style.ForegroundColorSpan;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.Menu;
@@ -49,12 +55,15 @@ import org.json.JSONObject;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Date;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -70,10 +79,12 @@ import io.github.Dragon813.sesame.dingtalk.DdConfig;
 import io.github.Dragon813.sesame.dingtalk.DdCapture;
 import io.github.Dragon813.sesame.dingtalk.DdConfigV2;
 import io.github.Dragon813.sesame.dingtalk.DdEmotionJournal;
+import io.github.Dragon813.sesame.dingtalk.DdEnergyLogSync;
 import io.github.Dragon813.sesame.dingtalk.DdGroupCache;
 import io.github.Dragon813.sesame.dingtalk.DdHostEntry;
 import io.github.Dragon813.sesame.dingtalk.DdRecord;
 import io.github.Dragon813.sesame.dingtalk.DdRuntime;
+import io.github.Dragon813.sesame.dingtalk.DdVerifyStats;
 import io.github.Dragon813.sesame.entity.CooperateUser;
 import io.github.Dragon813.sesame.util.FileUtil;
 import io.github.Dragon813.sesame.util.JsonUtil;
@@ -93,6 +104,15 @@ public class DdSettingsActivity extends BaseActivity {
     private static final String ACTION_RUN = "com.alibaba.android.rimet.sesame.dd.run";
 
     private static final String DINGTALK_PACKAGE = "com.alibaba.android.rimet";
+
+    private static final String ALIPAY_PACKAGE = "com.eg.android.AlipayGphone";
+
+    /** 设置页手动同步: 请求支付宝进程拉取能量动态, 并接收其回包 */
+    private static final String ACTION_ALIPAY_ENERGY_DYNAMIC =
+            "com.eg.android.AlipayGphone.sesame.energyDynamic";
+
+    private static final String ACTION_ALIPAY_ENERGY_DYNAMIC_RESULT =
+            "io.github.Dragon813.sesame.energyDynamic";
 
     private static final int EXPORT_REQUEST_CODE = 1;
 
@@ -172,6 +192,16 @@ public class DdSettingsActivity extends BaseActivity {
     /** “应贴”选项卡的群列表容器 */
     private LinearLayout beGroupListContainer;
 
+    /** 应贴页差异树: 展开状态与当天互贴数据缓存, 键为 cid|give / cid|recv / cid|give|uid */
+    private final Set<String> beDiffExpanded = new HashSet<>();
+
+    private final Set<String> beDiffMemberExpanded = new HashSet<>();
+
+    private final Map<String, DdEmotionJournal.Interact> beInteractCache = new LinkedHashMap<>();
+
+    /** 每个群的差异树收起动作, 切到其它群时用来收起非当前群的树 */
+    private final Map<String, List<Runnable>> beDiffCollapsers = new LinkedHashMap<>();
+
     /** “盲贴”选项卡的群列表容器 */
     private LinearLayout blindGroupListContainer;
 
@@ -214,6 +244,36 @@ public class DdSettingsActivity extends BaseActivity {
 
     private MemberAdapter openPairAdapter;
 
+    /** 核贴页: 汇总文字、群表容器与偏离间隔输入框 */
+    private TextView verifyStatsView;
+
+    private LinearLayout verifyGroupListContainer;
+
+    private EditText verifyDeviationInput;
+
+    /** 核贴页“同步支付宝数据”按钮, 同步期间禁用避免重复请求 */
+    private Button verifySyncButton;
+
+    /** 手动同步时实际查询的支付宝账号, 核贴按该账号过滤, 不要求与钉钉账号绑定关系一致 */
+    private String verifyAlipayUid = "";
+
+    private final Runnable verifySyncTimeoutRunnable = () -> {
+        if (verifySyncButton != null) {
+            verifySyncButton.setEnabled(true);
+        }
+        ToastUtil.show(DdSettingsActivity.this, "同步支付宝数据超时, 请确认支付宝正在运行");
+    };
+
+    private final Runnable verifyRefreshRunnable = () -> {
+        applyVerifyDeviation();
+        buildVerifyStats();
+    };
+
+    /** 核贴页当前展开的群与成员, 刷新统计后保持展开状态 */
+    private final Set<String> expandedVerifyGroups = new HashSet<>();
+
+    private final Set<String> expandedVerifyMembers = new HashSet<>();
+
     /** 统一管理延时刷新任务, 页面结束时移除, 避免回调操作已销毁的界面 */
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
 
@@ -255,6 +315,7 @@ public class DdSettingsActivity extends BaseActivity {
         addTab("watering", "浇水", buildWateringTab());
         addTab("blindEmotion", "盲贴", buildBlindEmotionTab());
         addTab("emotion", "互贴", buildEmotionTab());
+        addTab("verify", "核贴", buildVerifyTab());
         addTab("taEmotion", "贴情", buildTaEmotionTab());
         addTab("beEmotion", "应贴", buildBeEmotionTab());
         addTab("records", "记录", buildRecordsTab());
@@ -283,7 +344,15 @@ public class DdSettingsActivity extends BaseActivity {
                 notifyDingTalk(DdHostEntry.ACTION_QUERY_GROUPS);
                 buildTaGroupList();
                 uiHandler.postDelayed(this::buildTaGroupList, 1500);
+            } else if ("verify".equals(tabTag)) {
+                // 首次打开或从其它页切回时, 群和成员的展开状态全部收起
+                expandedVerifyGroups.clear();
+                expandedVerifyMembers.clear();
+                buildVerifyStats();
             } else if ("beEmotion".equals(tabTag)) {
+                // 首次打开或从其它页切回时收起差异树
+                beDiffExpanded.clear();
+                beDiffMemberExpanded.clear();
                 notifyDingTalk(DdHostEntry.ACTION_QUERY_GROUPS);
                 buildBeGroupList();
                 uiHandler.postDelayed(this::buildBeGroupList, 1500);
@@ -366,6 +435,341 @@ public class DdSettingsActivity extends BaseActivity {
         return layout;
     }
 
+    private View buildVerifyTab() {
+        LinearLayout layout = newContent();
+        TextView desc = new TextView(this);
+        desc.setText("通过核对支付宝侧森林能量明细，贴贴能量及时间，确认钉钉侧收到的贴贴是否有效，下方设置时间间隔以毫秒为单位。");
+        desc.setTextSize(13f);
+        desc.setPadding(0, 0, 0, 8);
+        layout.addView(desc);
+        LinearLayout intervalRow = new LinearLayout(this);
+        intervalRow.setOrientation(LinearLayout.HORIZONTAL);
+        intervalRow.setGravity(Gravity.CENTER_VERTICAL);
+        intervalRow.setPadding(0, 0, 0, 6);
+        verifySyncButton = new Button(this);
+        verifySyncButton.setText("同步\n支付宝数据");
+        verifySyncButton.setTextSize(12f);
+        verifySyncButton.setSingleLine(false);
+        verifySyncButton.setGravity(Gravity.CENTER);
+        verifySyncButton.setOnClickListener(v -> requestAlipayEnergySync());
+        // 三个控件按 3:3:2 分配宽度, 按钮排第一列
+        verifySyncButton.setLayoutParams(new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 3f));
+        intervalRow.addView(verifySyncButton);
+        TextView label = new TextView(this);
+        label.setText("判断偏离间隔\n(毫秒)");
+        label.setTextSize(14f);
+        label.setSingleLine(false);
+        label.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams labelParams = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 3f);
+        labelParams.setMarginStart(dp(10));
+        label.setLayoutParams(labelParams);
+        intervalRow.addView(label);
+        verifyDeviationInput = new EditText(this);
+        verifyDeviationInput.setInputType(InputType.TYPE_CLASS_NUMBER);
+        verifyDeviationInput.setSingleLine(true);
+        verifyDeviationInput.setGravity(Gravity.CENTER);
+        verifyDeviationInput.setText(String.valueOf(verifyDeviationMs()));
+        LinearLayout.LayoutParams inputParams = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 2f);
+        inputParams.setMarginStart(dp(10));
+        verifyDeviationInput.setLayoutParams(inputParams);
+        verifyDeviationInput.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+            }
+
+            @Override
+            public void afterTextChanged(Editable s) {
+                uiHandler.removeCallbacks(verifyRefreshRunnable);
+                uiHandler.postDelayed(verifyRefreshRunnable, 600L);
+            }
+        });
+        intervalRow.addView(verifyDeviationInput);
+        layout.addView(intervalRow);
+        verifyStatsView = new TextView(this);
+        verifyStatsView.setTextSize(12f);
+        verifyStatsView.setPadding(0, 0, 0, 8);
+        layout.addView(verifyStatsView);
+        verifyGroupListContainer = new LinearLayout(this);
+        verifyGroupListContainer.setOrientation(LinearLayout.VERTICAL);
+        layout.addView(verifyGroupListContainer);
+        buildVerifyStats();
+        return layout;
+    }
+
+    /** 当前生效的判断偏离间隔(毫秒)。 */
+    private int verifyDeviationMs() {
+        int value = DdConfigV2.INSTANCE.getVerifyDeviationMs();
+        return value >= 0 ? value : 800;
+    }
+
+    /** 把输入框里的偏离间隔写回配置, 输入非法时保持原值。 */
+    private void applyVerifyDeviation() {
+        if (verifyDeviationInput == null) {
+            return;
+        }
+        int value;
+        try {
+            value = Integer.parseInt(verifyDeviationInput.getText().toString().trim());
+        } catch (Throwable t) {
+            return;
+        }
+        value = Math.max(0, Math.min(600000, value));
+        if (DdConfigV2.INSTANCE.getVerifyDeviationMs() == value) {
+            return;
+        }
+        DdConfigV2.INSTANCE.setVerifyDeviationMs(value);
+        saveQuietly(false);
+    }
+
+    /** 通知支付宝进程拉取森林能量动态, 回包后再筛选支付宝日志同步到钉钉日志 */
+    private void requestAlipayEnergySync() {
+        if (verifySyncButton == null) {
+            return;
+        }
+        verifySyncButton.setEnabled(false);
+        ToastUtil.show(this, "正在同步支付宝数据…");
+        try {
+            Intent intent = new Intent(ACTION_ALIPAY_ENERGY_DYNAMIC);
+            intent.setPackage(ALIPAY_PACKAGE);
+            sendBroadcast(intent);
+        } catch (Throwable t) {
+            Log.printStackTrace(t);
+            verifySyncButton.setEnabled(true);
+            ToastUtil.show(this, "同步请求发送失败");
+            return;
+        }
+        uiHandler.removeCallbacks(verifySyncTimeoutRunnable);
+        uiHandler.postDelayed(verifySyncTimeoutRunnable, 30000L);
+    }
+
+    /** 支付宝侧能量动态拉取完成: 把支付宝日志中的贴贴能量记录补到钉钉日志并刷新核贴统计 */
+    private void handleAlipayEnergyDynamicResult(Intent intent) {
+        uiHandler.removeCallbacks(verifySyncTimeoutRunnable);
+        if (verifySyncButton != null) {
+            verifySyncButton.setEnabled(true);
+        }
+        if (!intent.getBooleanExtra("success", false)) {
+            String message = intent.getStringExtra("message");
+            ToastUtil.show(this, TextUtils.isEmpty(message) ? "支付宝数据同步失败" : message);
+            return;
+        }
+        final int fetched = intent.getIntExtra("lines", 0);
+        String syncedUid = intent.getStringExtra("uid");
+        verifyAlipayUid = syncedUid == null ? "" : syncedUid.trim();
+        new Thread(() -> {
+            int appended = 0;
+            try {
+                appended = DdEnergyLogSync.sync(config.logKeepDays);
+            } catch (Throwable t) {
+                Log.printStackTrace(t);
+            }
+            final int added = appended;
+            uiHandler.post(() -> {
+                buildVerifyStats();
+                ToastUtil.show(DdSettingsActivity.this,
+                        "支付宝新增" + fetched + "条, 钉钉侧追加" + added + "条");
+            });
+        }, "dd-verify-sync").start();
+    }
+
+    /** 汇总当天收到的贴贴并按群展示核贴结果。 */
+    private void buildVerifyStats() {
+        if (verifyStatsView == null || verifyGroupListContainer == null
+                || isFinishing() || isDestroyed()) {
+            return;
+        }
+        long selfUid = 0L;
+        try {
+            selfUid = DdAccount.load().optLong("uid", 0L);
+        } catch (Throwable ignored) {
+        }
+        List<DdVerifyStats.Group> stats = DdVerifyStats.today(new ArrayList<>(config.groups),
+                selfUid, verifyDeviationMs(), String.valueOf(selfUid), verifyAlipayUid);
+        int total = 0;
+        int energy = 0;
+        int confirmed = 0;
+        int unconfirmedEnergy = 0;
+        for (DdVerifyStats.Group stat : stats) {
+            total += stat.totalCount;
+            energy += stat.totalEnergy;
+            confirmed += stat.confirmedCount;
+            unconfirmedEnergy += stat.unconfirmedEnergy;
+        }
+        verifyStatsView.setText("今日收到贴贴" + total + "条，贴贴能量" + energy
+                + "g，核查确认" + confirmed + "条，未确认" + unconfirmedEnergy + "g。");
+        verifyGroupListContainer.removeAllViews();
+        if (stats.isEmpty()) {
+            TextView empty = new TextView(this);
+            empty.setText("暂无收到贴贴记录");
+            empty.setTextSize(13f);
+            empty.setPadding(dp(12), dp(12), dp(12), dp(12));
+            verifyGroupListContainer.addView(empty);
+            return;
+        }
+        for (DdVerifyStats.Group stat : stats) {
+            verifyGroupListContainer.addView(createVerifyGroupBlock(stat));
+        }
+    }
+
+    /** 群块: 群行 + 可展开的成员列表。 */
+    private View createVerifyGroupBlock(DdVerifyStats.Group stat) {
+        LinearLayout block = new LinearLayout(this);
+        block.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout memberList = new LinearLayout(this);
+        memberList.setOrientation(LinearLayout.VERTICAL);
+        boolean expanded = expandedVerifyGroups.contains(stat.cid);
+        memberList.setVisibility(expanded ? View.VISIBLE : View.GONE);
+        if (expanded) {
+            fillVerifyMembers(stat, memberList);
+        }
+        View row = createVerifyGroupRow(stat);
+        row.setOnClickListener(v -> {
+            clearSearchFocus();
+            boolean show = memberList.getVisibility() != View.VISIBLE;
+            if (show) {
+                expandedVerifyGroups.add(stat.cid);
+                fillVerifyMembers(stat, memberList);
+                memberList.setVisibility(View.VISIBLE);
+            } else {
+                expandedVerifyGroups.remove(stat.cid);
+                memberList.setVisibility(View.GONE);
+            }
+        });
+        block.addView(row);
+        block.addView(memberList);
+        return block;
+    }
+
+    /** 展开群后填充给我贴贴的成员, 按未确认条数降序。 */
+    private void fillVerifyMembers(DdVerifyStats.Group stat, LinearLayout container) {
+        container.removeAllViews();
+        Map<Long, String> avatars = DdGroupCache.loadAvatars(stat.cid);
+        for (DdVerifyStats.Member member : stat.members) {
+            container.addView(createVerifyMemberBlock(stat, member, avatars));
+        }
+    }
+
+    /** 成员块: 成员行 + 可展开的贴贴明细。 */
+    private View createVerifyMemberBlock(DdVerifyStats.Group stat, DdVerifyStats.Member member,
+                                         Map<Long, String> avatars) {
+        LinearLayout block = new LinearLayout(this);
+        block.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setMinimumHeight(dp(46));
+        row.setPadding(dp(30), dp(8), dp(12), dp(8));
+        row.setBackground(selectableBackground());
+        ImageView avatar = new ImageView(this);
+        LinearLayout.LayoutParams avatarParams = new LinearLayout.LayoutParams(dp(32), dp(32));
+        avatarParams.setMarginEnd(dp(10));
+        avatar.setLayoutParams(avatarParams);
+        avatar.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        DdAvatarLoader.loadMember(avatar, avatars.get(member.uid), member.name);
+        row.addView(avatar);
+        TextView name = new TextView(this);
+        name.setText(member.name);
+        name.setTextSize(13f);
+        // 昵称最多两行, 超出用省略号
+        name.setSingleLine(false);
+        name.setMaxLines(2);
+        name.setEllipsize(TextUtils.TruncateAt.END);
+        name.setLayoutParams(new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        row.addView(name);
+        TextView detail = new TextView(this);
+        detail.setText("已贴" + member.events.size() + "条/未确认" + member.unconfirmedCount + "条");
+        detail.setTextSize(12f);
+        detail.setPadding(dp(10), 0, 0, 0);
+        row.addView(detail);
+        LinearLayout eventList = new LinearLayout(this);
+        eventList.setOrientation(LinearLayout.VERTICAL);
+        String key = stat.cid + "|" + member.uid;
+        boolean expanded = expandedVerifyMembers.contains(key);
+        eventList.setVisibility(expanded ? View.VISIBLE : View.GONE);
+        if (expanded) {
+            fillVerifyEvents(member, eventList);
+        }
+        row.setOnClickListener(v -> {
+            clearSearchFocus();
+            boolean show = eventList.getVisibility() != View.VISIBLE;
+            if (show) {
+                expandedVerifyMembers.add(key);
+                fillVerifyEvents(member, eventList);
+                eventList.setVisibility(View.VISIBLE);
+            } else {
+                expandedVerifyMembers.remove(key);
+                eventList.setVisibility(View.GONE);
+            }
+        });
+        block.addView(row);
+        block.addView(eventList);
+        return block;
+    }
+
+    /** 填充单个成员给我贴贴的明细, 已确认绿色、未确认橙色。 */
+    private void fillVerifyEvents(DdVerifyStats.Member member, LinearLayout container) {
+        container.removeAllViews();
+        List<DdVerifyStats.Event> events = new ArrayList<>(member.events);
+        Collections.sort(events, (a, b) -> Long.compare(a.time, b.time));
+        SimpleDateFormat format = new SimpleDateFormat("HH:mm:ss.SSS", Locale.getDefault());
+        for (DdVerifyStats.Event event : events) {
+            TextView row = new TextView(this);
+            String time = event.time > 0L ? format.format(new Date(event.time)) : "--:--:--";
+            String status = event.confirmed ? "已确认" : "未确认";
+            SpannableStringBuilder text = new SpannableStringBuilder();
+            text.append(time).append("【").append(String.valueOf(event.energy)).append("g】");
+            int start = text.length();
+            text.append(status);
+            text.setSpan(new ForegroundColorSpan(event.confirmed
+                            ? Color.parseColor("#2E7D32") : Color.parseColor("#EF6C00")),
+                    start, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            row.setText(text);
+            row.setTextSize(13f);
+            row.setPadding(dp(72), dp(4), dp(12), dp(4));
+            container.addView(row);
+        }
+    }
+
+    /** 核贴群表的一行: 群头像 + 两行群名 + 未确认条数。 */
+    private View createVerifyGroupRow(DdVerifyStats.Group stat) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setMinimumHeight(dp(50));
+        row.setPadding(dp(12), dp(12), dp(12), dp(12));
+        row.setBackground(selectableBackground());
+        ImageView avatar = new ImageView(this);
+        LinearLayout.LayoutParams avatarParams = new LinearLayout.LayoutParams(dp(40), dp(40));
+        avatarParams.setMarginEnd(dp(10));
+        avatar.setLayoutParams(avatarParams);
+        avatar.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        DdAvatarLoader.loadGroup(avatar, stat.cid, stat.name);
+        row.addView(avatar);
+        TextView name = new TextView(this);
+        name.setText(stat.name == null || stat.name.isEmpty() ? stat.cid : stat.name);
+        name.setTextSize(14f);
+        name.setSingleLine(false);
+        name.setMaxLines(2);
+        name.setEllipsize(null);
+        name.setLayoutParams(new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        row.addView(name);
+        TextView unconfirmed = new TextView(this);
+        unconfirmed.setText("未确认：" + stat.unconfirmedCount);
+        unconfirmed.setTextSize(12f);
+        unconfirmed.setPadding(dp(12), 0, 0, 0);
+        row.addView(unconfirmed);
+        return row;
+    }
+
     private View buildBeEmotionTab() {
         LinearLayout layout = newContent();
         TextView accountView = new TextView(this);
@@ -391,7 +795,11 @@ public class DdSettingsActivity extends BaseActivity {
     }
 
     private void buildBeGroupList() {
-        buildGroupListInto(beGroupListContainer, this::openBeMemberList, beGroupFilter);
+        // 数据缓存与收缩登记每次重建都要刷新, 展开状态只在切选项卡/进成员列表时清,
+        // 否则进页面 1.5 秒后的自动刷新会把刚展开的树收起来
+        beInteractCache.clear();
+        beDiffCollapsers.clear();
+        buildGroupListInto(beGroupListContainer, this::openBeMemberList, beGroupFilter, true);
     }
 
     /** “盲贴”选项卡: 按时间段 + 正则匹配群内消息, 勾选的群按指定能量贴贴。 */
@@ -1022,12 +1430,12 @@ public class DdSettingsActivity extends BaseActivity {
 
     /** 贴贴页直接列出群, 行高/左右留白与支付宝旧 UI 配置列表一致。 */
     private void buildGroupList() {
-        buildGroupListInto(groupListContainer, this::openMemberList, emotionGroupFilter);
+        buildGroupListInto(groupListContainer, this::openMemberList, emotionGroupFilter, false);
     }
 
     /** “TA贴”页的群列表, 点群进入成员列表(点成员看互贴详情)。 */
     private void buildTaGroupList() {
-        buildGroupListInto(taGroupListContainer, this::openTaMemberList, taGroupFilter);
+        buildGroupListInto(taGroupListContainer, this::openTaMemberList, taGroupFilter, false);
     }
 
     private interface GroupClickListener {
@@ -1035,7 +1443,7 @@ public class DdSettingsActivity extends BaseActivity {
     }
 
     private void buildGroupListInto(LinearLayout container, GroupClickListener onGroupClick,
-                                    String filter) {
+                                    String filter, boolean withDiff) {
         if (container == null || isFinishing() || isDestroyed()) {
             return;
         }
@@ -1072,8 +1480,13 @@ public class DdSettingsActivity extends BaseActivity {
                 configuredMap.get(b), configuredMap.get(a)));
         for (DdConfig.Group group : matchedGroups) {
             int configured = configuredMap.get(group);
-            container.addView(createGroupRow(group, configured,
-                    v -> onGroupClick.onGroupClick(group)));
+            if (withDiff) {
+                container.addView(createBeGroupBlock(group, configured,
+                        v -> onGroupClick.onGroupClick(group)));
+            } else {
+                container.addView(createGroupRow(group, configured,
+                        v -> onGroupClick.onGroupClick(group)));
+            }
         }
         if (matchedGroups.isEmpty()) {
             TextView empty = new TextView(this);
@@ -1121,6 +1534,293 @@ public class DdSettingsActivity extends BaseActivity {
     private int configuredCount(DdConfig.Group group) {
         // target 存在即表示该成员已配置; count<=0 的旧数据仍按全局每日次数执行
         return group.targets.size();
+    }
+
+    /**
+     * 应贴页的群块: 群标题行 + “查询贴送差异明细” + “查询贴收差异明细”, 三行为一组,
+     * 组与组之间沿用盲贴页的分割线样式。
+     */
+    private View createBeGroupBlock(DdConfig.Group group, int configured,
+                                    View.OnClickListener listener) {
+        LinearLayout block = new LinearLayout(this);
+        block.setOrientation(LinearLayout.VERTICAL);
+        block.addView(createGroupRow(group, configured, listener));
+        block.addView(createBeDiffSection(group, "give"));
+        block.addView(createBeDiffSection(group, "recv"));
+        View divider = new View(this);
+        divider.setBackgroundColor(0xFFBDBDBD);
+        block.addView(divider, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
+        return block;
+    }
+
+    /** 差异树的一行: 标题带差异人数, 点击展开/收起。 */
+    private View createBeDiffSection(DdConfig.Group group, String mode) {
+        LinearLayout section = new LinearLayout(this);
+        section.setOrientation(LinearLayout.VERTICAL);
+        boolean give = "give".equals(mode);
+        final String key = group.cid + "|" + mode;
+        final List<DiffRow> rows = buildBeDiffRows(group, mode);
+        TextView link = new TextView(this);
+        link.setText((give ? "查询贴送差异明细" : "查询贴收差异明细") + "（" + rows.size() + "）");
+        link.setTextSize(13f);
+        link.setTextColor(0xFF1565C0);
+        link.setPadding(dp(58), dp(8), dp(12), dp(8));
+        link.setBackground(selectableBackground());
+        final LinearLayout children = new LinearLayout(this);
+        children.setOrientation(LinearLayout.VERTICAL);
+        boolean expanded = beDiffExpanded.contains(key);
+        children.setVisibility(expanded ? View.VISIBLE : View.GONE);
+        if (expanded) {
+            fillBeDiffChildren(group, mode, rows, children);
+        }
+        link.setOnClickListener(v -> {
+            clearSearchFocus();
+            collapseOtherBeGroups(group.cid);
+            boolean open = children.getVisibility() == View.VISIBLE;
+            if (!open && children.getChildCount() == 0) {
+                fillBeDiffChildren(group, mode, rows, children);
+            }
+            children.setVisibility(open ? View.GONE : View.VISIBLE);
+            if (open) {
+                beDiffExpanded.remove(key);
+            } else {
+                beDiffExpanded.add(key);
+            }
+        });
+        section.addView(link);
+        section.addView(children);
+        registerBeCollapsible(group.cid, children);
+        return section;
+    }
+
+    /** 登记一个可收起的容器, 切到其它群时一并隐藏 */
+    private void registerBeCollapsible(String cid, View container) {
+        List<Runnable> list = beDiffCollapsers.get(cid);
+        if (list == null) {
+            list = new ArrayList<>();
+            beDiffCollapsers.put(cid, list);
+        }
+        list.add(() -> container.setVisibility(View.GONE));
+    }
+
+    /** 展开某个群的内容前, 先把其它群已展开的树全部收起 */
+    private void collapseOtherBeGroups(String cid) {
+        for (Map.Entry<String, List<Runnable>> entry : beDiffCollapsers.entrySet()) {
+            if (entry.getKey().equals(cid)) {
+                continue;
+            }
+            for (Runnable hide : entry.getValue()) {
+                hide.run();
+            }
+        }
+        String prefix = cid + "|";
+        java.util.Iterator<String> iterator = beDiffExpanded.iterator();
+        while (iterator.hasNext()) {
+            if (!iterator.next().startsWith(prefix)) {
+                iterator.remove();
+            }
+        }
+        iterator = beDiffMemberExpanded.iterator();
+        while (iterator.hasNext()) {
+            if (!iterator.next().startsWith(prefix)) {
+                iterator.remove();
+            }
+        }
+    }
+
+    /** 统计某个群 应贴设置 与 实际贴出/贴收 不一致的成员, 差异大的排在前面。 */
+    private List<DiffRow> buildBeDiffRows(DdConfig.Group group, String mode) {
+        boolean give = "give".equals(mode);
+        DdEmotionJournal.Interact data = interactOf(group.cid);
+        Map<Long, Map<Long, Integer>> actualMap = give ? data.given : data.received;
+        // 未设置的成员按 0 参与对比; 没配置的群/成员只要有实际贴贴也要列出来
+        Map<Long, Integer> expected = new LinkedHashMap<>();
+        Map<Long, String> names = new LinkedHashMap<>();
+        for (DdConfig.Target target : group.targets) {
+            if (target == null || target.uid <= 0L) {
+                continue;
+            }
+            expected.put(target.uid, Math.max(0, give ? target.energy : target.beEmotionEnergy));
+            if (target.name != null && !target.name.isEmpty()) {
+                names.put(target.uid, target.name);
+            }
+        }
+        Map<Long, Integer> all = new LinkedHashMap<>(expected);
+        for (Long uid : actualMap.keySet()) {
+            if (uid != null && uid > 0L && !all.containsKey(uid)) {
+                all.put(uid, 0);
+            }
+        }
+        List<DiffRow> rows = new ArrayList<>();
+        for (Map.Entry<Long, Integer> entry : all.entrySet()) {
+            long uid = entry.getKey();
+            int wanted = entry.getValue();
+            Map<Long, Integer> detail = actualMap.get(uid);
+            int actual = sumEnergy(detail);
+            if (actual == wanted) {
+                continue;
+            }
+            String name = names.get(uid);
+            if (name == null || name.isEmpty()) {
+                name = DdGroupCache.memberName(group.cid, uid);
+            }
+            rows.add(new DiffRow(uid, name, wanted, actual, detail));
+        }
+        // 差异越大越靠前
+        Collections.sort(rows, (a, b) -> Integer.compare(
+                Math.abs(b.actual - b.expected), Math.abs(a.actual - a.expected)));
+        return rows;
+    }
+
+    /** 展开第一层: 渲染成员差异行。 */
+    private void fillBeDiffChildren(DdConfig.Group group, String mode,
+                                    List<DiffRow> rows, LinearLayout container) {
+        container.removeAllViews();
+        if (rows.isEmpty()) {
+            container.addView(beDiffEmptyRow("暂无差异"));
+            return;
+        }
+        for (DiffRow row : rows) {
+            container.addView(createBeDiffMemberRow(group, mode, row));
+        }
+    }
+
+    /** 展开第二层: 单个成员与每个对象的贴贴能量, 按能量降序。 */
+    private View createBeDiffMemberRow(DdConfig.Group group, String mode, DiffRow row) {
+        boolean give = "give".equals(mode);
+        final String key = group.cid + "|" + mode + "|" + row.uid;
+        LinearLayout block = new LinearLayout(this);
+        block.setOrientation(LinearLayout.VERTICAL);
+        int diff = row.actual - row.expected;
+        int targets = row.detail == null ? 0 : row.detail.size();
+        TextView title = new TextView(this);
+        title.setText((give ? "贴送：" : "贴收：") + row.name
+                + (diff > 0 ? "[多]" : "[少]") + Math.abs(diff) + "g(" + targets + ")");
+        title.setTextSize(13f);
+        title.setTextColor(diff > 0 ? 0xFF2E7D32 : 0xFFD32F2F);
+        title.setPadding(dp(72), dp(6), dp(12), dp(6));
+        title.setBackground(selectableBackground());
+        final LinearLayout details = new LinearLayout(this);
+        details.setOrientation(LinearLayout.VERTICAL);
+        boolean expanded = beDiffMemberExpanded.contains(key);
+        details.setVisibility(expanded ? View.VISIBLE : View.GONE);
+        if (expanded) {
+            fillBeDiffDetails(group, mode, row.detail, details);
+        }
+        title.setOnClickListener(v -> {
+            clearSearchFocus();
+            collapseOtherBeGroups(group.cid);
+            boolean open = details.getVisibility() == View.VISIBLE;
+            if (!open && details.getChildCount() == 0) {
+                fillBeDiffDetails(group, mode, row.detail, details);
+            }
+            details.setVisibility(open ? View.GONE : View.VISIBLE);
+            if (open) {
+                beDiffMemberExpanded.remove(key);
+            } else {
+                beDiffMemberExpanded.add(key);
+            }
+        });
+        block.addView(title);
+        block.addView(details);
+        registerBeCollapsible(group.cid, details);
+        return block;
+    }
+
+    private void fillBeDiffDetails(DdConfig.Group group, String mode,
+                                   Map<Long, Integer> detail, LinearLayout container) {
+        container.removeAllViews();
+        boolean give = "give".equals(mode);
+        List<Map.Entry<Long, Integer>> entries = new ArrayList<>();
+        if (detail != null) {
+            for (Map.Entry<Long, Integer> entry : detail.entrySet()) {
+                if (entry.getKey() != null && entry.getValue() != null && entry.getValue() > 0) {
+                    entries.add(entry);
+                }
+            }
+        }
+        Collections.sort(entries, (a, b) -> Integer.compare(b.getValue(), a.getValue()));
+        if (entries.isEmpty()) {
+            container.addView(beDiffEmptyRow("暂无贴贴记录"));
+            return;
+        }
+        for (Map.Entry<Long, Integer> entry : entries) {
+            String name = DdGroupCache.memberName(group.cid, entry.getKey());
+            TextView line = new TextView(this);
+            line.setText(give
+                    ? "给[" + name + "]贴" + entry.getValue() + "g"
+                    : "被[" + name + "]贴" + entry.getValue() + "g");
+            line.setTextSize(12f);
+            line.setTextColor(0xFF616161);
+            line.setPadding(dp(88), dp(3), dp(12), dp(3));
+            container.addView(line);
+        }
+    }
+
+    private TextView beDiffEmptyRow(String text) {
+        TextView empty = new TextView(this);
+        empty.setText(text);
+        empty.setTextSize(12f);
+        empty.setTextColor(0xFF757575);
+        empty.setPadding(dp(72), dp(6), dp(12), dp(6));
+        return empty;
+    }
+
+    /**
+     * 点击树节点时把焦点从搜索框移走并收起键盘, 避免展开后列表自动滚回顶部。
+     * 与 {@link #resetContentFocusAndScroll()} 一致, 让滚动容器自己持有焦点。
+     */
+    private void clearSearchFocus() {
+        View focus = getCurrentFocus();
+        if (focus instanceof EditText) {
+            focus.clearFocus();
+            InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+            if (imm != null) {
+                imm.hideSoftInputFromWindow(focus.getWindowToken(), 0);
+            }
+        }
+        if (svContent != null) {
+            svContent.requestFocus();
+        }
+    }
+
+    private DdEmotionJournal.Interact interactOf(String cid) {
+        DdEmotionJournal.Interact data = beInteractCache.get(cid);
+        if (data == null) {
+            data = DdEmotionJournal.interactToday(cid);
+            beInteractCache.put(cid, data);
+        }
+        return data;
+    }
+
+    private int sumEnergy(Map<Long, Integer> detail) {
+        int total = 0;
+        if (detail != null) {
+            for (Integer value : detail.values()) {
+                if (value != null && value > 0) {
+                    total += value;
+                }
+            }
+        }
+        return total;
+    }
+
+    /** 应贴差异树的一行数据 */
+    private static final class DiffRow {
+        final long uid;
+        final String name;
+        final int expected;
+        final int actual;
+        final Map<Long, Integer> detail;
+
+        DiffRow(long uid, String name, int expected, int actual, Map<Long, Integer> detail) {
+            this.uid = uid;
+            this.name = name;
+            this.expected = expected;
+            this.actual = actual;
+            this.detail = detail;
+        }
     }
 
     private void openMemberList(DdConfig.Group group) {
@@ -1585,6 +2285,9 @@ public class DdSettingsActivity extends BaseActivity {
 
     private void openBeMemberList(DdConfig.Group group) {
         requestGroupMembersIfNeeded(group.cid);
+        // 进入成员列表即视为切换内容, 返回时差异树保持收起
+        beDiffExpanded.clear();
+        beDiffMemberExpanded.clear();
         MemberAdapter adapter = new MemberAdapter(group, buildBeMemberItems(group), false, false);
         adapter.setBeEmotionMode(true);
         ListView listView = new ListView(this);
@@ -3086,6 +3789,10 @@ public class DdSettingsActivity extends BaseActivity {
                     return;
                 }
                 String cid = intent.getStringExtra(DdHostEntry.EXTRA_CID);
+                if (ACTION_ALIPAY_ENERGY_DYNAMIC_RESULT.equals(intent.getAction())) {
+                    handleAlipayEnergyDynamicResult(intent);
+                    return;
+                }
                 if (DdHostEntry.ACTION_WATER_RANK_UPDATED.equals(intent.getAction())) {
                     boolean total = intent.getBooleanExtra(DdHostEntry.EXTRA_RANK_TOTAL, false);
                     if ((cid == null || cid.equals(openWaterCid)) && total == openWaterTotalMode) {
@@ -3131,6 +3838,7 @@ public class DdSettingsActivity extends BaseActivity {
         IntentFilter filter = new IntentFilter(DdHostEntry.ACTION_MEMBERS_UPDATED);
         filter.addAction(DdHostEntry.ACTION_WATER_RANK_UPDATED);
         filter.addAction(DdHostEntry.ACTION_SWITCH_ACCOUNTS_UPDATED);
+        filter.addAction(ACTION_ALIPAY_ENERGY_DYNAMIC_RESULT);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             registerReceiver(membersUpdatedReceiver, filter, Context.RECEIVER_EXPORTED);
         } else {
@@ -3144,11 +3852,6 @@ public class DdSettingsActivity extends BaseActivity {
         }
         switchSectionContainer.removeAllViews();
         DdAccountSwitchConfig.Snapshot snapshot = DdAccountSwitchConfig.readFresh();
-
-        TextView desc = new TextView(this);
-        desc.setTextSize(12f);
-        desc.setPadding(dp(8), dp(6), dp(8), dp(8));
-        switchSectionContainer.addView(desc);
 
         addSwitchRow("解除登录账号数限制", snapshot.isUnlockAccountLimitEnabled(), (btn, checked) -> {
             DdAccountSwitchConfig.Snapshot latest = DdAccountSwitchConfig.readFresh();

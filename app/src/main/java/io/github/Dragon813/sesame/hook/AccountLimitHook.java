@@ -64,6 +64,10 @@ public final class AccountLimitHook {
     private static final String[] KNOWN_COUNT_CLASSES = {
             "com.alipay.mobile.security.accountmanager.b.a",
             "com.alipay.mobile.security.accountmanager.b.b",
+            // 10.8.6 ~ 12.12.26
+            "securityappbiz.obf.k.a",
+            "securityappbiz.obf.k.c",
+            // 12.12.30+
             "securityappbiz.obf.l.a",
             "securityappbiz.obf.l.c",
             "com.alipay.mobile.security.accountmanager.adapter.BaseAdapterA",
@@ -120,7 +124,9 @@ public final class AccountLimitHook {
             return;
         }
         installed = true;
-        Log.i(TAG, "[AccountCompat] event=install_begin hostVersion=" + hostVersion());
+        AlipayVersionProfile profile = AlipayVersionProfile.current();
+        Log.i(TAG, "[AccountCompat] event=install_begin hostVersion=" + hostVersion()
+                + " profile=" + profile.describe());
         hookBaseActivity(classLoader);
         hookCountClasses(classLoader);
         hookV2Activity(classLoader);
@@ -131,6 +137,11 @@ public final class AccountLimitHook {
     }
 
     private static void hookBaseActivity(ClassLoader classLoader) {
+        AlipayVersionProfile profile = AlipayVersionProfile.current();
+        if (!profile.accountEntrySupported()) {
+            Log.i(TAG, "[AccountCompat] event=list_entry_unsupported segment="
+                    + profile.accountSegment + " action=service_fallback");
+        }
         try {
             Class<?> activityClass = XposedHelpers.findClass(BASE_ACTIVITY, classLoader);
             int[] counts = hookAccountListMethods(activityClass);
@@ -193,6 +204,7 @@ public final class AccountLimitHook {
      */
     private static List<Class<?>> scanCountClasses(ClassLoader classLoader) {
         ArrayList<Class<?>> result = new ArrayList<>();
+        String[] scanPrefixes = AlipayVersionProfile.current().accountScanPrefixes();
         Context context = ApplicationHook.getContext();
         if (context == null) {
             return result;
@@ -214,7 +226,7 @@ public final class AccountLimitHook {
                 Enumeration<String> entries = dexFile.entries();
                 while (entries.hasMoreElements()) {
                     String name = entries.nextElement();
-                    if (!name.startsWith(ACCOUNT_PACKAGE_PREFIX)) {
+                    if (!matchesPrefix(name, scanPrefixes)) {
                         continue;
                     }
                     scanned++;
@@ -246,6 +258,15 @@ public final class AccountLimitHook {
         }
         Log.i(TAG, "账号包类扫描: " + scanned + "，候选: " + result.size());
         return result;
+    }
+
+    private static boolean matchesPrefix(String name, String[] prefixes) {
+        for (String prefix : prefixes) {
+            if (name.startsWith(prefix)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static boolean isCountClassCandidate(Class<?> clazz) {
@@ -467,9 +488,16 @@ public final class AccountLimitHook {
         List<?> full = sLastFullList;
         if (full == null || full.isEmpty()
                 || System.currentTimeMillis() - sLastFullListTime > 60_000L) {
-            Log.i(TAG, "[AccountCompat] event=adapter_skip reason=no_fresh_full_list class="
-                    + adapter.getClass().getName());
-            return;
+            full = loadServiceFullList(adapter);
+            if (full == null || full.isEmpty()) {
+                Log.i(TAG, "[AccountCompat] event=adapter_skip reason=no_fresh_full_list class="
+                        + adapter.getClass().getName());
+                return;
+            }
+            sLastFullList = full;
+            sLastFullListTime = System.currentTimeMillis();
+            Log.i(TAG, "[AccountCompat] event=service_fallback class="
+                    + adapter.getClass().getName() + " count=" + full.size());
         }
         Field field = findAdapterListField(adapter);
         Object value = field != null ? readFieldValue(adapter, field) : null;
@@ -496,6 +524,55 @@ public final class AccountLimitHook {
             } catch (Throwable ignored) {
                 // 适配器没有该方法时忽略。
             }
+        }
+    }
+
+    /**
+     * 列表入口缺失（10.7.16 ~ 10.7.76）或适配器未命中时，
+     * 用 AccountService.getLoginedAlipayUser() 的原始对象补齐。
+     */
+    private static List<?> loadServiceFullList(Object adapter) {
+        // TODO(真机校准): getLoginedAlipayUser 的对象类型需与账号页适配器一致；
+        // 若渲染异常，改为只补数量或从适配器现有对象克隆。
+        if (!AlipayVersionProfile.current().useAccountServiceFallback()) {
+            return null;
+        }
+        List<?> raw = AlipayAccountSwitchBridge.rawAccounts();
+        if (raw.isEmpty()) {
+            return null;
+        }
+        List<?> current = findAccountList(adapter);
+        if (current == null || current.isEmpty()) {
+            return raw;
+        }
+        List<Object> merged = new ArrayList<>(raw);
+        for (Object item : current) {
+            if (!containsAccount(merged, item)) {
+                merged.add(item);
+            }
+        }
+        return merged;
+    }
+
+    private static boolean containsAccount(List<?> accounts, Object item) {
+        String uid = accountUid(item);
+        if (uid.isEmpty()) {
+            return accounts.contains(item);
+        }
+        for (Object account : accounts) {
+            if (uid.equals(accountUid(account))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String accountUid(Object account) {
+        try {
+            Object uid = XposedHelpers.callMethod(account, "getUserId");
+            return uid == null ? "" : String.valueOf(uid);
+        } catch (Throwable ignored) {
+            return "";
         }
     }
 

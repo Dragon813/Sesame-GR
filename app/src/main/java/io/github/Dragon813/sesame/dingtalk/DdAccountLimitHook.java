@@ -59,38 +59,56 @@ public final class DdAccountLimitHook {
         hookAdapterFooter();
     }
 
-    /** 通过切号控制器字段动态发现 LoginRecordDataSource 实现类，兼容后续版本混淆类名变化。 */
+    /**
+     * 通过切号控制器字段动态发现 LoginRecordDataSource 实现类，兼容后续版本混淆类名变化。
+     *
+     * <p>j() 是账号页的主路径；getViewModels() 作为兜底，避免部分页面不调用 j()
+     * 时错过 data source 挂载。</p>
+     */
     private static void hookPresenterDiscovery() {
         Class<?> presenterClass = XposedHelpers.findClassIfExists(PRESENTER_CLASS, classLoader);
         if (presenterClass == null) {
             return;
         }
+        hookPresenterMethod(presenterClass, "j");
+        hookPresenterMethod(presenterClass, "getViewModels");
+    }
+
+    private static void hookPresenterMethod(Class<?> presenterClass, String methodName) {
         try {
-            XposedHelpers.findAndHookMethod(presenterClass, "j", new XC_MethodHook() {
+            XposedHelpers.findAndHookMethod(presenterClass, methodName, new XC_MethodHook() {
                 @Override
                 protected void beforeHookedMethod(MethodHookParam param) {
-                    if (param.thisObject == null) {
-                        return;
-                    }
-                    try {
-                        Class<?> dsInterface = XposedHelpers.findClassIfExists(DATA_SOURCE_INTERFACE, classLoader);
-                        for (Field field : param.thisObject.getClass().getDeclaredFields()) {
-                            field.setAccessible(true);
-                            Object val = field.get(param.thisObject);
-                            if (val == null) {
-                                continue;
-                            }
-                            if ((dsInterface != null && dsInterface.isInstance(val))
-                                    || hasGetRecordsByGroupId(val.getClass())) {
-                                hookDataSourceClass(val.getClass().getName());
-                            }
-                        }
-                    } catch (Throwable ignored) {
-                    }
+                    discoverDataSourceFromPresenter(param.thisObject, methodName);
                 }
             });
         } catch (Throwable t) {
-            DdRuntime.log(TAG, "挂载 presenter 探测失败: " + t);
+            DdRuntime.log(TAG, "挂载 presenter." + methodName + " 探测失败: " + t);
+        }
+    }
+
+    private static void discoverDataSourceFromPresenter(Object presenter, String source) {
+        if (presenter == null) {
+            return;
+        }
+        try {
+            Class<?> dsInterface = XposedHelpers.findClassIfExists(DATA_SOURCE_INTERFACE, classLoader);
+            for (Field field : presenter.getClass().getDeclaredFields()) {
+                field.setAccessible(true);
+                Object val = field.get(presenter);
+                if (val == null) {
+                    continue;
+                }
+                if ((dsInterface != null && dsInterface.isInstance(val))
+                        || hasGetRecordsByGroupId(val.getClass())) {
+                    String className = val.getClass().getName();
+                    if (!HOOKED_DATA_SOURCES.contains(className)) {
+                        DdRuntime.log(TAG, "presenter 字段发现 data source (" + source + "): " + className);
+                    }
+                    hookDataSourceClass(className);
+                }
+            }
+        } catch (Throwable ignored) {
         }
     }
 

@@ -844,9 +844,19 @@ public class AntForestV2 extends ModelTask {
 
     /**
      * 按日志保留天数补取能量到账记录, 每条一行追加写入对应日期的 energy.yyyy-MM-dd.log
-     * 数据来自 pagingQueryEnergyRecord, 按 bizDate 升序, 已存在的行跳过
+     * 数据来自 pagingQueryEnergyRecord, 按 bizDate 升序; 判重键含 UID,
+     * 多账号共用同一日期文件时只跳过本账号已有的行, 不会因其他账号的相同流水提前停止。
      */
     private void recordEnergyDynamic() {
+        syncEnergyDynamicLog(StringUtil.isEmpty(selfId) ? UserIdMap.getCurrentUid() : selfId);
+    }
+
+    /**
+     * 拉取指定账号的能量到账明细并追加写入 energy 日志。
+     * 蚂蚁森林任务流程和设置页手动同步共用, 返回本次新增的记录条数。
+     */
+    public static int syncEnergyDynamicLog(String accountUid) {
+        int written = 0;
         try {
             // 与 FileUtil.clearLog 的保留规则一致: 0=仅当天, N=今天+之前N天
             int keepDays = 0;
@@ -860,12 +870,16 @@ public class AntForestV2 extends ModelTask {
             long windowStart = getDayStartMillis(-keepDays);
             SimpleDateFormat dateFormat = new SimpleDateFormat("yyyy-MM-dd", Locale.getDefault());
             SimpleDateFormat timeFormat = new SimpleDateFormat("HH:mm:ss.SSS", Locale.getDefault());
-            // 已写入的记录按日期建索引, 一旦翻到已有记录即可停止(接口按时间倒序返回)
+            // 这些都是当前账号的能量流水, 统一记录当前账号的昵称和 UID
+            String currentUid = StringUtil.isEmpty(accountUid) ? UserIdMap.getCurrentUid() : accountUid;
+            String currentName = UserIdMap.getShowName(currentUid);
+            // 已写入的记录按日期建索引, 一旦翻到该账号已有的记录即可停止(接口按时间倒序返回)
             Map<String, Set<String>> existingKeysByDate = loadExistingEnergyKeys(keepDays, dateFormat);
             List<JSONObject> windowRecords = new ArrayList<>();
             boolean reachedExisting = false;
             long nextId = 0;
-            for (int page = 0; page < 100; page++) {
+            // 单次最多翻 300 页, 避免长时间未运行时积压记录被页数上限截断
+            for (int page = 0; page < 300; page++) {
                 JSONObject jo = new JSONObject(AntForestRpcCall.pagingQueryEnergyRecord(nextId));
                 if (!MessageUtil.checkResultCode(TAG, jo)) {
                     break;
@@ -886,7 +900,8 @@ public class AntForestV2 extends ModelTask {
                     long bizDate = record.optLong("bizDate");
                     String date = dateFormat.format(new Date(bizDate));
                     Set<String> existingKeys = existingKeysByDate.get(date);
-                    if (existingKeys != null && existingKeys.contains(energyRecordKey(record, timeFormat))) {
+                    if (existingKeys != null
+                            && existingKeys.contains(energyRecordKey(record, timeFormat, currentUid))) {
                         reachedExisting = true;
                         break;
                     }
@@ -905,13 +920,10 @@ public class AntForestV2 extends ModelTask {
                 nextId = newNextId;
             }
             if (windowRecords.isEmpty()) {
-                return;
+                return 0;
             }
             Collections.sort(windowRecords, (a, b) -> Long.compare(a.optLong("bizDate"), b.optLong("bizDate")));
             Map<String, List<String>> linesByDate = new LinkedHashMap<>();
-            // 这些都是当前账号的能量流水, 统一记录当前账号的昵称和 UID
-            String currentUid = StringUtil.isEmpty(selfId) ? UserIdMap.getCurrentUid() : selfId;
-            String currentName = UserIdMap.getShowName(currentUid);
             for (JSONObject record : windowRecords) {
                 String date = dateFormat.format(new Date(record.optLong("bizDate")));
                 if (!linesByDate.containsKey(date)) {
@@ -921,16 +933,17 @@ public class AntForestV2 extends ModelTask {
             }
             synchronized (AntForestV2.class) {
                 for (Map.Entry<String, List<String>> entry : linesByDate.entrySet()) {
-                    appendEnergyRecordLines(entry.getKey(), entry.getValue());
+                    written += appendEnergyRecordLines(entry.getKey(), entry.getValue());
                 }
             }
         } catch (Throwable t) {
             Log.error(TAG, "获取能量动态失败:");
             Log.printStackTrace(TAG, t);
         }
+        return written;
     }
 
-    private String buildEnergyRecordLine(JSONObject record, SimpleDateFormat timeFormat, String currentName, String currentUid) {
+    private static String buildEnergyRecordLine(JSONObject record, SimpleDateFormat timeFormat, String currentName, String currentUid) {
         long bizDate = record.optLong("bizDate");
         double energy = record.optDouble("energy", 0);
         String energyText = energy == Math.floor(energy) ? String.valueOf((long) energy) : String.valueOf(energy);
@@ -941,7 +954,7 @@ public class AntForestV2 extends ModelTask {
                 + " | " + currentUid).replace("\r", " ").replace("\n", " ");
     }
 
-    private String getEnergyRecordDetail(JSONObject record) {
+    private static String getEnergyRecordDetail(JSONObject record) {
         try {
             JSONObject extendInfo = new JSONObject(record.optString("extendInfo", "{}"));
             String detail = extendInfo.optString("taskTitle");
@@ -960,7 +973,7 @@ public class AntForestV2 extends ModelTask {
     /**
      * 读取保留窗口内各日期 energy 文件已有的记录键, 用于翻页时提前停止和去重
      */
-    private Map<String, Set<String>> loadExistingEnergyKeys(int keepDays, SimpleDateFormat dateFormat) {
+    private static Map<String, Set<String>> loadExistingEnergyKeys(int keepDays, SimpleDateFormat dateFormat) {
         Map<String, Set<String>> result = new HashMap<>();
         Calendar calendar = Calendar.getInstance();
         for (int i = 0; i <= keepDays; i++) {
@@ -996,14 +1009,14 @@ public class AntForestV2 extends ModelTask {
         return result;
     }
 
-    private String energyRecordKey(JSONObject record, SimpleDateFormat timeFormat) {
+    private static String energyRecordKey(JSONObject record, SimpleDateFormat timeFormat, String uid) {
         double energy = record.optDouble("energy", 0);
         String energyText = energy == Math.floor(energy) ? String.valueOf((long) energy) : String.valueOf(energy);
         return timeFormat.format(new Date(record.optLong("bizDate"))) + "|" + energyText + "g|"
-                + record.optString("bizType") + "|" + getEnergyRecordDetail(record);
+                + record.optString("bizType") + "|" + getEnergyRecordDetail(record) + "|" + uid;
     }
 
-    private long getDayStartMillis(int offsetDays) {
+    private static long getDayStartMillis(int offsetDays) {
         Calendar calendar = Calendar.getInstance();
         calendar.add(Calendar.DAY_OF_YEAR, offsetDays);
         calendar.set(Calendar.HOUR_OF_DAY, 0);
@@ -1013,11 +1026,11 @@ public class AntForestV2 extends ModelTask {
         return calendar.getTimeInMillis();
     }
 
-    private File getEnergyRecordLogFile(String date) {
+    private static File getEnergyRecordLogFile(String date) {
         return new File(FileUtil.LOG_DIRECTORY_FILE, "energy." + date + ".log");
     }
 
-    private void appendEnergyRecordLines(String date, List<String> lines) {
+    private static int appendEnergyRecordLines(String date, List<String> lines) {
         File logFile = getEnergyRecordLogFile(date);
         Set<String> existing = new HashSet<>();
         if (logFile.exists()) {
@@ -1042,12 +1055,14 @@ public class AntForestV2 extends ModelTask {
             }
         }
         FileWriter writer = null;
+        int count = 0;
         try {
             writer = new FileWriter(logFile, true);
             for (String line : lines) {
                 if (existing.add(energyRecordKey(line))) {
                     writer.write(line);
                     writer.write("\n");
+                    count++;
                 }
             }
             writer.flush();
@@ -1062,13 +1077,14 @@ public class AntForestV2 extends ModelTask {
                 }
             }
         }
+        return count;
     }
 
     /**
-     * 去重键与行格式解耦: 时间(不含日期) + 能量 + 类型 + 说明
-     * 兼容旧行(带日期、昵称=、UID=)与新行
+     * 去重键与行格式解耦: 时间(不含日期) + 能量 + 类型 + 说明 + UID
+     * 兼容旧行(带日期、昵称=、UID=)与新行; 带 UID 后不同账号的相同流水不会互相判重
      */
-    private String energyRecordKey(String line) {
+    private static String energyRecordKey(String line) {
         String[] parts = line.split(" \\| ");
         if (parts.length < 4) {
             return line;
@@ -1078,6 +1094,10 @@ public class AntForestV2 extends ModelTask {
         if (space > 0) {
             time = time.substring(space + 1);
         }
+        String uid = parts[parts.length - 1].trim();
+        if (uid.startsWith("UID=")) {
+            uid = uid.substring(4).trim();
+        }
         StringBuilder detail = new StringBuilder();
         for (int i = 3; i < parts.length - 2; i++) {
             if (detail.length() > 0) {
@@ -1085,7 +1105,7 @@ public class AntForestV2 extends ModelTask {
             }
             detail.append(parts[i]);
         }
-        return time + "|" + parts[1] + "|" + parts[2] + "|" + detail;
+        return time + "|" + parts[1] + "|" + parts[2] + "|" + detail + "|" + uid;
     }
 
     private void ForestEnergyInfo() {

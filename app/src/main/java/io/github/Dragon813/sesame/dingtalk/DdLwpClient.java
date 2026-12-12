@@ -5,6 +5,7 @@ import org.json.JSONObject;
 
 import java.lang.reflect.Method;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
@@ -530,43 +531,141 @@ public class DdLwpClient {
     }
 
     /**
-     * 查询单条消息某表情的被贴数。返回 -1 表示查询失败。
+     * 查询单条消息全部表情的统计(一次返回所有档位), 返回 emotionId -&gt; 人数;
+     * 查询失败返回 null, 成功但某档位没人时不包含该档位。
      */
-    public int queryEmotionCount(String cid, long sourceMessageId, String emotionId) {
+    public Map<String, Integer> queryEmotionStats(String cid, long sourceMessageId, String topicId) {
         String body = "[{\"cid\":\"" + cid + "\",\"sortType\":2,\"sourceMessageId\":\"" + sourceMessageId
-                + "\",\"topicId\":\"0\"}]";
+                + "\",\"topicId\":\"" + safeTopicId(topicId) + "\"}]";
         JSONObject response = requestUrl(EMOTION_HOST,
                 "/r/Adaptor/GroupConvTopic/getEmotionStats", "null", body, "");
         JSONObject json = parseResponseText(response);
         if (json == null) {
-            return -1;
+            return null;
         }
+        Map<String, Integer> result = new LinkedHashMap<>();
         JSONArray stats = json.optJSONArray("emotionStats");
-        if (stats != null) {
-            for (int i = 0; i < stats.length(); i++) {
-                JSONObject item = stats.optJSONObject(i);
-                if (item == null) {
-                    continue;
-                }
-                if (matchesEmotion(item, emotionId)) {
-                    return item.optInt("emotionCount", item.optInt("count", 0));
-                }
+        if (stats == null) {
+            return result;
+        }
+        for (int i = 0; i < stats.length(); i++) {
+            JSONObject item = stats.optJSONObject(i);
+            if (item == null) {
+                continue;
+            }
+            String emotionId = item.optString("emotionId", "");
+            if (emotionId.isEmpty()) {
+                JSONObject textEmotion = item.optJSONObject("textEmotion");
+                emotionId = textEmotion == null ? "" : textEmotion.optString("emotionId", "");
+            }
+            if (emotionId.isEmpty()) {
+                continue;
+            }
+            int count = item.optInt("emotionCount", item.optInt("count", 0));
+            if (count > 0) {
+                result.put(emotionId, count);
             }
         }
-        long fallback = findLong(json, "emotionCount");
-        return fallback < 0L ? -1 : (int) fallback;
+        return result;
+    }
+
+    /**
+     * 查询单条消息某表情的被贴数。返回 -1 表示查询失败。
+     */
+    public int queryEmotionCount(String cid, long sourceMessageId, String emotionId) {
+        return queryEmotionCount(cid, sourceMessageId, "0", emotionId);
+    }
+
+    /**
+     * 查询单条消息某表情的被贴数(可指定 topicId)。返回 -1 表示查询失败。
+     */
+    public int queryEmotionCount(String cid, long sourceMessageId, String topicId,
+                                 String emotionId) {
+        Map<String, Integer> stats = queryEmotionStats(cid, sourceMessageId, topicId);
+        if (stats == null) {
+            return -1;
+        }
+        Integer count = stats.get(emotionId);
+        return count == null ? 0 : count;
+    }
+
+    /**
+     * 查询单条消息某表情的贴手明细(单页)，返回原始回包，失败返回 null。
+     *
+     * <p>首页 lastCreateAt=0；hasMoreEmotions=true 时用上一页最后一条的
+     * createAt 作为下一页的 lastCreateAt。</p>
+     */
+    public JSONObject queryReplyEmotionsPage(String cid, long sourceMessageId, String topicId,
+                                             String emotionId, long lastCreateAt, int pageSize) {
+        return queryReplyEmotionsPage(cid, sourceMessageId, topicId, emotionId, null,
+                lastCreateAt, pageSize);
+    }
+
+    /**
+     * 查询单条消息某表情的贴手明细(单页)，textEmotion 传消息样本里的完整表情对象。
+     *
+     * <p>服务端要求 textEmotion 带全 emotionName/backgroundId/backgroundMediaId/text，
+     * 只传 emotionId 会返回 900 系统繁忙；样本里没有时回退到本机缓存的档位素材。</p>
+     */
+    public JSONObject queryReplyEmotionsPage(String cid, long sourceMessageId, String topicId,
+                                             String emotionId, JSONObject textEmotion,
+                                             long lastCreateAt, int pageSize) {
+        String body = "[{\"topicId\":\"" + safeTopicId(topicId) + "\""
+                + ",\"cid\":\"" + cid + "\""
+                + ",\"pageSize\":" + Math.max(1, pageSize)
+                + ",\"sortType\":2"
+                + ",\"sourceMessageId\":\"" + sourceMessageId + "\""
+                + ",\"lastCreateAt\":" + Math.max(0L, lastCreateAt)
+                + ",\"emotionTypeV2\":2"
+                + ",\"emotionName\":\"升级\""
+                + ",\"textEmotion\":" + buildTextEmotion(emotionId, textEmotion) + "}]";
+        return parseResponseText(requestUrl(EMOTION_HOST,
+                "/r/Adaptor/GroupConvTopic/getReplyEmotionsByEmotion", "null", body, ""));
+    }
+
+    /** 组装服务端要求的完整 textEmotion, 样本优先, 其次本机缓存的档位素材。 */
+    private static JSONObject buildTextEmotion(String emotionId, JSONObject sample) {
+        JSONObject text = new JSONObject();
+        try {
+            String id = emotionId == null ? "" : emotionId;
+            String name = sample == null ? "" : sample.optString("emotionName", "");
+            String backgroundId = sample == null ? "" : sample.optString("backgroundId", "");
+            String mediaId = sample == null ? "" : sample.optString("backgroundMediaId", "");
+            if (id.isEmpty() && sample != null) {
+                id = sample.optString("emotionId", "");
+            }
+            if (name.isEmpty() || mediaId.isEmpty()) {
+                for (DdEmotionTiers.Tier tier : DdEmotionTiers.tiers()) {
+                    if (tier == null || !id.equals(tier.id)) {
+                        continue;
+                    }
+                    if (name.isEmpty()) {
+                        name = tier.name;
+                    }
+                    if (mediaId.isEmpty()) {
+                        mediaId = tier.backgroundMediaId;
+                    }
+                    if (backgroundId.isEmpty()) {
+                        backgroundId = tier.backgroundId;
+                    }
+                    break;
+                }
+            }
+            text.put("emotionName", name);
+            text.put("backgroundId", backgroundId.isEmpty() ? JSONObject.NULL : backgroundId);
+            text.put("backgroundMediaId", mediaId);
+            text.put("text", JSONObject.NULL);
+            text.put("emotionId", id);
+        } catch (Throwable ignored) {
+        }
+        return text;
     }
 
     /**
      * 查询单条消息某表情的被贴明细条数。返回 -1 表示查询失败。
      */
     public int queryReplyEmotionCount(String cid, long sourceMessageId, String emotionId) {
-        String body = "[{\"cid\":\"" + cid + "\",\"sourceMessageId\":\"" + sourceMessageId
-                + "\",\"topicId\":\"0\",\"pageSize\":20,\"sortType\":2,\"emotionTypeV2\":2,"
-                + "\"textEmotion\":{\"emotionId\":\"" + emotionId + "\"}}]";
-        JSONObject response = requestUrl(EMOTION_HOST,
-                "/r/Adaptor/GroupConvTopic/getReplyEmotionsByEmotion", "null", body, "");
-        JSONObject json = parseResponseText(response);
+        JSONObject json = queryReplyEmotionsPage(cid, sourceMessageId, "0", emotionId, 0L, 20);
         if (json == null) {
             return -1;
         }
@@ -574,17 +673,16 @@ public class DdLwpClient {
         return emotions == null ? 0 : emotions.length();
     }
 
+    private static String safeTopicId(String topicId) {
+        if (topicId == null || topicId.isEmpty()) {
+            return "0";
+        }
+        return topicId.replace("\"", "");
+    }
+
     private String waterQueryBody(String cid, long cooperateId, String bizType) {
         return "[{\"conversationId\":\"" + cid + "\",\"cooperateId\":" + cooperateId
                 + ",\"cooperateBizType\":\"" + safeBizType(bizType) + "\"}]";
-    }
-
-    private boolean matchesEmotion(JSONObject item, String emotionId) {
-        if (emotionId.equals(item.optString("emotionId", ""))) {
-            return true;
-        }
-        JSONObject textEmotion = item.optJSONObject("textEmotion");
-        return textEmotion != null && emotionId.equals(textEmotion.optString("emotionId", ""));
     }
 
     private static Object findValue(JSONObject object, String key) {

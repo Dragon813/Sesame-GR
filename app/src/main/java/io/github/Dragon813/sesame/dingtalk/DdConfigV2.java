@@ -120,6 +120,9 @@ public class DdConfigV2 {
 
     private long accountUid;
 
+    /** 核贴判断偏离间隔(毫秒): 钉钉贴贴时间与支付宝能量到账时间相差不超过该值时视为已确认。 */
+    private int verifyDeviationMs = 800;
+
     /** 配置保存版本号(毫秒), 多目录并存时以最新保存的那份为准。 */
     private long revision;
 
@@ -476,6 +479,7 @@ public class DdConfigV2 {
                 ? new LinkedHashSet<>() : parsed.remindWaterGroups;
         accountUid = parsed.accountUid;
         revision = parsed.revision;
+        verifyDeviationMs = parsed.verifyDeviationMs > 0 ? parsed.verifyDeviationMs : 800;
         accountUserId = parsed.accountUserId == null ? "" : parsed.accountUserId;
         accountCorpId = parsed.accountCorpId == null ? "" : parsed.accountCorpId;
     }
@@ -490,6 +494,7 @@ public class DdConfigV2 {
         accountUid = 0L;
         accountUserId = "";
         accountCorpId = "";
+        verifyDeviationMs = 800;
     }
 
     private void set(String code, Object value) {

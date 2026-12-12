@@ -31,7 +31,7 @@ public class DdConfig {
     /** 每日可贴消息数(去重后的消息条数), 0=不限制 */
     public int dailyEmotionMessageLimit = 100;
 
-    /** 每日可贴人数(去重后的接收人), 0=不限制 */
+    /** 每日可贴人数(去重后的接收人), 0=不限制; 同时作为接收人好友人数上限的判断值 */
     public int dailyEmotionUserLimit = 50;
 
     /** 每人每日不同提醒方式提醒间隔(分钟), 提醒次数上限大于1时生效 */

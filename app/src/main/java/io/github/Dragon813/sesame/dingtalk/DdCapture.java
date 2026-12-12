@@ -3,6 +3,11 @@ package io.github.Dragon813.sesame.dingtalk;
 import android.app.Activity;
 import android.content.Intent;
 import android.os.Bundle;
+import android.os.Looper;
+import android.view.MotionEvent;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 import java.io.File;
 import java.lang.reflect.Array;
@@ -14,9 +19,11 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.lang.reflect.Proxy;
 import java.text.SimpleDateFormat;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Date;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -36,8 +43,8 @@ import io.github.Dragon813.sesame.util.Log;
  *
  * <p>记录 LWP 请求/响应、Wukong IM 服务调用/返回, 以及
  * {@code com.alibaba.wukong.Callback} 回调。默认关闭, 由“贴贴浇水 -> 抓包”
- * 开关控制; 日志独立写入 {@code debug}, 不混入运行日志。
- * 参数只做摘要和一层字段展开, 避免输出过大。</p>
+ * 开关控制。只有用户手动操作(触摸、进入账号页、刚开启开关)期间的调用写入 debug,
+ * 模块自己发起的切号类操作写入 runtime, 宿主内部自动调用直接丢弃。</p>
  */
 public class DdCapture {
 
@@ -49,11 +56,73 @@ public class DdCapture {
 
     private static final int MAX_VALUE = 1500;
 
+    /** 切号探针节流: 同一方法的调用/返回在该间隔内只记一次, 避免宿主轮询把日志刷满。 */
+    private static final long PROBE_LOG_INTERVAL_MS = 10_000L;
+
+    private static final Map<String, Long> PROBE_LAST_LOG = new ConcurrentHashMap<>();
+
+    /** 标记本次调用是否写了 before, 未写时 after 也跳过。 */
+    private static final ThreadLocal<Boolean> PROBE_LOGGED = new ThreadLocal<>();
+
     private static final long MAX_FILE_SIZE = 50L * 1024 * 1024;
+
+    /** 最近 LWP 请求的环形缓冲条数, 用于响应日志带出对应请求的 path/body。 */
+    private static final int MAX_LWP_REQUESTS = 32;
+
+    /** 响应找不到 requestId 时, 只关联最近这段时间内的请求。 */
+    private static final long LWP_MATCH_WINDOW_MS = 5_000L;
+
+    /** Plugin.success 有多个重载会同时回调, 同一响应在该时间内只记一次。 */
+    private static final long DUPLICATE_RESPONSE_MS = 300L;
+
+    private static final Object LWP_LOCK = new Object();
+
+    private static final ArrayDeque<LwpRequest> LWP_REQUESTS = new ArrayDeque<>();
+
+    private static String lastResponseKey = "";
+
+    private static long lastResponseAt;
+
+    /** 一次 LWP 请求的关键信息, 响应回调时按 requestId 关联回来。 */
+    private static final class LwpRequest {
+
+        final String requestId;
+
+        final String path;
+
+        final String body;
+
+        final long time;
+
+        final boolean moduleThread;
+
+        LwpRequest(String requestId, String path, String body) {
+            this.requestId = requestId == null ? "" : requestId;
+            this.path = path == null ? "" : path;
+            this.body = body == null ? "" : body;
+            this.time = System.currentTimeMillis();
+            this.moduleThread = isModuleThread();
+        }
+    }
 
     private static final BlockingQueue<String> WRITE_QUEUE = new LinkedBlockingQueue<>(8192);
 
     private static volatile boolean enabled;
+
+    /** 手动操作抓包窗口: 只有用户实际进入账号/切号相关页面后才记录抓包日志。 */
+    private static final long MANUAL_CAPTURE_WINDOW_MS = 180_000L;
+
+    private static volatile long manualCaptureUntil;
+
+    /** 模块主动发起切号/同步时的窗口: 期间的账号服务调用改记 runtime 日志。 */
+    private static final long MODULE_CAPTURE_WINDOW_MS = 30_000L;
+
+    private static volatile long moduleCaptureUntil;
+
+    /** 触摸后的手动操作判定窗口, 窗口内主线程的调用视为用户手动操作。 */
+    private static final long TOUCH_WINDOW_MS = 3_000L;
+
+    private static volatile long lastTouchAt;
 
     private static boolean installed;
 
@@ -66,6 +135,9 @@ public class DdCapture {
     private static boolean accountProbeHooked;
 
     private static final Set<String> HOOKED_ACCOUNT_CLASSES = ConcurrentHashMap.newKeySet();
+
+    /** 已补挂的发送类, 避免启动探测与任务线程后解析重复 hook。 */
+    private static final Set<String> HOOKED_SENDER_CLASSES = ConcurrentHashMap.newKeySet();
 
     private static final String[] ACCOUNT_ACTIVITY_KEYWORDS = {
             "account", "switch", "multi", "login", "auth", "user", "setting", "logout", "profile"
@@ -86,6 +158,10 @@ public class DdCapture {
 
     public static void setEnabled(boolean value) {
         enabled = value;
+        if (value) {
+            // 开启抓包后立即进入记录窗口, 用户随后的手动操作才会写入抓包日志
+            beginManualCapture();
+        }
         if (value && classLoader != null) {
             hookMemberService();
             hookAccountSwitchServices();
@@ -145,6 +221,142 @@ public class DdCapture {
         return dirs;
     }
 
+    /** 用户实际进入账号/切号相关页面时开启抓包窗口, 窗口内才写 debug 抓包日志。 */
+    public static void beginManualCapture() {
+        manualCaptureUntil = System.currentTimeMillis() + MANUAL_CAPTURE_WINDOW_MS;
+    }
+
+    /** 模块主动发起切号/同步时开启, 期间的账号服务调用写入 runtime 日志。 */
+    public static void beginModuleCapture() {
+        moduleCaptureUntil = System.currentTimeMillis() + MODULE_CAPTURE_WINDOW_MS;
+    }
+
+    /** 模块线程(线程名以 dd- 开头)上的调用属于模块自己的操作。 */
+    private static boolean isModuleThread() {
+        Thread thread = Thread.currentThread();
+        String name = thread.getName();
+        return name != null && name.startsWith("dd-");
+    }
+
+    /** 主线程且距最近一次触摸在判定窗口内, 视为用户手动操作。 */
+    private static boolean isManualInteraction(long now) {
+        return now - lastTouchAt <= TOUCH_WINDOW_MS
+                && Looper.getMainLooper().getThread() == Thread.currentThread();
+    }
+
+    /** 记录一次 LWP 请求, 供响应日志带出 path/body; 只保留最近若干条。 */
+    private static void rememberLwpRequest(String requestId, String path, String body) {
+        synchronized (LWP_LOCK) {
+            LWP_REQUESTS.addLast(new LwpRequest(requestId, path, body));
+            while (LWP_REQUESTS.size() > MAX_LWP_REQUESTS) {
+                LWP_REQUESTS.pollFirst();
+            }
+        }
+    }
+
+    /**
+     * 从请求/发送参数里解析 textEmotion 补进档位缓存。
+     * 支持 [{"textEmotion":{...}}] 与 {"emotions":["{...textEmotion...}"]} 两种形态。
+     */
+    private static void captureTierPayload(String text) {
+        if (text == null || !text.contains("textEmotion")) {
+            return;
+        }
+        try {
+            captureTierObject(new JSONArray(text));
+        } catch (Throwable ignored) {
+        }
+        try {
+            captureTierObject(new JSONObject(text));
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void captureTierObject(JSONArray array) {
+        for (int i = 0; i < array.length(); i++) {
+            JSONObject item = array.optJSONObject(i);
+            if (item != null) {
+                captureTierObject(item);
+            }
+        }
+    }
+
+    private static void captureTierObject(JSONObject object) {
+        JSONObject textEmotion = object.optJSONObject("textEmotion");
+        if (textEmotion != null) {
+            DdEmotionTiers.mergeTextEmotion(textEmotion);
+            return;
+        }
+        JSONArray emotions = object.optJSONArray("emotions");
+        if (emotions == null) {
+            return;
+        }
+        for (int i = 0; i < emotions.length(); i++) {
+            String raw = emotions.optString(i, "");
+            if (raw.isEmpty()) {
+                continue;
+            }
+            try {
+                captureTierObject(new JSONObject(raw));
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    /**
+     * 响应回调时取出对应请求: 先按 requestId 精确匹配, 否则退到最近 5 秒内
+     * 最后一条非模块线程的请求(模块自己的请求有独立 requestId, 走精确匹配)。
+     */
+    private static LwpRequest takeLwpRequest(Object requestId) {
+        String id = requestId == null ? "" : String.valueOf(requestId);
+        long now = System.currentTimeMillis();
+        synchronized (LWP_LOCK) {
+            if (!id.isEmpty()) {
+                for (Iterator<LwpRequest> iterator = LWP_REQUESTS.iterator();
+                        iterator.hasNext(); ) {
+                    LwpRequest item = iterator.next();
+                    if (id.equals(item.requestId)) {
+                        iterator.remove();
+                        return item;
+                    }
+                }
+            }
+            for (Iterator<LwpRequest> iterator = LWP_REQUESTS.descendingIterator();
+                    iterator.hasNext(); ) {
+                LwpRequest item = iterator.next();
+                if (now - item.time > LWP_MATCH_WINDOW_MS) {
+                    iterator.remove();
+                    continue;
+                }
+                if (item.moduleThread) {
+                    continue;
+                }
+                iterator.remove();
+                return item;
+            }
+        }
+        return null;
+    }
+
+    /** 同一响应被多个 success 重载重复回调时只放行一次。 */
+    private static boolean isDuplicateResponse(Object requestId, Object data) {
+        String text = data == null ? "null" : String.valueOf(data);
+        if (text.length() > 256) {
+            text = text.substring(0, 256);
+        }
+        String key = String.valueOf(requestId) + "|" + text;
+        long now = System.currentTimeMillis();
+        synchronized (LWP_LOCK) {
+            if (key.equals(lastResponseKey) && now - lastResponseAt <= DUPLICATE_RESPONSE_MS) {
+                lastResponseAt = now;
+                return true;
+            }
+            lastResponseKey = key;
+            lastResponseAt = now;
+            return false;
+        }
+    }
+
     public static void log(String channel, String detail) {
         if (!enabled) {
             return;
@@ -153,8 +365,25 @@ public class DdCapture {
         if (text.length() > MAX_TEXT) {
             text = text.substring(0, MAX_TEXT) + "...(truncated)";
         }
-        String time = new SimpleDateFormat(TIME_PATTERN, Locale.getDefault()).format(new Date());
-        enqueue(time + " CAPTURE: " + channel + " " + text + "\n");
+        long now = System.currentTimeMillis();
+        // 模块自己的操作: 切号类调用写入 runtime, 其余(LWP/IM)在各自模块已有运行日志, 不重复记录
+        if (isModuleThread()) {
+            if (channel != null && channel.startsWith("切号")) {
+                DdRuntime.log("抓包", channel + " " + text);
+            }
+            return;
+        }
+        // 模块发起的切号/同步窗口内, 钉钉内部线程上的账号服务调用同样记 runtime
+        if (now <= moduleCaptureUntil && channel != null && channel.startsWith("切号")
+                && Looper.getMainLooper().getThread() != Thread.currentThread()) {
+            DdRuntime.log("抓包", channel + " " + text);
+            return;
+        }
+        // 用户手动操作: 进入账号/切号页、刚开启抓包, 或主线程触摸后的短窗口
+        if (now <= manualCaptureUntil || isManualInteraction(now)) {
+            String time = new SimpleDateFormat(TIME_PATTERN, Locale.getDefault()).format(new Date());
+            enqueue(time + " CAPTURE: " + channel + " " + text + "\n");
+        }
     }
 
     private static void enqueue(String line) {
@@ -282,6 +511,9 @@ public class DdCapture {
                     try {
                         Activity activity = (Activity) param.thisObject;
                         String name = activity.getClass().getName();
+                        if (isAccountRelatedClassName(name)) {
+                            beginManualCapture();
+                        }
                         log("切号页面", "onResume " + name + describeIntent(activity.getIntent()));
                         if (isAccountRelatedClassName(name)) {
                             inspectAccountActivity(activity);
@@ -290,6 +522,17 @@ public class DdCapture {
                     }
                 }
             });
+            XposedHelpers.findAndHookMethod(Activity.class, "dispatchTouchEvent",
+                    MotionEvent.class, new XC_MethodHook() {
+                        @Override
+                        protected void beforeHookedMethod(MethodHookParam param) {
+                            if (!enabled) {
+                                return;
+                            }
+                            // 触摸后短窗口内的主线程调用判定为用户手动操作
+                            lastTouchAt = System.currentTimeMillis();
+                        }
+                    });
             XposedHelpers.findAndHookMethod(Activity.class, "startActivityForResult",
                     Intent.class, int.class, Bundle.class, new XC_MethodHook() {
                         @Override
@@ -566,6 +809,16 @@ public class DdCapture {
                 return;
             }
             try {
+                String key = channel + "|" + origin();
+                long now = System.currentTimeMillis();
+                Long last = PROBE_LAST_LOG.get(key);
+                boolean skip = last != null && now - last < PROBE_LOG_INTERVAL_MS;
+                PROBE_LOGGED.set(!skip);
+                if (skip) {
+                    wrapCallbacks(param, origin());
+                    return;
+                }
+                PROBE_LAST_LOG.put(key, now);
                 wrapCallbacks(param, origin());
                 String extra = withStack ? "\n  stack=" + callerStackSummary() : "";
                 log(channel, origin() + describeArgs(param.args) + extra);
@@ -576,6 +829,11 @@ public class DdCapture {
         @Override
         protected void afterHookedMethod(MethodHookParam param) {
             if (!enabled) {
+                return;
+            }
+            Boolean logged = PROBE_LOGGED.get();
+            PROBE_LOGGED.remove();
+            if (logged == null || !logged) {
                 return;
             }
             try {
@@ -592,9 +850,12 @@ public class DdCapture {
         }
     }
 
-    /** 补挂贴贴发送类(类名随版本变化), 由宿主初始化时传入。 */
+    /** 补挂贴贴发送类(类名随版本变化), 由宿主初始化或后解析成功时传入。 */
     public static void hookSender(String className) {
         if (className == null || className.isEmpty()) {
+            return;
+        }
+        if (!HOOKED_SENDER_CLASSES.add(className)) {
             return;
         }
         hookIm(className);
@@ -656,6 +917,11 @@ public class DdCapture {
                         String requestId = args.length > 2 ? String.valueOf(args[2]) : "";
                         String appId = args.length > 5 ? String.valueOf(args[5]) : "";
                         String body = args.length > 6 ? String.valueOf(args[6]) : "";
+                        rememberLwpRequest(requestId, path, body);
+                        // 贴手明细请求里带的是该档位的完整素材, 顺手补进档位缓存
+                        if (path.contains("getReplyEmotionsByEmotion")) {
+                            captureTierPayload(body);
+                        }
                         log("LWP 请求", "path=" + path + "\nbody=" + body
                                 + "\nrequestId=" + requestId + " appId=" + appId + " url=" + url);
                     }
@@ -678,8 +944,16 @@ public class DdCapture {
                         }
                         Object[] args = param.args;
                         Object requestId = args.length > 1 ? args[1] : null;
-                        log("LWP 响应", "requestId=" + requestId + "\n数据="
-                                + (args.length > 0 ? describe(args[0], 0) : ""));
+                        Object data = args.length > 0 ? args[0] : null;
+                        // 同一次响应会被多个 success 重载各回调一次, 只记一遍
+                        if (isDuplicateResponse(requestId, data)) {
+                            return;
+                        }
+                        LwpRequest origin = takeLwpRequest(requestId);
+                        log("LWP 响应", "requestId=" + requestId
+                                + (origin == null ? "" : "\n  请求 path=" + origin.path
+                                + "\n  请求 body=" + truncate(origin.body))
+                                + "\n数据=" + (data == null ? "null" : describe(data, 0)));
                     }
                 });
             } else if ("error".equals(name) || "fail".equals(name)) {
@@ -796,6 +1070,14 @@ public class DdCapture {
             try {
                 wrapCallbacks(param, origin());
                 log("IM 调用", origin() + describeArgs(param.args));
+                // 发送/操作贴贴的参数里带完整 textEmotion, 补进档位缓存
+                if (origin().startsWith("r99")) {
+                    for (Object arg : param.args) {
+                        if (arg instanceof String) {
+                            captureTierPayload((String) arg);
+                        }
+                    }
+                }
             } catch (Throwable t) {
                 log("IM 抓包异常", origin() + " " + t);
             }

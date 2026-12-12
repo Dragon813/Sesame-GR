@@ -11,6 +11,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -34,6 +35,9 @@ public final class DdEmotionTiers {
 
     private static volatile boolean installed;
 
+    /** 已挂档位采集的发送类, 允许后解析成功时从占位类切换到真实类。 */
+    private static volatile String installedClass;
+
     private static volatile List<Tier> cache;
 
     private static String lastSaved = "";
@@ -56,7 +60,8 @@ public final class DdEmotionTiers {
     }
 
     public static synchronized void install(ClassLoader loader, String senderClass) {
-        if (installed || loader == null || senderClass == null || senderClass.isEmpty()) {
+        if (loader == null || senderClass == null || senderClass.isEmpty()
+                || senderClass.equals(installedClass)) {
             return;
         }
         Class<?> sender = XposedHelpers.findClassIfExists(senderClass, loader);
@@ -92,7 +97,8 @@ public final class DdEmotionTiers {
             }
         }
         installed = true;
-        DdRuntime.log(TAG, "档位 hook 完成 方法数=" + hooked);
+        installedClass = senderClass;
+        DdRuntime.log(TAG, "档位 hook 完成 类=" + senderClass + " 方法数=" + hooked);
     }
 
     private static void capture(Object[] args) {
@@ -105,18 +111,30 @@ public final class DdEmotionTiers {
             }
             Collection<?> items = (Collection<?>) arg;
             List<Tier> tiers = new ArrayList<>();
-            Set<Integer> energies = new HashSet<>();
+            Set<String> ids = new HashSet<>();
             for (Object item : items) {
                 Tier tier = toTier(item);
-                // 同一能量只保留第一个档位, 避免同数值的多个表情造成重复贴风险
-                if (tier != null && tier.valid() && energies.add(tier.energy)) {
+                // 按 id 去重, 同一能量可能有多个表情(不同主题), 查漏时都能用 id 查
+                if (tier != null && tier.valid() && ids.add(tier.id)) {
                     tiers.add(tier);
                 }
             }
             if (tiers.size() >= 2) {
-                save(tiers);
+                mergeTiers(tiers);
             }
         }
+    }
+
+    /** 把新采集到的档位合并进缓存, 同 id 用新值覆盖, 不清掉其它主题的档位。 */
+    private static synchronized void mergeTiers(List<Tier> fresh) {
+        Map<String, Tier> byId = new LinkedHashMap<>();
+        for (Tier tier : tiers()) {
+            byId.put(tier.id, tier);
+        }
+        for (Tier tier : fresh) {
+            byId.put(tier.id, tier);
+        }
+        save(new ArrayList<>(byId.values()));
     }
 
     private static Tier toTier(Object item) {
@@ -261,11 +279,11 @@ public final class DdEmotionTiers {
         if (tiers.isEmpty()) {
             tiers.add(fallback());
         }
-        // 旧缓存可能包含同能量的多个档位, 这里再去重一次, 只保留第一个
+        // 同 id 只保留一个, 但允许同能量的不同表情共存(不同主题)
         List<Tier> unique = new ArrayList<>();
-        Set<Integer> energies = new HashSet<>();
+        Set<String> ids = new HashSet<>();
         for (Tier tier : tiers) {
-            if (energies.add(tier.energy)) {
+            if (ids.add(tier.id)) {
                 unique.add(tier);
             }
         }
@@ -312,6 +330,46 @@ public final class DdEmotionTiers {
             }
         }
         return energyFromId(id);
+    }
+
+    /** 按 id 取档位, 用于按服务端返回的 emotionId 拼贴手明细的 textEmotion。 */
+    public static Tier findById(String id) {
+        if (id == null || id.isEmpty()) {
+            return null;
+        }
+        for (Tier tier : tiers()) {
+            if (id.equals(tier.id)) {
+                return tier;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 合并一个从宿主请求/发送参数里解析出的档位。
+     * 同一档位可能不在发送类的集合参数里(不同主题), 这里补进缓存, 不覆盖已有同 id 档位。
+     */
+    public static synchronized void mergeTextEmotion(JSONObject textEmotion) {
+        if (textEmotion == null) {
+            return;
+        }
+        String id = textEmotion.optString("emotionId", "");
+        JSONObject extension = textEmotion.optJSONObject("extension");
+        int energy = extension == null ? 0 : extension.optInt("energy", 0);
+        if (id.isEmpty() || energy <= 0 || findById(id) != null) {
+            return;
+        }
+        Tier tier = new Tier();
+        tier.id = id;
+        tier.name = textEmotion.optString("emotionName", "");
+        tier.energy = energy;
+        tier.backgroundId = textEmotion.optString("backgroundId", "");
+        tier.backgroundMediaId = textEmotion.optString("backgroundMediaId", "");
+        tier.backgroundMediaIdForPanel = textEmotion.optString("backgroundMediaIdForPanel", "");
+        tier.benefitType = textEmotion.optInt("benefitType", 2);
+        List<Tier> merged = new ArrayList<>(tiers());
+        merged.add(tier);
+        save(merged);
     }
 
     /** 不超过剩余能量的最大档位。 */

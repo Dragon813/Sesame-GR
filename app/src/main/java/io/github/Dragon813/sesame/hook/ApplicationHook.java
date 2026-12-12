@@ -78,6 +78,7 @@ import io.github.Dragon813.sesame.model.base.TaskCommon;
 import io.github.Dragon813.sesame.model.extensions.TestRpc;
 import io.github.Dragon813.sesame.model.normal.base.BaseModel;
 import io.github.Dragon813.sesame.model.task.antMember.AntMemberRpcCall;
+import io.github.Dragon813.sesame.model.task.antForest.AntForestV2;
 import io.github.Dragon813.sesame.rpc.bridge.NewRpcBridge;
 import io.github.Dragon813.sesame.rpc.bridge.OldRpcBridge;
 import io.github.Dragon813.sesame.rpc.bridge.RpcBridge;
@@ -1559,6 +1560,45 @@ public class ApplicationHook implements IXposedHookLoadPackage, IXposedHookZygot
                             Log.printStackTrace(TAG, th);
                         }
                         break;
+                    case "com.eg.android.AlipayGphone.sesame.energyDynamic": {
+                        // 设置页手动同步: 拉取森林能量动态写入支付宝日志, 完成后回包
+                        BroadcastReceiver.PendingResult r3 = goAsync();
+                        new Thread(() -> {
+                            boolean success = false;
+                            int lines = 0;
+                            String message = "";
+                            String uid = "";
+                            try {
+                                uid = UserIdMap.getCurrentUid();
+                                if (StringUtil.isEmpty(uid)) {
+                                    message = "支付宝未登录";
+                                } else {
+                                    lines = AntForestV2.syncEnergyDynamicLog(uid);
+                                    success = true;
+                                }
+                            } catch (Throwable th) {
+                                Log.error(TAG, "sesame energyDynamic err:");
+                                Log.printStackTrace(TAG, th);
+                                message = "获取能量动态失败";
+                            }
+                            try {
+                                // 定向回包给模块设置页, 避免隐式广播被拦截或延迟
+                                Intent reply = new Intent("io.github.Dragon813.sesame.energyDynamic");
+                                reply.setPackage(BuildConfig.APPLICATION_ID);
+                                reply.putExtra("success", success);
+                                reply.putExtra("lines", lines);
+                                reply.putExtra("message", message);
+                                // 回传实际查询的支付宝账号, 与是否绑定钉钉账号无关
+                                reply.putExtra("uid", uid);
+                                context.sendBroadcast(reply);
+                            } catch (Throwable th) {
+                                Log.error(TAG, "sesame energyDynamic reply err:");
+                                Log.printStackTrace(TAG, th);
+                            }
+                            r3.finish();
+                        }, "Sesame-EnergyDynamic").start();
+                        break;
+                    }
                 }
             }
         }
@@ -1585,6 +1625,7 @@ public class ApplicationHook implements IXposedHookLoadPackage, IXposedHookZygot
             intentFilter.addAction("com.eg.android.AlipayGphone.sesame.reLogin");
             intentFilter.addAction("com.eg.android.AlipayGphone.sesame.status");
             intentFilter.addAction("com.eg.android.AlipayGphone.sesame.rpctest");
+            intentFilter.addAction("com.eg.android.AlipayGphone.sesame.energyDynamic");
 
             broadcastReceiver = new AlipayBroadcastReceiver();
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {

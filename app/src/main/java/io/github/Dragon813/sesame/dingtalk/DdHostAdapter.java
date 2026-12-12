@@ -40,6 +40,9 @@ public class DdHostAdapter {
 
     private final ClassLoader classLoader;
 
+    /** 上次记录过的 self uid, 避免每次取 uid 都写 runtime */
+    private static volatile long lastLoggedUid;
+
     private final DdVersionProfile profile;
 
     private Method topicInteractionMethod;
@@ -70,8 +73,7 @@ public class DdHostAdapter {
     public boolean isEmotionSupported() {
         boolean supported = profile.resolveSender(classLoader);
         if (supported) {
-            // 解析成功后补挂档位采集(启动时短名可能未命中)
-            DdEmotionTiers.install(classLoader, profile.senderClass);
+            onEmotionResolved();
         }
         return supported;
     }
@@ -82,9 +84,15 @@ public class DdHostAdapter {
     public boolean prepareEmotionSupport() {
         boolean supported = profile.resolveSender(classLoader, true);
         if (supported) {
-            DdEmotionTiers.install(classLoader, profile.senderClass);
+            onEmotionResolved();
         }
         return supported;
+    }
+
+    /** 发送类后解析成功时补挂抓包与档位采集(启动时短名可能未命中)。 */
+    private void onEmotionResolved() {
+        DdCapture.hookSender(profile.senderClass);
+        DdEmotionTiers.install(classLoader, profile.senderClass);
     }
 
     public Class<?> findClass(String name) {
@@ -113,7 +121,11 @@ public class DdHostAdapter {
                     Object value = method.invoke(null);
                     long uid = toLong(value);
                     if (uid > 0L) {
-                        DdRuntime.log("账号", "IMEngine.getUid()=" + uid);
+                        // 每次取 uid 都写一行会把 runtime 刷满, 只在变化时记录
+                        if (uid != lastLoggedUid) {
+                            lastLoggedUid = uid;
+                            DdRuntime.log("账号", "IMEngine.getUid()=" + uid);
+                        }
                         return uid;
                     }
                 } catch (Throwable ignored) {
@@ -1253,6 +1265,27 @@ public class DdHostAdapter {
             DdRuntime.log("消息", "cid=" + cid + " 未取到任何消息");
             return Collections.emptyList();
         }
+        // 本地缓存分页结束仍可能缺当天更早的消息, 继续走宿主服务端历史接口按锚点向前翻页
+        int historyPages = 0;
+        while (merged.size() < limit && historyPages < 10) {
+            Object anchor = oldestMessage(merged);
+            if (anchor == null) {
+                break;
+            }
+            page = loadHistoryMessages(cid, anchor, 100);
+            int historyAdded = appendNew(page, merged, seen);
+            historyPages++;
+            DdRuntime.log("消息", "cid=" + cid + " 服务端历史第" + historyPages + "页 "
+                    + page.size() + " 条, 新增 " + historyAdded);
+            if (page.isEmpty() || historyAdded == 0) {
+                break;
+            }
+            long pageOldest = oldestMessageTime(page);
+            if (pageOldest > 0L && pageOldest < startOfTodayMillis()) {
+                // 已翻到当天之前, 不再继续
+                break;
+            }
+        }
         long newest = 0L;
         long oldest = 0L;
         for (Object message : merged) {
@@ -1268,6 +1301,7 @@ public class DdHostAdapter {
             }
         }
         DdRuntime.log("消息", "cid=" + cid + " 共 " + merged.size() + " 条, 页数=" + pages
+                + " 历史页数=" + historyPages
                 + " 时间=" + formatTime(oldest) + " ~ " + formatTime(newest));
         if (merged.size() > limit) {
             return new ArrayList<>(merged.subList(0, limit));
@@ -1281,6 +1315,123 @@ public class DdHostAdapter {
         }
         return new java.text.SimpleDateFormat("MM-dd HH:mm:ss",
                 java.util.Locale.getDefault()).format(new java.util.Date(millis));
+    }
+
+    /** 取消息列表里时间最早的一条, 作为向前翻历史的锚点。 */
+    private Object oldestMessage(List<Object> messages) {
+        Object oldest = null;
+        long oldestTime = Long.MAX_VALUE;
+        for (Object message : messages) {
+            long created = createdTime(message);
+            if (created > 0L && created < oldestTime) {
+                oldestTime = created;
+                oldest = message;
+            }
+        }
+        if (oldest != null) {
+            return oldest;
+        }
+        return messages.isEmpty() ? null : messages.get(messages.size() - 1);
+    }
+
+    private long oldestMessageTime(List<?> messages) {
+        long oldest = 0L;
+        for (Object message : messages) {
+            long created = createdTime(message);
+            if (created > 0L && (oldest == 0L || created < oldest)) {
+                oldest = created;
+            }
+        }
+        return oldest;
+    }
+
+    private long startOfTodayMillis() {
+        java.util.Calendar calendar = java.util.Calendar.getInstance();
+        calendar.set(java.util.Calendar.HOUR_OF_DAY, 0);
+        calendar.set(java.util.Calendar.MINUTE, 0);
+        calendar.set(java.util.Calendar.SECOND, 0);
+        calendar.set(java.util.Calendar.MILLISECOND, 0);
+        return calendar.getTimeInMillis();
+    }
+
+    /**
+     * 走宿主 listMessages(FetchMessageParam, Callback) 拉取服务端历史消息。
+     * 以 cursor 为锚点向前(更早)翻页, 最多等待 6 秒; 失败返回空列表。
+     */
+    private List<?> loadHistoryMessages(String cid, Object cursor, int count) {
+        try {
+            Object conversation = queryConversation(cid);
+            if (conversation == null) {
+                return Collections.emptyList();
+            }
+            Class<?> paramClass = findClass("com.alibaba.wukong.im.FetchMessageParam");
+            Class<?> callbackClass = findClass("com.alibaba.wukong.Callback");
+            if (paramClass == null || callbackClass == null) {
+                DdRuntime.log("消息", "cid=" + cid + " 缺少 FetchMessageParam/Callback, 无法拉取历史");
+                return Collections.emptyList();
+            }
+            Object param = paramClass.getDeclaredConstructor().newInstance();
+            setFieldQuietly(param, "conversation", conversation);
+            setFieldQuietly(param, "cursorMessage", cursor);
+            setFieldQuietly(param, "isForward", Boolean.FALSE);
+            setFieldQuietly(param, "withRpc", Boolean.TRUE);
+            // 只读取历史, 不回写宿主本地消息缓存
+            setFieldQuietly(param, "updateCache", Boolean.FALSE);
+            setFieldQuietly(param, "directCallback", Boolean.FALSE);
+            setFieldQuietly(param, "complementOnlyWithGap", Boolean.FALSE);
+            setFieldQuietly(param, "count", Math.max(1, Math.min(count, 100)));
+            final CountDownLatch latch = new CountDownLatch(1);
+            final List<?>[] holder = new List<?>[1];
+            Object callback = Proxy.newProxyInstance(callbackClass.getClassLoader(),
+                    new Class<?>[]{callbackClass}, (proxy, method, args) -> {
+                        String name = method.getName();
+                        if ("onSuccess".equals(name) && args != null && args.length > 0) {
+                            Object value = args[args.length - 1];
+                            if (value instanceof List) {
+                                holder[0] = (List<?>) value;
+                            }
+                            latch.countDown();
+                        } else if ("onException".equals(name)) {
+                            latch.countDown();
+                        } else if ("hashCode".equals(name)) {
+                            return System.identityHashCode(proxy);
+                        } else if ("equals".equals(name)) {
+                            return args != null && args.length == 1 && args[0] == proxy;
+                        } else if ("toString".equals(name)) {
+                            return "DdHistoryCallback";
+                        }
+                        return null;
+                    });
+            Method target = null;
+            for (Method method : conversation.getClass().getMethods()) {
+                Class<?>[] params = method.getParameterTypes();
+                if (params.length == 2 && params[0] == paramClass && params[1] == callbackClass) {
+                    target = method;
+                    break;
+                }
+            }
+            if (target == null) {
+                DdRuntime.log("消息", "cid=" + cid + " 会话未找到 listMessages 方法");
+                return Collections.emptyList();
+            }
+            target.setAccessible(true);
+            target.invoke(conversation, param, callback);
+            latch.await(6L, TimeUnit.SECONDS);
+            if (holder[0] != null) {
+                return holder[0];
+            }
+            return Collections.emptyList();
+        } catch (Throwable t) {
+            DdRuntime.log("消息", "cid=" + cid + " 拉取服务端历史失败: " + t);
+            return Collections.emptyList();
+        }
+    }
+
+    private static void setFieldQuietly(Object target, String name, Object value) {
+        try {
+            XposedHelpers.setObjectField(target, name, value);
+        } catch (Throwable ignored) {
+        }
     }
 
     private int appendNew(List<?> page, List<Object> merged, Set<Long> seen) {
@@ -1847,6 +1998,85 @@ public class DdHostAdapter {
         }
         String text = String.valueOf(value).trim();
         return text.isEmpty() ? "" : text;
+    }
+
+    /**
+     * 批量取群成员显示名(uid -&gt; 显示名), 用于一次补齐一批贴手的昵称。
+     * 先走 MemberService 的显示名接口, 取不到的再走 NameInterface 批量取名,
+     * 后者不要求对方是群成员(贴手可能是外部或已退群的人)。
+     */
+    public Map<Long, String> queryDisplayNames(String cid, Collection<Long> uids) {
+        Map<Long, String> result = new LinkedHashMap<>();
+        if (cid == null || cid.isEmpty() || uids == null || uids.isEmpty()) {
+            return result;
+        }
+        List<Long> all = new ArrayList<>(uids);
+        try {
+            Class<?> engineClass = findClass("com.alibaba.wukong.im.IMEngine");
+            Class<?> memberServiceClass = findClass("com.alibaba.wukong.im.MemberService");
+            Object service = null;
+            if (engineClass != null && memberServiceClass != null) {
+                service = invokeStatic(engineClass, "getIMService", memberServiceClass);
+            }
+            Method method = service == null ? null
+                    : findMethod(service.getClass(), "queryDisplayName", cid, all);
+            if (method != null) {
+                method.setAccessible(true);
+                for (int start = 0; start < all.size(); start += 100) {
+                    List<Long> chunk = new ArrayList<>(all.subList(start,
+                            Math.min(start + 100, all.size())));
+                    Object value = method.invoke(service, cid, chunk);
+                    if (!(value instanceof Map)) {
+                        continue;
+                    }
+                    for (Map.Entry<?, ?> entry : ((Map<?, ?>) value).entrySet()) {
+                        long uid = toLong(entry.getKey());
+                        String name = cleanDisplayName(firstDisplayName(entry.getValue()));
+                        if (uid > 0L && !name.isEmpty()) {
+                            result.put(uid, name);
+                        }
+                    }
+                }
+            }
+        } catch (Throwable t) {
+            DdRuntime.log("群成员", "批量显示名查询失败: " + t);
+        }
+        // 宿主显示名接口取不到的, 用 NameInterface 按 uid 批量取名
+        List<Long> rest = new ArrayList<>();
+        for (Long uid : all) {
+            if (uid != null && uid > 0L && !result.containsKey(uid)) {
+                rest.add(uid);
+            }
+        }
+        if (!rest.isEmpty()) {
+            Map<Long, String> rpc = resolveNamesByRpc(cid, rest);
+            for (Map.Entry<Long, String> entry : rpc.entrySet()) {
+                String name = cleanDisplayName(entry.getValue());
+                if (entry.getKey() > 0L && !name.isEmpty()) {
+                    result.put(entry.getKey(), name);
+                }
+            }
+        }
+        if (!result.isEmpty()) {
+            DdRuntime.log("群成员", cid + " 批量显示名 " + result.size() + "/" + all.size());
+        }
+        return result;
+    }
+
+    /** "昵称(昵称)" 形式只保留昵称部分。 */
+    private String cleanDisplayName(String text) {
+        if (text == null || text.isEmpty()) {
+            return "";
+        }
+        int open = text.indexOf('(');
+        int close = text.lastIndexOf(')');
+        if (open > 0 && close == text.length() - 1) {
+            String inner = text.substring(open + 1, close);
+            if (inner.equals(text.substring(0, open))) {
+                return inner;
+            }
+        }
+        return text;
     }
 
     /**

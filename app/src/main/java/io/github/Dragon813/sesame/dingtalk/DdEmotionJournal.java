@@ -10,6 +10,8 @@ import java.lang.reflect.Method;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -17,6 +19,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 import io.github.Dragon813.sesame.util.FileUtil;
 
@@ -40,6 +43,40 @@ public final class DdEmotionJournal {
     private static volatile boolean emotionBlocked;
 
     private static volatile String emotionBlockText = "";
+
+    /** 同一消息的贴手明细核对间隔, 避免每轮扫描都重复请求。 */
+    private static final long RECONCILE_INTERVAL_MS = 10 * 60 * 1000L;
+
+    /** 单次扫描最多核对的消息条数, 防止 LWP 请求过多拖慢任务。 */
+    private static final int MAX_RECONCILE_PER_SCAN = 20;
+
+    /** 样本档位已核实时, 仍按该间隔用统计刷新一次, 发现新档位或手动贴。 */
+    private static final long STATS_DISCOVERY_INTERVAL_MS = 30 * 60 * 1000L;
+
+    /** 单次扫描最多做几次“只刷新统计”的发现请求, 避免占满查漏预算。 */
+    private static final int MAX_STATS_DISCOVERY_PER_SCAN = 5;
+
+    /** 查漏相邻请求的间隔, 避免连续请求超时或触发风控。 */
+    private static final long RECONCILE_REQUEST_GAP_MS = 300L;
+
+    /** 单轮补昵称最多收集的 uid 数, 控制批量显示名查询的规模。 */
+    private static final int MAX_NAME_LOOKUP = 500;
+
+    /** 服务端贴手明细返回的贴贴时间字段, 与本地 updatedAt(观察到的时间) 分开保存。 */
+    public static final String SERVER_TIME_FIELD = "serverCreateAt";
+
+    private static final Map<String, Long> RECONCILED_AT = new ConcurrentHashMap<>();
+
+    /**
+     * 贴贴动作时间: 优先用查漏接口返回的服务端时间, 没有时退回本地记录的 updatedAt。
+     */
+    public static long giverTime(JSONObject event) {
+        if (event == null) {
+            return 0L;
+        }
+        long server = event.optLong(SERVER_TIME_FIELD, 0L);
+        return server > 0L ? server : event.optLong("updatedAt", 0L);
+    }
 
     public static boolean isEmotionBlocked() {
         return emotionBlocked;
@@ -161,6 +198,695 @@ public final class DdEmotionJournal {
         }
         if (normalChanged > 0) {
             DdRuntime.log("普通消息", cid + " 累计普通消息 " + normalChanged + " 条");
+        }
+    }
+
+    /**
+     * 用服务端“查漏版”贴手明细修正本地记录。
+     *
+     * <p>消息按时间从新到旧处理, 每条消息里检测到的档位按能量从高到低处理,
+     * 分别查询 getEmotionStats 与 getReplyEmotionsByEmotion, 把该档位的贴手名单、
+     * 能量和贴贴时间按服务端结果修正。某档位的贴手都已带 serverCreateAt 时
+     * 直接跳过, 只查还缺服务端时间的档位。查询失败时只补充不删除。</p>
+     */
+    public static void reconcileEmotionDetails(String cid, List<?> messages,
+                                               DdHostAdapter adapter, DdLwpClient client) {
+        if (cid == null || cid.isEmpty() || messages == null || messages.isEmpty()
+                || adapter == null || client == null) {
+            return;
+        }
+        if (RECONCILED_AT.size() > 4096) {
+            RECONCILED_AT.clear();
+        }
+        int sampled = 0;
+        int throttled = 0;
+        int verified = 0;
+        int withdrawn = 0;
+        int discovery = 0;
+        int noMessageId = 0;
+        int noSender = 0;
+        int requested = 0;
+        int succeeded = 0;
+        int failed = 0;
+        // 从最新的消息开始查, 旧消息往往已被之前的扫描补齐
+        List<Object> ordered = new ArrayList<>(messages);
+        Collections.sort(ordered, new Comparator<Object>() {
+            @Override
+            public int compare(Object left, Object right) {
+                return Long.compare(adapter.createdTime(right), adapter.createdTime(left));
+            }
+        });
+        JSONArray journal = readMessages(emotionFile(cid, today()));
+        Map<Long, String> cachedNames = DdGroupCache.loadMembers(cid);
+        Set<Long> needNames = new LinkedHashSet<>();
+        for (Object message : ordered) {
+            if (requested >= MAX_RECONCILE_PER_SCAN) {
+                break;
+            }
+            try {
+                // 发送者未知的消息查到的贴手也无法对齐接收人, 直接跳过
+                if (adapter.senderId(message) <= 0L) {
+                    noSender++;
+                    continue;
+                }
+                // 撤回消息的贴手明细服务端返回 403, 查了也不会成功, 直接跳过
+                String messageText = adapter.messageText(message);
+                if (isWithdrawnText(messageText)) {
+                    withdrawn++;
+                    continue;
+                }
+                JSONObject interaction = interactionOf(message);
+                // 与 noteMessages 保持一致: 本地 extras 取不到时回退到宿主话题互动详情
+                if (interaction == null) {
+                    interaction = jsonObject(adapter.topicInteraction(message), 0);
+                }
+                if (!hasSampleEmotion(interaction)) {
+                    continue;
+                }
+                sampled++;
+                long messageId = interaction.optLong("sourceMsgId",
+                        interaction.optLong("topicSourceMsgId", adapter.messageId(message)));
+                if (messageId <= 0L) {
+                    noMessageId++;
+                    continue;
+                }
+                String key = cid + "|" + messageId;
+                long now = System.currentTimeMillis();
+                // 按消息里检测到的各档位分别查漏, 档位从高到低, 每个档位独立节流
+                List<JSONObject> tiers = sampleTextEmotions(interaction);
+                if (tiers.isEmpty()) {
+                    continue;
+                }
+                Collections.sort(tiers, new Comparator<JSONObject>() {
+                    @Override
+                    public int compare(JSONObject left, JSONObject right) {
+                        return Integer.compare(tierEnergy(right), tierEnergy(left));
+                    }
+                });
+                JSONObject journalRecord = findJournalRecord(journal, messageId);
+                collectMissingNames(journalRecord, cachedNames, needNames);
+                String topicId = interaction.optString("topicId",
+                        interaction.optString("topicMsgId", "0"));
+                // 先排除已核实和节流中的档位, 只对真正要查的档位发请求
+                List<JSONObject> pending = new ArrayList<>();
+                for (JSONObject textEmotion : tiers) {
+                    String emotionId = textEmotion.optString("emotionId", "");
+                    if (emotionId.isEmpty()) {
+                        continue;
+                    }
+                    // 该档位所有贴手都已有服务端时间, 无需再查
+                    if (tierVerified(journalRecord, emotionId)) {
+                        verified++;
+                        continue;
+                    }
+                    String tierKey = key + "|" + emotionId;
+                    Long last = RECONCILED_AT.get(tierKey);
+                    if (last != null && now - last < RECONCILE_INTERVAL_MS) {
+                        throttled++;
+                        continue;
+                    }
+                    pending.add(textEmotion);
+                }
+                // 每条消息只查一次统计, 一次拿到该消息所有档位的人数;
+                // 样本档位都已核实时, 按间隔用统计刷新一次, 发现样本里没带上的新贴手/手动贴
+                Map<String, Integer> stats = null;
+                if (!pending.isEmpty()) {
+                    if (requested >= MAX_RECONCILE_PER_SCAN) {
+                        break;
+                    }
+                    requested++;
+                    stats = client.queryEmotionStats(cid, messageId, topicId);
+                } else if (discovery < MAX_STATS_DISCOVERY_PER_SCAN
+                        && requested < MAX_RECONCILE_PER_SCAN && statsDue(key, now)) {
+                    requested++;
+                    discovery++;
+                    stats = client.queryEmotionStats(cid, messageId, topicId);
+                    RECONCILED_AT.put(key + "|stats", now);
+                }
+                if (stats == null) {
+                    continue;
+                }
+                // 消息样本只带最近 20 个贴手, 可能漏掉某个档位; 统计里有但样本没有的能量档位补查
+                for (Map.Entry<String, Integer> entry : stats.entrySet()) {
+                    String emotionId = entry.getKey();
+                    if (emotionId == null || emotionId.isEmpty()
+                            || entry.getValue() == null || entry.getValue() <= 0
+                            || containsTier(pending, emotionId)) {
+                        continue;
+                    }
+                    if (tierVerified(journalRecord, emotionId)) {
+                        continue;
+                    }
+                    Long last = RECONCILED_AT.get(key + "|" + emotionId);
+                    if (last != null && now - last < RECONCILE_INTERVAL_MS) {
+                        continue;
+                    }
+                    JSONObject extra = textEmotionOf(emotionId);
+                    if (extra != null) {
+                        pending.add(extra);
+                    }
+                }
+                if (pending.isEmpty()) {
+                    continue;
+                }
+                for (JSONObject textEmotion : pending) {
+                    if (requested >= MAX_RECONCILE_PER_SCAN) {
+                        break;
+                    }
+                    String emotionId = textEmotion.optString("emotionId", "");
+                    String tierKey = key + "|" + emotionId;
+                    int expected = -1;
+                    if (stats != null) {
+                        Integer count = stats.get(emotionId);
+                        expected = count == null ? 0 : count;
+                    }
+                    requested++;
+                    if (reconcileMessage(cid, messageId, topicId, emotionId, textEmotion,
+                            expected, client)) {
+                        RECONCILED_AT.put(tierKey, System.currentTimeMillis());
+                        succeeded++;
+                    } else {
+                        failed++;
+                    }
+                    // 连续请求之间留出间隔, 降低超时和触发风控的概率
+                    Thread.sleep(RECONCILE_REQUEST_GAP_MS);
+                }
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+                break;
+            } catch (Throwable ignored) {
+            }
+        }
+        int named = 0;
+        if (!needNames.isEmpty()) {
+            Map<Long, String> fresh = adapter.queryDisplayNames(cid, needNames);
+            if (fresh != null && !fresh.isEmpty()) {
+                DdGroupCache.mergeMembers(cid, fresh);
+                named = fresh.size();
+            }
+        }
+        DdRuntime.log("贴贴查漏", cid + " 消息=" + messages.size() + " 带样本=" + sampled
+                + " 已核实=" + verified + " 节流=" + throttled + " 撤回=" + withdrawn
+                + " 发现=" + discovery
+                + " 无消息ID=" + noMessageId + " 无发送者=" + noSender
+                + " 发起=" + requested + " 成功=" + succeeded
+                + " 失败=" + failed + " 补昵称=" + named);
+        if (failed > 0) {
+            String group = DdGroupCache.groupName(cid);
+            DdRecord.record("贴贴查漏", "群[" + group + "]贴手明细查询失败" + failed + "条，网络不稳定",
+                    "群=" + group + "(" + cid + ") 失败=" + failed + "/" + requested);
+        }
+    }
+
+    /** 撤回消息的内容是固定提示, 贴手明细接口查不到, 查漏直接跳过。 */
+    private static boolean isWithdrawnText(String text) {
+        return text != null && text.contains("撤回");
+    }
+
+    /** 只要消息带有贴贴样本就值得查漏, 不要求样本里已出现某个固定档位。 */
+    private static boolean hasSampleEmotion(JSONObject interaction) {
+        if (interaction == null) {
+            return false;
+        }
+        JSONArray samples = interaction.optJSONArray("sampleEmotions");
+        return samples != null && samples.length() > 0;
+    }
+
+    /** 从消息样本里取各档位的完整 textEmotion, 贴手明细接口要求带全表情素材字段。 */
+    private static List<JSONObject> sampleTextEmotions(JSONObject interaction) {
+        List<JSONObject> result = new ArrayList<>();
+        if (interaction == null) {
+            return result;
+        }
+        JSONArray samples = interaction.optJSONArray("sampleEmotions");
+        if (samples == null) {
+            return result;
+        }
+        Set<String> seen = new LinkedHashSet<>();
+        for (int i = 0; i < samples.length(); i++) {
+            JSONObject item = samples.optJSONObject(i);
+            JSONObject text = item == null ? null : item.optJSONObject("textEmotion");
+            String emotionId = text == null ? "" : text.optString("emotionId", "");
+            // 只查带能量的档位; “到此/已完成”等普通表情没有能量, 查了也没有结果
+            if (emotionId.isEmpty() || sampleEnergy(text) <= 0 || !seen.add(emotionId)) {
+                continue;
+            }
+            result.add(text);
+        }
+        return result;
+    }
+
+    /** 样本自带的能量, 只认 extension.energy / textEmotion.energy, 普通表情返回 0。 */
+    private static int sampleEnergy(JSONObject textEmotion) {
+        if (textEmotion == null) {
+            return 0;
+        }
+        JSONObject extension = textEmotion.optJSONObject("extension");
+        int energy = extension == null ? 0 : extension.optInt("energy", 0);
+        if (energy <= 0) {
+            energy = textEmotion.optInt("energy", 0);
+        }
+        return energy;
+    }
+
+    /** 用档位缓存拼出贴手明细接口需要的 textEmotion, 非能量档位返回 null。 */
+    private static JSONObject textEmotionOf(String emotionId) {
+        if (emotionId == null || emotionId.isEmpty()) {
+            return null;
+        }
+        DdEmotionTiers.Tier tier = DdEmotionTiers.findById(emotionId);
+        if (tier == null) {
+            if (!DdConfig.EMOTION_ID.equals(emotionId)) {
+                return null;
+            }
+            tier = DdEmotionTiers.fallback();
+        }
+        try {
+            JSONObject text = new JSONObject();
+            text.put("emotionId", tier.id);
+            text.put("emotionName", tier.name);
+            text.put("backgroundId", tier.backgroundId);
+            text.put("backgroundMediaId", tier.backgroundMediaId);
+            JSONObject extension = new JSONObject();
+            extension.put("energy", String.valueOf(tier.energy));
+            text.put("extension", extension);
+            return text;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static boolean containsTier(List<JSONObject> tiers, String emotionId) {
+        for (JSONObject textEmotion : tiers) {
+            if (textEmotion != null && emotionId.equals(textEmotion.optString("emotionId", ""))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 该消息的统计刷新是否已到间隔, 用于发现样本没带上的新贴手或手动贴。 */
+    private static boolean statsDue(String key, long now) {
+        Long last = RECONCILED_AT.get(key + "|stats");
+        return last == null || now - last >= STATS_DISCOVERY_INTERVAL_MS;
+    }
+
+    /** 档位能量, 优先取样本里的 extension.energy, 取不到按档位 id 解析。 */
+    private static int tierEnergy(JSONObject textEmotion) {
+        if (textEmotion == null) {
+            return 0;
+        }
+        int energy = sampleEnergy(textEmotion);
+        if (energy <= 0) {
+            energy = DdEmotionTiers.energyOfId(textEmotion.optString("emotionId", ""));
+        }
+        return energy;
+    }
+
+    /** 在当天明细里找指定消息的记录, 找不到返回 null。 */
+    private static JSONObject findJournalRecord(JSONArray messages, long messageId) {
+        if (messages == null) {
+            return null;
+        }
+        for (int i = 0; i < messages.length(); i++) {
+            JSONObject item = messages.optJSONObject(i);
+            if (item != null && item.optLong("messageId", 0L) == messageId) {
+                return item;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 收集该消息贴手里还没有昵称的 uid, 扫描结束后统一批量查一次显示名。
+     * 单轮最多收集 500 个, 避免首次运行同步调用宿主接口过多。
+     */
+    private static void collectMissingNames(JSONObject messageRecord, Map<Long, String> cached,
+                                            Set<Long> missing) {
+        if (messageRecord == null || cached == null || missing == null
+                || missing.size() >= MAX_NAME_LOOKUP) {
+            return;
+        }
+        JSONArray givers = messageRecord.optJSONArray("givers");
+        if (givers == null) {
+            return;
+        }
+        for (int i = 0; i < givers.length(); i++) {
+            JSONObject event = givers.optJSONObject(i);
+            long uid = event == null ? 0L : event.optLong("uid", 0L);
+            if (uid <= 0L || missing.contains(uid)) {
+                continue;
+            }
+            String name = cached.get(uid);
+            if (name == null || name.isEmpty()) {
+                missing.add(uid);
+                if (missing.size() >= MAX_NAME_LOOKUP) {
+                    return;
+                }
+            }
+        }
+    }
+
+    /**
+     * 该消息在该档位下的贴手是否都已拿到服务端时间。
+     * 没有贴手记录时返回 false, 仍去服务端查一次。
+     */
+    private static boolean tierVerified(JSONObject messageRecord, String emotionId) {
+        if (messageRecord == null || emotionId == null || emotionId.isEmpty()) {
+            return false;
+        }
+        JSONArray givers = messageRecord.optJSONArray("givers");
+        if (givers == null) {
+            return false;
+        }
+        boolean has = false;
+        for (int i = 0; i < givers.length(); i++) {
+            JSONObject event = givers.optJSONObject(i);
+            if (event == null || !emotionId.equals(event.optString("emotionId", ""))) {
+                continue;
+            }
+            has = true;
+            if (event.optLong(SERVER_TIME_FIELD, 0L) <= 0L) {
+                return false;
+            }
+        }
+        return has;
+    }
+
+    /**
+     * 拉取单条消息在某个档位下的全部贴手明细并修正本地记录。
+     *
+     * @param expected 该档位统计人数, -1 表示统计查询失败
+     * @return true 表示至少成功拿到一页, 可以进入节流; false 表示下次再试
+     */
+    private static boolean reconcileMessage(String cid, long messageId, String topicId,
+                                            String emotionId, JSONObject textEmotion,
+                                            int expected, DdLwpClient client) {
+        // TODO(抓包校准): 回包字段名以真机为准：emotions/hasMoreEmotions/createAt；
+        // 翻页当前用上一页最后一条的 createAt，若服务端改用游标需在此调整。
+        // 首页按统计人数一次取全, 取不到统计时用较大的默认页, 仍保留翻页兜底
+        int pageSize = expected > 0 ? Math.min(200, expected) : 100;
+        List<ServerEmotion> server = new ArrayList<>();
+        Set<Long> seen = new LinkedHashSet<>();
+        boolean fetched = false;
+        long lastCreateAt = 0L;
+        for (int page = 0; page < 40; page++) {
+            JSONObject json = client.queryReplyEmotionsPage(cid, messageId, topicId,
+                    emotionId, textEmotion, lastCreateAt, pageSize);
+            if (json == null) {
+                DdRuntime.log("贴贴查漏", cid + " messageId=" + messageId + " emotion=" + emotionId
+                        + " 贴手明细无响应");
+                break;
+            }
+            JSONArray emotions = json.optJSONArray("emotions");
+            String status = json.optString("statusCode", "");
+            if (emotions == null && !status.isEmpty() && !"200".equals(status)) {
+                // 服务端返回错误(如 900 系统繁忙), 视为失败, 下次扫描再试
+                DdRuntime.log("贴贴查漏", cid + " messageId=" + messageId + " emotion=" + emotionId
+                        + " 贴手明细失败: " + json);
+                break;
+            }
+            fetched = true;
+            long next = 0L;
+            if (emotions != null) {
+                for (int i = 0; i < emotions.length(); i++) {
+                    JSONObject item = emotions.optJSONObject(i);
+                    if (item == null) {
+                        continue;
+                    }
+                    long createAt = normalizeTime(optLong(item,
+                            "createAt", "createdAt", "gmtCreate", "timestamp", "time"));
+                    if (i == emotions.length() - 1) {
+                        next = createAt;
+                    }
+                    long uid = optUid(item);
+                    if (uid <= 0L || !seen.add(uid)) {
+                        continue;
+                    }
+                    server.add(new ServerEmotion(uid, serverEnergy(item, emotionId), createAt));
+                }
+            }
+            // hasMoreEmotions 只表示“本页已取满”, 人数够了就不再翻下一页
+            if (expected > 0 && seen.size() >= expected) {
+                break;
+            }
+            if (!json.optBoolean("hasMoreEmotions", false)) {
+                break;
+            }
+            if (next <= 0L || next <= lastCreateAt) {
+                break;
+            }
+            lastCreateAt = next;
+        }
+        if (!fetched) {
+            return false;
+        }
+        applyServerEmotions(cid, messageId, emotionId,
+                textEmotion == null ? "" : textEmotion.optString("emotionName", ""),
+                server, expected);
+        return true;
+    }
+
+    private static void applyServerEmotions(String cid, long messageId, String emotionId,
+                                            String emotionName, List<ServerEmotion> server,
+                                            int expected) {
+        // TODO(抓包校准): 当前只做“uids 并集 + 已有同档位事件补 serverCreateAt”，
+        // 不删除本地记录；若真机回包有多次贴贴记录或 first 语义不同，在此调整。
+        if (server.isEmpty()) {
+            return;
+        }
+        synchronized (DdEmotionJournal.class) {
+            try {
+            File file = emotionFile(cid, today());
+            JSONArray messages = readMessages(file);
+            JSONObject target = null;
+            for (int i = 0; i < messages.length(); i++) {
+                JSONObject item = messages.optJSONObject(i);
+                if (item != null && item.optLong("messageId", 0L) == messageId) {
+                    target = item;
+                    break;
+                }
+            }
+            if (target == null) {
+                return;
+            }
+            Set<Long> serverUids = new LinkedHashSet<>();
+            for (ServerEmotion emotion : server) {
+                serverUids.add(emotion.uid);
+            }
+
+            JSONArray emotions = target.optJSONArray("emotions");
+            if (emotions == null) {
+                emotions = new JSONArray();
+                target.put("emotions", emotions);
+            }
+            JSONObject emotion = null;
+            for (int i = 0; i < emotions.length(); i++) {
+                JSONObject item = emotions.optJSONObject(i);
+                if (item != null && emotionId.equals(item.optString("emotionId", ""))) {
+                    emotion = item;
+                    break;
+                }
+            }
+            if (emotion == null && !serverUids.isEmpty()) {
+                emotion = new JSONObject();
+                emotion.put("emotionId", emotionId);
+                emotion.put("emotionName", emotionName == null || emotionName.isEmpty()
+                        ? emotionName(emotionId) : emotionName);
+                emotion.put("energy", DdEmotionTiers.energyOfId(emotionId));
+                emotion.put("uids", new JSONArray());
+                emotions.put(emotion);
+            }
+            if (emotion != null) {
+                JSONArray uids = emotion.optJSONArray("uids");
+                if (uids == null) {
+                    uids = new JSONArray();
+                    emotion.put("uids", uids);
+                }
+                // 本地记录只增不删, 服务端 uids 做并集
+                for (Long uid : serverUids) {
+                    if (!containsUid(uids, uid)) {
+                        uids.put(uid.longValue());
+                    }
+                }
+            }
+
+            JSONArray givers = target.optJSONArray("givers");
+            if (givers == null) {
+                givers = new JSONArray();
+                target.put("givers", givers);
+            }
+            List<JSONObject> kept = new ArrayList<>();
+            Map<Long, JSONObject> existingTier = new LinkedHashMap<>();
+            for (int i = 0; i < givers.length(); i++) {
+                JSONObject event = givers.optJSONObject(i);
+                if (event == null) {
+                    continue;
+                }
+                long uid = event.optLong("uid", 0L);
+                if (emotionId.equals(event.optString("emotionId", ""))) {
+                    existingTier.put(uid, event);
+                }
+                kept.add(event);
+            }
+            int added = 0;
+            int updated = 0;
+            for (ServerEmotion item : server) {
+                JSONObject event = existingTier.get(item.uid);
+                if (event != null) {
+                    // 已有记录不删除, 只补服务端返回的贴贴时间, 不覆盖本地 updatedAt
+                    if (item.createAt > 0) {
+                        long old = giverTime(event);
+                        event.put(SERVER_TIME_FIELD, item.createAt);
+                        if (old != item.createAt) {
+                            DdRuntime.log("贴贴修正", cid + " messageId=" + messageId
+                                    + " emotion=" + emotionId + " uid=" + item.uid
+                                    + " 时间 " + clockText(old) + " → " + clockText(item.createAt));
+                        }
+                    }
+                    updated++;
+                    continue;
+                }
+                boolean any = false;
+                for (JSONObject old : kept) {
+                    if (old.optLong("uid", 0L) == item.uid) {
+                        any = true;
+                        break;
+                    }
+                }
+                JSONObject addedEvent = new JSONObject();
+                addedEvent.put("uid", item.uid);
+                addedEvent.put("emotionId", emotionId);
+                addedEvent.put("energy", item.energy > 0 ? item.energy
+                        : DdEmotionTiers.energyOfId(emotionId));
+                addedEvent.put("first", !any);
+                addedEvent.put("updatedAt", System.currentTimeMillis());
+                if (item.createAt > 0) {
+                    addedEvent.put(SERVER_TIME_FIELD, item.createAt);
+                }
+                kept.add(addedEvent);
+                added++;
+                DdRuntime.log("贴贴修正", cid + " messageId=" + messageId
+                        + " emotion=" + emotionId + " uid=" + item.uid + " 新增 "
+                        + clockText(giverTime(addedEvent))
+                        + (item.createAt > 0 ? "（服务端时间）" : "（本地时间）"));
+            }
+            JSONArray rebuilt = new JSONArray();
+            for (JSONObject event : kept) {
+                rebuilt.put(event);
+            }
+            target.put("givers", rebuilt);
+            writeMessages(file, messages);
+            DdRuntime.log("贴贴修正", cid + " messageId=" + messageId
+                    + " emotion=" + emotionId
+                    + " 统计=" + expected + " 服务器=" + serverUids.size()
+                    + " 新增=" + added + " 更新=" + updated + " 只增不删");
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    /** 档位名称, 99g 用配置里的名称, 其余按能量档位表取。 */
+    private static String emotionName(String emotionId) {
+        if (DdConfig.EMOTION_ID.equals(emotionId)) {
+            return DdConfig.EMOTION_NAME;
+        }
+        int energy = DdEmotionTiers.energyOfId(emotionId);
+        if (energy <= 0) {
+            return emotionId;
+        }
+        // 同能量可能有多个主题的表情, 优先按 id 取对应的名字
+        DdEmotionTiers.Tier tier = DdEmotionTiers.findById(emotionId);
+        if (tier == null) {
+            tier = DdEmotionTiers.find(energy);
+        }
+        if (tier == null || tier.name == null || tier.name.isEmpty()) {
+            return emotionId;
+        }
+        return tier.name;
+    }
+
+    private static long optUid(JSONObject item) {
+        // TODO(抓包校准): 贴手记录里的 uid 字段名以真机回包为准。
+        long uid = optLong(item, "userId", "uid", "senderId", "giverId", "fromId", "user_id");
+        if (uid > 0L) {
+            return uid;
+        }
+        for (String key : new String[]{"user", "sender", "giver"}) {
+            JSONObject nested = item.optJSONObject(key);
+            if (nested != null) {
+                uid = optLong(nested, "userId", "uid", "id");
+                if (uid > 0L) {
+                    return uid;
+                }
+            }
+        }
+        return 0L;
+    }
+
+    private static long optLong(JSONObject object, String... keys) {
+        if (object == null) {
+            return 0L;
+        }
+        for (String key : keys) {
+            Object value = object.opt(key);
+            if (value instanceof Number) {
+                return ((Number) value).longValue();
+            }
+            if (value instanceof String) {
+                try {
+                    return Long.parseLong((String) value);
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        return 0L;
+    }
+
+    private static int serverEnergy(JSONObject item, String emotionId) {
+        // TODO(抓包校准): 能量字段可能在 textEmotion.extension.energy。
+        int energy = item.optInt("energy", 0);
+        JSONObject textEmotion = item.optJSONObject("textEmotion");
+        if (energy <= 0 && textEmotion != null) {
+            JSONObject extension = textEmotion.optJSONObject("extension");
+            if (extension != null) {
+                energy = extension.optInt("energy", 0);
+            }
+            if (energy <= 0) {
+                energy = textEmotion.optInt("energy", 0);
+            }
+        }
+        if (energy <= 0) {
+            energy = DdEmotionTiers.energyOfId(emotionId);
+        }
+        return Math.max(0, energy);
+    }
+
+    /** 服务端时间可能是秒或毫秒, 统一成毫秒。 */
+    private static long normalizeTime(long time) {
+        if (time > 0L && time < 100000000000L) {
+            return time * 1000L;
+        }
+        return time;
+    }
+
+    /** 日志用的时分秒文本, 无时间时输出 - 。 */
+    private static String clockText(long time) {
+        if (time <= 0L) {
+            return "-";
+        }
+        return new SimpleDateFormat("HH:mm:ss", Locale.US).format(new Date(time));
+    }
+
+    private static final class ServerEmotion {
+        final long uid;
+        final int energy;
+        final long createAt;
+
+        ServerEmotion(long uid, int energy, long createAt) {
+            this.uid = uid;
+            this.energy = energy;
+            this.createAt = createAt;
         }
     }
 
@@ -453,11 +1179,9 @@ public final class DdEmotionJournal {
                         target = new JSONObject();
                         target.put("emotionId", emotionId);
                         target.put("emotionName", textEmotion.optString("emotionName", ""));
-                        int energy = 1;
+                        // 普通表情(到此/已完成等)没有能量字段, 记为 0 而不是当成 1g 贴贴
                         JSONObject extension = textEmotion.optJSONObject("extension");
-                        if (extension != null) {
-                            energy = Math.max(1, extension.optInt("energy", 1));
-                        }
+                        int energy = extension == null ? 0 : Math.max(0, extension.optInt("energy", 0));
                         target.put("energy", energy);
                         target.put("uids", new JSONArray());
                         byId.put(emotionId, target);
@@ -657,6 +1381,10 @@ public final class DdEmotionJournal {
                     event.put("first", !anyByUid);
                     long ts = add.optLong("updatedAt", 0L);
                     event.put("updatedAt", ts > 0L ? ts : System.currentTimeMillis());
+                    long serverTime = add.optLong(SERVER_TIME_FIELD, 0L);
+                    if (serverTime > 0L) {
+                        event.put(SERVER_TIME_FIELD, serverTime);
+                    }
                     givers.put(event);
                     changed = true;
                     if (addedGifts != null) {
@@ -686,7 +1414,8 @@ public final class DdEmotionJournal {
                 String emotionId = emotion.optString("emotionId", "");
                 int energy = emotion.optInt("energy", 0);
                 JSONArray uids = emotion.optJSONArray("uids");
-                if (emotionId.isEmpty() || uids == null) {
+                // 没有能量的普通表情不参与贴手记录, 否则会被当成 0/1g 贴贴统计
+                if (emotionId.isEmpty() || uids == null || energy <= 0) {
                     continue;
                 }
                 for (int j = 0; j < uids.length(); j++) {
@@ -776,6 +1505,14 @@ public final class DdEmotionJournal {
         return result;
     }
 
+    /** 读取某群当天的贴贴记录(只读), 供核贴统计使用。 */
+    public static synchronized JSONArray loadTodayMessages(String cid) {
+        if (cid == null || cid.isEmpty()) {
+            return new JSONArray();
+        }
+        return readMessages(emotionFile(cid, today()));
+    }
+
     /**
      * 统计某群当天所有“首次有效”贴贴事件的能量总和。
      */
@@ -819,6 +1556,38 @@ public final class DdEmotionJournal {
             }
         }
         return total;
+    }
+
+    /**
+     * 统计某群当天参与贴贴的不同人数(按贴手 uid 去重, 含自己)。
+     */
+    public static synchronized int todayParticipants(String cid) {
+        if (cid == null || cid.isEmpty()) {
+            return 0;
+        }
+        Set<Long> uids = new LinkedHashSet<>();
+        JSONArray messages = readMessages(emotionFile(cid, today()));
+        for (int i = 0; i < messages.length(); i++) {
+            JSONObject msg = messages.optJSONObject(i);
+            if (msg == null) {
+                continue;
+            }
+            JSONArray givers = msg.optJSONArray("givers");
+            if (givers == null) {
+                continue;
+            }
+            for (int j = 0; j < givers.length(); j++) {
+                JSONObject giver = givers.optJSONObject(j);
+                if (giver == null) {
+                    continue;
+                }
+                long uid = giver.optLong("uid", 0L);
+                if (uid > 0L) {
+                    uids.add(uid);
+                }
+            }
+        }
+        return uids.size();
     }
 
     /**
@@ -1010,7 +1779,7 @@ public final class DdEmotionJournal {
                 if (giverUid <= 0L || energy <= 0 || !isFirstGift(giver)) {
                     continue;
                 }
-                long time = giver.optLong("updatedAt", 0L);
+                long time = giverTime(giver);
                 if (time <= 0L) {
                     time = createdAt;
                 }
@@ -1280,6 +2049,109 @@ public final class DdEmotionJournal {
 
     private static String today() {
         return new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date());
+    }
+
+    /**
+     * 统计当天每个接收人(消息发送人)被多少个不同好友贴过能量, 跨群合并。
+     *
+     * <p>服务端对“同一接收人每天被多少个好友赠送能量”有上限, 达到后继续发送必然
+     * 失败并弹提示, 发送前用这份统计预判跳过。</p>
+     */
+    public static Map<Long, Set<Long>> giversByReceiverToday() {
+        Map<Long, Set<Long>> result = new LinkedHashMap<>();
+        File[] files = emotionDir().listFiles();
+        if (files == null) {
+            return result;
+        }
+        String suffix = "_" + today() + ".txt";
+        for (File file : files) {
+            if (file == null || !file.isFile() || !file.getName().endsWith(suffix)) {
+                continue;
+            }
+            JSONArray records = readMessages(file);
+            for (int i = 0; i < records.length(); i++) {
+                JSONObject record = records.optJSONObject(i);
+                if (record == null) {
+                    continue;
+                }
+                long receiver = record.optLong("senderUid", 0L);
+                if (receiver <= 0L) {
+                    continue;
+                }
+                JSONArray givers = record.optJSONArray("givers");
+                if (givers == null) {
+                    continue;
+                }
+                Set<Long> set = result.get(receiver);
+                if (set == null) {
+                    set = new LinkedHashSet<>();
+                    result.put(receiver, set);
+                }
+                for (int j = 0; j < givers.length(); j++) {
+                    JSONObject event = givers.optJSONObject(j);
+                    if (event == null) {
+                        continue;
+                    }
+                    long uid = event.optLong("uid", 0L);
+                    // 只统计有效能量贴贴, 自己贴自己和 0 能量表情不算好友人数
+                    if (uid <= 0L || uid == receiver || event.optInt("energy", 0) <= 0) {
+                        continue;
+                    }
+                    set.add(uid);
+                }
+            }
+        }
+        return result;
+    }
+
+    /** 当天群内互贴明细, 供“应贴”页核对每人实际贴出/贴收。 */
+    public static final class Interact {
+        /** 贴出者 -> (接收人 -> 能量) */
+        public final Map<Long, Map<Long, Integer>> given = new LinkedHashMap<>();
+        /** 接收人 -> (贴出者 -> 能量) */
+        public final Map<Long, Map<Long, Integer>> received = new LinkedHashMap<>();
+    }
+
+    /** 汇总当天群内每个人给谁贴了多少、被谁贴了多少, 自己贴自己的不计。 */
+    public static Interact interactToday(String cid) {
+        Interact result = new Interact();
+        JSONArray messages = loadTodayMessages(cid);
+        for (int i = 0; i < messages.length(); i++) {
+            JSONObject message = messages.optJSONObject(i);
+            if (message == null) {
+                continue;
+            }
+            long receiver = message.optLong("senderUid", 0L);
+            JSONArray givers = message.optJSONArray("givers");
+            if (receiver <= 0L || givers == null) {
+                continue;
+            }
+            for (int j = 0; j < givers.length(); j++) {
+                JSONObject event = givers.optJSONObject(j);
+                if (event == null) {
+                    continue;
+                }
+                long giver = event.optLong("uid", 0L);
+                int energy = event.optInt("energy", 0);
+                if (giver <= 0L || energy <= 0 || giver == receiver) {
+                    continue;
+                }
+                addInteract(result.given, giver, receiver, energy);
+                addInteract(result.received, receiver, giver, energy);
+            }
+        }
+        return result;
+    }
+
+    private static void addInteract(Map<Long, Map<Long, Integer>> map, long outer,
+                                    long inner, int energy) {
+        Map<Long, Integer> row = map.get(outer);
+        if (row == null) {
+            row = new LinkedHashMap<>();
+            map.put(outer, row);
+        }
+        Integer old = row.get(inner);
+        row.put(inner, (old == null ? 0 : old) + energy);
     }
 
     private static File emotionDir() {

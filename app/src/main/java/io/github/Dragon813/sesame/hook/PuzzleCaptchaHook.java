@@ -161,6 +161,8 @@ public final class PuzzleCaptchaHook {
         }
         installed = true;
         sClassLoader = classLoader;
+        Log.i(TAG, "[CaptchaCompat] event=install_begin "
+                + AlipayVersionProfile.current().describe());
 
         hookClassGroup(candidates(CAPTCHA_DIALOG_CLASSES,
                 "view.CaptchaDialog", "CaptchaDialog"), PuzzleCaptchaHook::hookDialogShow);
@@ -302,6 +304,10 @@ public final class PuzzleCaptchaHook {
 
     /** 项目原有的验证弹窗逻辑：字段直提 / 滑动驱动。返回 true 表示已接管，不用再往下走。 */
     private static boolean handleDialogShownLegacy(Object dialog, String tips, View view) {
+        if (view != null && AlipayVersionProfile.current().isAutoCaptchaMissing()) {
+            Log.i(TAG, "当前版本 10.7.76~10.7.88 无自动验证模式，直接手势兜底");
+            return fallbackSwipe(view, "当前版本无自动验证模式");
+        }
         if (view != null && (isVerifyTips(tips) || detectSliderMode(view) != SliderMode.UNKNOWN)) {
             // 提示文案变化时，只要视图结构可识别（u/t/C 或 n/m/v）同样自动提交。
             // show() 返回时视图往往尚未布局完成，先等待就绪再提交。
@@ -1295,6 +1301,9 @@ public final class PuzzleCaptchaHook {
      * 这样 10.6.59~10.8.x 之间字段结构变化的版本不会静默失效。
      */
     private static boolean driveSlider(View view) {
+        if (AlipayVersionProfile.current().isAutoCaptchaMissing()) {
+            return fallbackSwipe(view, "当前版本无自动验证模式");
+        }
         SliderMode mode = detectSliderMode(view);
         switch (mode) {
             case NEW:
