@@ -13,29 +13,30 @@
         <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
-                android:baselineAligned="false"
-                android:orientation="horizontal">
+                android:orientation="vertical">
 
-            <ScrollView
+            <HorizontalScrollView
                     android:id="@+id/sv_dd_tabs"
-                    android:layout_weight="32"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:background="@color/background"
+                    android:paddingStart="2dp"
+                    android:paddingEnd="2dp"
+                    android:paddingTop="2dp"
                     android:scrollbars="none">
 
                 <TabWidget
                         android:id="@android:id/tabs"
-                        android:layout_width="match_parent"
+                        android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:orientation="vertical"/>
-
-            </ScrollView>
+                        android:orientation="horizontal"/>
+            </HorizontalScrollView>
 
             <ScrollView
                     android:id="@+id/sv_dd_content"
-                    android:layout_weight="10"
                     android:layout_width="match_parent"
-                    android:layout_height="wrap_content">
+                    android:layout_height="0dp"
+                    android:layout_weight="1">
 
                 <FrameLayout
                         android:id="@android:id/tabcontent"

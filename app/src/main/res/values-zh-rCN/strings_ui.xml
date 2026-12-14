@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="search">搜索</string>
+    <string name="filter">筛选</string>
     <string name="last">上一个</string>
     <string name="next">下一个</string>
     <string name="select_all">全选</string>

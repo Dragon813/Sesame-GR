@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 钉钉设置页统一开关: 开启/关闭两态矢量图 -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_checked="true" android:drawable="@drawable/dd_switch_on"/>
+    <item android:drawable="@drawable/dd_switch_off"/>
+</selector>

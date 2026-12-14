@@ -20,6 +20,8 @@
     <color name="github_build_yes">#FF00A000</color>
     <color name="github_build_no">#FFD32F2F</color>
     <color name="github_build_unknown">#FFFF8C00</color>
+    <!-- 主界面“使用说明”文字颜色 -->
+    <color name="user_guide_text">#FF1565C0</color>
     <color name="navigationBarColor">#AA000000</color>
 
 </resources>

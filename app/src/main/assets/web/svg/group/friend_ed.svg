@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg class="icon" viewBox="0 0 1024 1024" version="1.1" xmlns="http://www.w3.org/2000/svg" width="200" height="200">
+  <g fill="#216eee">
+    <circle cx="380" cy="320" r="130"/>
+    <path d="M190 870C190 730 275 610 380 610s190 120 190 260z"/>
+    <circle cx="735" cy="355" r="100"/>
+    <path d="M590 870c0-125 65-230 145-230s145 105 145 230z"/>
+  </g>
+</svg>

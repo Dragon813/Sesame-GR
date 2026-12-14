@@ -59,9 +59,26 @@ public class DdHostEntry {
     /** 钉钉切号账号列表已更新 */
     public static final String ACTION_SWITCH_ACCOUNTS_UPDATED = PACKAGE_NAME + ".sesame.dd.switch.accounts.updated";
 
+    /** 设置页请求对指定群立即发送一次应贴提醒 */
+    public static final String ACTION_BE_REMIND_NOW = PACKAGE_NAME + ".sesame.dd.be.remind.now";
+
+    /** 设置页请求批量退群 */
+    public static final String ACTION_QUIT_GROUPS = PACKAGE_NAME + ".sesame.dd.quit.groups";
+
+    /** 批量退群结束, 通知设置页刷新 */
+    public static final String ACTION_QUIT_GROUPS_DONE = PACKAGE_NAME + ".sesame.dd.quit.groups.done";
+
     private static final String MODULE_PACKAGE = "io.github.Dragon813.sesame";
 
     public static final String EXTRA_CID = "cid";
+
+    /** 待退群的会话 ID 列表 */
+    public static final String EXTRA_CIDS = "cids";
+
+    /** 批量退群结果: 成功数 / 跳过数 */
+    public static final String EXTRA_QUIT_OK = "quit_ok";
+
+    public static final String EXTRA_QUIT_FAIL = "quit_fail";
 
     /** 排行查询类型: true=累计总榜, false=日榜 */
     public static final String EXTRA_RANK_TOTAL = "rank_total";
@@ -86,6 +103,13 @@ public class DdHostEntry {
 
     /** 上一轮执行开始时间; 0 表示本次进程还没执行过, 以当前时间为基准排定 */
     private static long lastRunAt;
+
+    /**
+     * 宿主 ClassLoader, 供运行时反射访问钉钉类(授权续绑等)。
+     */
+    static ClassLoader hostClassLoader() {
+        return hostClassLoader;
+    }
 
     /**
      * 在钉钉进程弹一个短提示, 用于长时间批量贴贴时保持前台活跃。
@@ -195,6 +219,17 @@ public class DdHostEntry {
         profile.resolveSender(hostClassLoader);
         adapter = new DdHostAdapter(hostClassLoader, profile);
         lwpClient = new DdLwpClient(hostClassLoader);
+        // 任一 LWP 响应提示支付宝授权过期/未绑定时, 先校验「基础」关联配置再自动续绑
+        lwpClient.setAuthExpiredListener((path, body, response) -> {
+            try {
+                DdConfigV2 config = loadConfigForCurrentAccount();
+                return DdAlipayAuth.renew(lwpClient, config.toRuntimeConfig(),
+                        "LWP 响应提示授权失效: " + path);
+            } catch (Throwable t) {
+                DdRuntime.logThrowable("授权续绑", t);
+                return false;
+            }
+        });
         runner = new DdTaskRunner(adapter, lwpClient);
         DdCapture.install(hostClassLoader);
         if (profile.emotionSupported) {
@@ -399,6 +434,16 @@ public class DdHostEntry {
                             });
                         }
                         break;
+                    case ACTION_QUIT_GROUPS:
+                        if (!profile.supported) {
+                            break;
+                        }
+                        java.util.ArrayList<String> quitCids =
+                                intent.getStringArrayListExtra(EXTRA_CIDS);
+                        if (quitCids != null && !quitCids.isEmpty()) {
+                            runQueryAsync(() -> quitGroups(quitCids));
+                        }
+                        break;
                     case ACTION_QUERY_WATER_RANK:
                         if (!profile.supported) {
                             break;
@@ -491,6 +536,24 @@ public class DdHostEntry {
                             DdAccountSwitchBridge.requestSyncFromSwitchPage();
                         });
                         break;
+                    case ACTION_BE_REMIND_NOW:
+                        if (!profile.supported) {
+                            break;
+                        }
+                        String remindCid = intent.getStringExtra(EXTRA_CID);
+                        if (remindCid != null && !remindCid.isEmpty()) {
+                            runQueryAsync(() -> {
+                                DdRuntime.log("应贴提醒", "收到立即提醒指令 cid=" + remindCid);
+                                refreshAccount();
+                                DdConfigV2 remindConfig = loadConfigForCurrentAccount();
+                                if (!matchesCurrentAccount(remindConfig)) {
+                                    DdRuntime.log("应贴提醒", "当前钉钉账号与配置不匹配, 跳过立即提醒");
+                                    return;
+                                }
+                                runner.runBeRemindNowAsync(remindConfig.toRuntimeConfig(), remindCid);
+                            });
+                        }
+                        break;
                     default:
                         break;
                 }
@@ -505,6 +568,8 @@ public class DdHostEntry {
             filter.addAction(ACTION_QUERY_MEMBERS);
             filter.addAction(ACTION_QUERY_WATER_RANK);
             filter.addAction(ACTION_QUERY_SWITCH_ACCOUNTS);
+            filter.addAction(ACTION_BE_REMIND_NOW);
+            filter.addAction(ACTION_QUIT_GROUPS);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 appContext.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED);
             } else {
@@ -536,6 +601,45 @@ public class DdHostEntry {
                 DdRuntime.log("查询异常", String.valueOf(t.getMessage()));
             }
         }, "dd-query").start();
+    }
+
+    /**
+     * 批量退群: 串行执行, 每群间隔 0.5 秒; 群主或已不在群里的会被拒绝, 记录后跳过。
+     */
+    private static void quitGroups(java.util.ArrayList<String> cids) {
+        refreshAccount();
+        Map<String, String> groups = DdGroupCache.loadGroups();
+        int successCount = 0;
+        int skipCount = 0;
+        for (String cid : cids) {
+            if (cid == null || cid.isEmpty()) {
+                continue;
+            }
+            String name = groups.get(cid);
+            String label = name == null || name.isEmpty() ? cid : name;
+            if (adapter.quitGroup(cid)) {
+                successCount++;
+                DdRecord.record("退群", "已退出群[" + label + "]", "退群成功 cid=" + cid);
+                groups.remove(cid);
+                DdGroupCache.saveGroups(groups);
+            } else {
+                skipCount++;
+                DdRecord.record("退群跳过", "群[" + label + "]未能退出(群主或无权限), 已跳过",
+                        "退群失败 cid=" + cid);
+            }
+            try {
+                Thread.sleep(500L);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+        }
+        DdRuntime.log("退群", "批量退群结束 成功=" + successCount + " 跳过=" + skipCount);
+        Intent done = new Intent(ACTION_QUIT_GROUPS_DONE);
+        done.setPackage(MODULE_PACKAGE);
+        done.putExtra(EXTRA_QUIT_OK, successCount);
+        done.putExtra(EXTRA_QUIT_FAIL, skipCount);
+        appContext.sendBroadcast(done);
     }
 
     /**

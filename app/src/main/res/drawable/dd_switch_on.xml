@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 开启状态: 蓝色胶囊 + 右侧白色圆点, 与支付宝侧新UI(Vant)开关一致 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+        android:width="40dp"
+        android:height="22dp"
+        android:viewportWidth="40"
+        android:viewportHeight="22">
+    <path
+            android:fillColor="#1989FA"
+            android:pathData="M11,0 h18 a11,11 0 0 1 0,22 h-18 a11,11 0 0 1 0,-22 z"/>
+    <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M29,11 m-9,0 a9,9 0 1,0 18,0 a9,9 0 1,0 -18,0"/>
+</vector>

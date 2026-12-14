@@ -113,6 +113,15 @@
 
                   <div
                     class="flex-space-between pdTB10"
+                    v-if="item.type==='EMPTY'"
+                    @click="()=>{window.HOOK.runField(tabs_item.modelCode,item.code)}"
+                  >
+                    <div class="title">{{item.name}}</div>
+                    <div class="link">执行 ›</div>
+                  </div>
+
+                  <div
+                    class="flex-space-between pdTB10"
                     v-if="['MULTIPLY_INTEGER','LIST','MULTIPLY_INTEGER','INTEGER','STRING','TEXT'].includes(item.type)"
                   >
                     <div class="title">{{item.name}}</div>
@@ -311,6 +320,15 @@
                         inactive-value="false"
                       />
                     </div>
+                  </div>
+
+                  <div
+                    class="flex-space-between pdTB10"
+                    v-if="item.type==='EMPTY'"
+                    @click="()=>{window.HOOK.runField(tabs_item.modelCode,item.code)}"
+                  >
+                    <div class="title">{{item.name}}</div>
+                    <div class="link">执行 ›</div>
                   </div>
 
                   <div
@@ -876,12 +894,19 @@
           }
 
           function isFieldVisible(tabIndex, item) {
-            if (!item || !item.parentCode) {
-              return true;
-            }
             const list = setData.value[tabIndex] || [];
-            const parent = list.find((f) => f.code === item.parentCode);
-            return !!(parent && parent.configValue === "true");
+            // 逐级向上检查，支持多层展开/收起
+            let current = item;
+            let depth = 0;
+            while (current && current.parentCode && depth < 10) {
+              const parent = list.find((f) => f.code === current.parentCode);
+              if (!parent || parent.configValue !== "true") {
+                return false;
+              }
+              current = parent;
+              depth++;
+            }
+            return true;
           }
 
           function handleData() {

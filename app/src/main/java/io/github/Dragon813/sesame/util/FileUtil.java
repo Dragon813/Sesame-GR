@@ -3,6 +3,7 @@ package io.github.Dragon813.sesame.util;
 import static io.github.Dragon813.sesame.util.idMap.UserIdMap.getShowName;
 import android.os.Build;
 import android.os.Environment;
+import io.github.Dragon813.sesame.BuildConfig;
 import io.github.Dragon813.sesame.dingtalk.DdHostEntry;
 import io.github.Dragon813.sesame.hook.Toast;
 import io.github.Dragon813.sesame.model.normal.base.BaseModel;
@@ -781,6 +782,39 @@ public class FileUtil {
         }
         return file;
     }
+
+    /**
+     * 好友模块按账号存放的数据文件；当前账号未识别时落到配置根目录。
+     */
+    private static File getFriendDataFile(String fileName) {
+        String userId = io.github.Dragon813.sesame.util.idMap.UserIdMap.getCurrentUid();
+        File dir = userId == null || userId.isEmpty() ? CONFIG_DIRECTORY_FILE : new File(CONFIG_DIRECTORY_FILE, userId);
+        File file = new File(dir, fileName);
+        if (file.exists() && file.isDirectory()) {
+            file.delete();
+        }
+        return file;
+    }
+
+    /** 加好友候选池/去重记录 */
+    public static File getFriendAddCandidatesFile() {
+        return getFriendDataFile("friendAddCandidates.json");
+    }
+
+    /** 加好友当日状态 */
+    public static File getFriendAddStateFile() {
+        return getFriendDataFile("friendAddState.json");
+    }
+
+    /** 删好友扫描状态与待删名单 */
+    public static File getFriendCleanupFile() {
+        return getFriendDataFile("friendCleanup.json");
+    }
+
+    /** 群好友来源使用的群列表缓存 */
+    public static File getFriendGroupListFile() {
+        return getFriendDataFile("friendGroupList.json");
+    }
     
     public static File getWuaFile() {
         if (wuaFile == null) {
@@ -875,6 +909,103 @@ public class FileUtil {
         return debugLogFile;
     }
     
+    /** 使用说明文件前缀: 与 log 目录平级, 释放后文件名形如 使用说明202612131530.md */
+    public static final String USER_GUIDE_FILE_PREFIX = "使用说明";
+
+    /** APK 内置的使用说明原始文件(assets 目录), 释放时按编译日期重命名 */
+    public static final String USER_GUIDE_ASSET_NAME = "使用说明.md";
+
+    /**
+     * 查找支付宝侧与 log 目录平级的“使用说明”文件(使用说明*.md 或 使用说明*.txt)。
+     * 存在多份时取修改时间最新的一份; 找不到返回 null。
+     */
+    public static File findUserGuideFile() {
+        File[] files = MAIN_DIRECTORY_FILE.listFiles();
+        if (files == null) {
+            return null;
+        }
+        File latest = null;
+        for (File file : files) {
+            if (file == null || !file.isFile()) {
+                continue;
+            }
+            String name = file.getName();
+            if (!name.startsWith(USER_GUIDE_FILE_PREFIX)) {
+                continue;
+            }
+            String lower = name.toLowerCase(Locale.US);
+            if (!lower.endsWith(".md") && !lower.endsWith(".txt")) {
+                continue;
+            }
+            if (latest == null || file.lastModified() > latest.lastModified()) {
+                latest = file;
+            }
+        }
+        return latest;
+    }
+
+    /** 编译 APK 的时间(取自 BuildConfig.BUILD_TIME), 格式 yyyyMMddHHmm, 保证每次编译释放的文件名不同 */
+    public static String getUserGuideBuildDate() {
+        String buildTime = BuildConfig.BUILD_TIME;
+        if (StringUtil.isEmpty(buildTime)) {
+            SimpleDateFormat sdf = new SimpleDateFormat("yyyyMMddHHmm", Locale.getDefault());
+            return sdf.format(new Date());
+        }
+        String digits = buildTime.replaceAll("[^0-9]", "");
+        return digits.length() > 12 ? digits.substring(0, 12) : digits;
+    }
+
+    /**
+     * 把 APK 内置的使用说明释放到支付宝侧 sesame 根目录(与 log 平级):
+     * 使用说明.md -> 使用说明yyyyMMddHHmm.md, 编译时间取自 APK 构建时间;
+     * 内容与已有文件不同时覆盖写入, 保证更新 APK 后能看到最新文档。传入的流由本方法负责关闭。
+     */
+    public static File releaseUserGuide(InputStream in) {
+        if (in == null) {
+            return null;
+        }
+        File target = new File(MAIN_DIRECTORY_FILE, USER_GUIDE_FILE_PREFIX + getUserGuideBuildDate() + ".md");
+        StringBuilder content = new StringBuilder();
+        BufferedReader reader = null;
+        try {
+            reader = new BufferedReader(new InputStreamReader(in, java.nio.charset.StandardCharsets.UTF_8));
+            char[] buffer = new char[4096];
+            int len;
+            while ((len = reader.read(buffer)) > 0) {
+                content.append(buffer, 0, len);
+            }
+        } catch (Throwable t) {
+            Log.printStackTrace(TAG, t);
+            close(reader);
+            return null;
+        }
+        close(reader);
+        String newContent = content.toString();
+        if (target.exists() && newContent.equals(readFromFile(target))) {
+            // 内容一致时不再重复写盘
+            return target;
+        }
+        if (write2File(newContent, target)) {
+            return target;
+        }
+        return null;
+    }
+
+    /**
+     * 读取 APK 内置使用说明。宿主进程(模块代码运行在支付宝进程)里没有模块资源上下文,
+     * 因此优先用模块类加载器直接从 APK 中读取 assets/使用说明.md。
+     */
+    public static InputStream openUserGuideAsset() {
+        try {
+            InputStream in = FileUtil.class.getClassLoader().getResourceAsStream("assets/" + USER_GUIDE_ASSET_NAME);
+            if (in != null) {
+                return in;
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
     public static File getForestLogFile() {
         File forestLogFile = new File(LOG_DIRECTORY_FILE, Log.getLogFileName("forest"));
         if (forestLogFile.exists() && forestLogFile.isDirectory()) {

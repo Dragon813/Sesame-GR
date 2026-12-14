@@ -7,6 +7,9 @@
         <!--ToolBar上的Title颜色-->
         <item name="titleTextColor">@color/textColorPrimary</item>
         <item name="subtitleTextColor">#333333</item>
+        <!--开关等强调色与支付宝新UI保持一致(蓝色)-->
+        <item name="colorAccent">@color/colorPrimary</item>
+        <item name="android:colorAccent">@color/colorPrimary</item>
         <item name="android:navigationBarColor">@color/colorPrimary</item>
         <item name="android:statusBarColor">@color/colorPrimary</item>
         <item name="windowNoTitle">true</item>
@@ -14,5 +17,10 @@
 
     <style name="MenuTheme">
         <item name="android:textColorSecondary">@color/textColorPrimary</item>
+    </style>
+
+    <!-- 标题栏副标题: 与支付宝侧配置页保持一致 -->
+    <style name="ToolbarSubtitleAppearance" parent="TextAppearance.Widget.AppCompat.Toolbar.Subtitle">
+        <item name="android:textSize">14sp</item>
     </style>
 </resources>

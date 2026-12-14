@@ -104,16 +104,55 @@ public final class DdEnergySummary {
         if (received == 0L && sent == 0L && watering == 0L) {
             return false;
         }
+        // 三项数字与上次输出相同则不重复写入 water 日志
+        String signature = today + "|" + received + "|" + sent + "|" + watering;
+        File stateFile = new File(DdConfig.getLogDirectory(),
+                "energy_summary_" + safeUid(alipayUid) + ".txt");
+        if (signature.equals(readSummaryState(stateFile))) {
+            return false;
+        }
         String dingName = currentDingName(dingUid);
         String nickSuffix = dingName.isEmpty() ? "" : "#[" + dingName + "]";
         String detail = "今日截止" + latestTime + "，总共收贴" + received + "g，总共贴出"
                 + sent + "g，给公益林实际浇水" + watering + "g" + nickSuffix;
         DdWater.log("森林能量", detail);
+        writeSummaryState(stateFile, signature);
         return true;
     }
 
-    private static long parseEnergy(String text) {
-        if (text == null) {
+    /** 读取上次输出的三项数字签名, 无记录返回空串。 */
+    private static String readSummaryState(File file) {
+        try {
+            if (file == null || !file.exists()) {
+                return "";
+            }
+            String text = FileUtil.readFromFile(file);
+            return text == null ? "" : text.trim();
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    /** 保存本次输出的三项数字签名。 */
+    private static void writeSummaryState(File file, String signature) {
+        try {
+            File parent = file.getParentFile();
+            if (parent != null && !parent.exists()) {
+                parent.mkdirs();
+            }
+            FileUtil.write2File(signature, file);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static String safeUid(String uid) {
+        if (uid == null || uid.isEmpty()) {
+            return "unknown";
+        }
+        return uid.replaceAll("[^0-9A-Za-z_-]", "_");
+    }
+
+    private static long parseEnergy(String text) {        if (text == null) {
             return 0L;
         }
         String value = text.trim();

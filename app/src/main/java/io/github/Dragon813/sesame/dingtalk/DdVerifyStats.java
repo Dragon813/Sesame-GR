@@ -21,7 +21,9 @@ import java.util.Map;
  *
  * <p>收到的贴贴取自 emotion_messages(消息发送人是自己、贴手是别人),
  * 到账记录取自钉钉日志目录下 energy.yyyy-MM-dd.log 的
- * REWARDED_BY_DING_EMOJI 行; 能量相同且时间偏离不超过设置值时判定为已确认。</p>
+ * REWARDED_BY_DING_EMOJI 行; 能量相同且时间偏离不超过设置值时判定为已确认。
+ * 若支付宝侧最新记录时间已超过“贴贴时间+偏离间隔”仍无法匹配,
+ * 说明该笔贴贴没有对应的到账记录, 判定为失败。</p>
  */
 public final class DdVerifyStats {
 
@@ -39,6 +41,8 @@ public final class DdVerifyStats {
         public long time;
         public int energy;
         public boolean confirmed;
+        /** 支付宝数据已推进到该时间之后仍无法核对成功, 判定为失败。 */
+        public boolean failed;
     }
 
     /** 给我贴贴的成员。 */
@@ -48,6 +52,7 @@ public final class DdVerifyStats {
         public final List<Event> events = new ArrayList<>();
         public int confirmedCount;
         public int unconfirmedCount;
+        public int failedCount;
     }
 
     /** 单个群的核贴结果。 */
@@ -60,6 +65,7 @@ public final class DdVerifyStats {
         public int confirmedCount;
         public int unconfirmedCount;
         public int unconfirmedEnergy;
+        public int failedCount;
     }
 
     /**
@@ -90,12 +96,12 @@ public final class DdVerifyStats {
         if (groups == null || groups.isEmpty() || selfUid <= 0L) {
             return result;
         }
-        List<long[]> received = loadReceivedEnergy(dingUid, alipayUidOverride);
+        ReceivedData data = loadReceivedEnergy(dingUid, alipayUidOverride);
         for (DdConfig.Group group : groups) {
             if (group == null || group.cid == null || group.cid.isEmpty()) {
                 continue;
             }
-            Group stat = group(group, selfUid, deviationMs, received);
+            Group stat = group(group, selfUid, deviationMs, data.records, data.latestTime);
             if (stat.totalCount > 0) {
                 result.add(stat);
             }
@@ -111,6 +117,25 @@ public final class DdVerifyStats {
      */
     public static Group group(DdConfig.Group group, long selfUid, int deviationMs,
                               List<long[]> received) {
+        long latest = 0L;
+        if (received != null) {
+            for (long[] record : received) {
+                if (record != null && record.length >= 2 && record[0] > latest) {
+                    latest = record[0];
+                }
+            }
+        }
+        return group(group, selfUid, deviationMs, received, latest);
+    }
+
+    /**
+     * 统计单个群当天收到的贴贴。
+     *
+     * @param received         当天支付宝侧收到的能量记录, 每项为 [到账时间毫秒, 能量]
+     * @param latestRecordTime 支付宝侧该账号最新记录时间, 用于判断未匹配贴贴是否确定失败
+     */
+    public static Group group(DdConfig.Group group, long selfUid, int deviationMs,
+                              List<long[]> received, long latestRecordTime) {
         Group stat = new Group();
         stat.cid = group.cid;
         stat.name = group.name == null || group.name.isEmpty() ? group.cid : group.name;
@@ -157,6 +182,8 @@ public final class DdVerifyStats {
             return stat;
         }
         boolean[] used = new boolean[received == null ? 0 : received.size()];
+        long latestReceived = latestRecordTime;
+        int deviation = Math.max(0, deviationMs);
         for (Member member : members.values()) {
             Collections.sort(member.events, (a, b) -> Long.compare(a.time, b.time));
             for (Event event : member.events) {
@@ -176,12 +203,18 @@ public final class DdVerifyStats {
                         best = k;
                     }
                 }
-                if (best >= 0 && bestDiff <= Math.max(0, deviationMs)) {
+                if (best >= 0 && bestDiff <= deviation) {
                     used[best] = true;
                     event.confirmed = true;
                     member.confirmedCount++;
                     stat.confirmedCount++;
                 } else {
+                    // 支付宝数据已推进到核对时间点之后仍无匹配记录, 说明没有对应到账, 记为失败
+                    event.failed = event.time > 0L && latestReceived > event.time + deviation;
+                    if (event.failed) {
+                        member.failedCount++;
+                        stat.failedCount++;
+                    }
                     member.unconfirmedCount++;
                     stat.unconfirmedCount++;
                     stat.unconfirmedEnergy += event.energy;
@@ -198,14 +231,23 @@ public final class DdVerifyStats {
         return stat;
     }
 
-    /** 读取当天支付宝侧收到的贴贴能量记录, 每项为 [到账时间毫秒, 能量]。 */
-    private static List<long[]> loadReceivedEnergy(String dingUid, String alipayUidOverride) {
-        List<long[]> list = new ArrayList<>();
+    /** 支付宝侧当天记录: 可用于核对的到账能量记录 + 账号最新记录时间(含非贴贴类型)。 */
+    private static final class ReceivedData {
+        final List<long[]> records = new ArrayList<>();
+        long latestTime;
+    }
+
+    /**
+     * 读取当天支付宝侧收到的贴贴能量记录, 每项为 [到账时间毫秒, 能量];
+     * 同时记录该账号当天任意能量记录的最晚时间, 用于判断核贴失败。
+     */
+    private static ReceivedData loadReceivedEnergy(String dingUid, String alipayUidOverride) {
+        ReceivedData data = new ReceivedData();
         String today = new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(
                 new java.util.Date());
         File file = new File(DdConfig.getLogDirectory(), "energy." + today + ".log");
         if (!file.exists()) {
-            return list;
+            return data;
         }
         long dayStart = startOfToday();
         // 手动同步过就按实际查询的支付宝账号过滤, 否则回退到钉钉账号绑定的支付宝账号
@@ -220,17 +262,27 @@ public final class DdVerifyStats {
             String line;
             while ((line = reader.readLine()) != null) {
                 String[] parts = line.split("\\s*\\|\\s*");
-                if (parts.length < 4 || !RECEIVED.equals(parts[2].trim())) {
+                if (parts.length < 4) {
                     continue;
                 }
                 String owner = parts[parts.length - 1].trim();
                 if (!alipayUid.isEmpty() && !alipayUid.equals(owner)) {
                     continue;
                 }
-                long energy = parseEnergy(parts[1]);
                 long time = parseTime(dayStart, parts[0].trim());
-                if (energy > 0L && time > 0L) {
-                    list.add(new long[]{time, energy});
+                if (time <= 0L) {
+                    continue;
+                }
+                // 任意类型的能量记录都代表数据已推进到该时间点
+                if (time > data.latestTime) {
+                    data.latestTime = time;
+                }
+                if (!RECEIVED.equals(parts[2].trim())) {
+                    continue;
+                }
+                long energy = parseEnergy(parts[1]);
+                if (energy > 0L) {
+                    data.records.add(new long[]{time, energy});
                 }
             }
         } catch (Throwable ignored) {
@@ -242,7 +294,7 @@ public final class DdVerifyStats {
                 }
             }
         }
-        return list;
+        return data;
     }
 
     private static long parseEnergy(String text) {

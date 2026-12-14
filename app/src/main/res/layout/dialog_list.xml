@@ -5,58 +5,153 @@
     android:layout_height="match_parent"
     android:orientation="vertical">
 
-    <RelativeLayout
+    <LinearLayout
         android:id="@+id/layout_batch_process"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:visibility="visible"
-        android:padding="8dp">
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="8dp"
+        android:paddingTop="8dp"
+        android:paddingEnd="8dp"
+        android:paddingBottom="4dp"
+        android:visibility="visible">
 
-        <!-- EditText 放在最左侧 -->
+        <!-- 数量输入框: 白色圆角底, 不使用默认下划线, 占剩余宽度 -->
         <EditText
             android:id="@+id/one_click_setup"
-            android:layout_width="120dp"
-            android:layout_height="50dp"
-            android:layout_alignParentStart="true"
-            android:layout_centerVertical="true"
+            android:layout_width="0dp"
+            android:layout_height="40dp"
+            android:layout_weight="1"
             android:autofillHints="number"
-            android:inputType="number"
+            android:background="@drawable/bg_user_guide_search"
+            android:gravity="center_vertical"
             android:hint="@string/one_click_setup"
-            android:minHeight="50dp"
-            android:padding="12dp"
+            android:inputType="number"
+            android:minWidth="60dp"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
+            android:singleLine="true"
+            android:textSize="14sp"
             tools:ignore="LabelFor" />
 
-        <!-- 全选按钮 -->
-        <Button
+        <!-- 一键设置按钮: 蓝色胶囊 -->
+        <TextView
+            android:id="@+id/btn_one_click_setup"
+            android:layout_width="wrap_content"
+            android:layout_height="32dp"
+            android:layout_marginStart="6dp"
+            android:background="@drawable/bg_user_guide_button_primary"
+            android:gravity="center"
+            android:minWidth="52dp"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
+            android:text="@string/one_click_setup"
+            android:textColor="#FFFFFF"
+            android:textSize="13sp" />
+
+        <!-- 全选按钮: 仅全选当前筛选出来的项, 浅蓝胶囊 -->
+        <TextView
             android:id="@+id/btn_select_all"
             android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_toEndOf="@id/one_click_setup"
-            android:layout_marginStart="8dp"
-            android:layout_centerVertical="true"
-            android:background="@drawable/button"
-            android:minHeight="50dp"
-            android:padding="12dp"
+            android:layout_height="32dp"
+            android:layout_marginStart="6dp"
+            android:background="@drawable/bg_user_guide_button"
+            android:gravity="center"
+            android:minWidth="52dp"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
             android:text="@string/select_all"
-            android:textAllCaps="false"
-            android:textColor="@color/button" />
+            android:textColor="@color/colorPrimary"
+            android:textSize="13sp" />
 
-        <!-- 反选按钮 -->
-        <Button
+        <!-- 反选按钮: 仅对当前筛选出来的项反选, 浅蓝胶囊 -->
+        <TextView
             android:id="@+id/btn_select_invert"
             android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_toEndOf="@id/btn_select_all"
-            android:layout_marginStart="8dp"
-            android:layout_centerVertical="true"
-            android:background="@drawable/button"
-            android:minHeight="50dp"
-            android:padding="12dp"
+            android:layout_height="32dp"
+            android:layout_marginStart="6dp"
+            android:background="@drawable/bg_user_guide_button"
+            android:gravity="center"
+            android:minWidth="52dp"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
             android:text="@string/select_invert"
-            android:textAllCaps="false"
-            android:textColor="@color/button" />
+            android:textColor="@color/colorPrimary"
+            android:textSize="13sp" />
 
-    </RelativeLayout>
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/layout_friend_stats"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="8dp"
+        android:paddingTop="6dp"
+        android:paddingEnd="8dp"
+        android:paddingBottom="6dp"
+        android:visibility="gone">
+
+        <EditText
+            android:id="@+id/edt_friend_search"
+            android:layout_width="0dp"
+            android:layout_height="36dp"
+            android:hint="@string/search"
+            android:inputType="text"
+            android:maxLines="1"
+            android:paddingStart="8dp"
+            android:paddingTop="0dp"
+            android:paddingEnd="8dp"
+            android:paddingBottom="0dp"
+            android:textSize="14sp"
+            tools:ignore="LabelFor" />
+
+        <TextView
+            android:id="@+id/tv_friend_count"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:textSize="12sp"
+            tools:text="好友 0 人" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:text="排序:"
+            android:textSize="12sp" />
+
+        <TextView
+            android:id="@+id/tv_friend_sort"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:layout_marginStart="4dp"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center_vertical"
+            android:paddingStart="4dp"
+            android:paddingEnd="0dp"
+            android:text="日收 ▾"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/btn_friend_sort_order"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:layout_marginStart="0dp"
+            android:background="@drawable/button"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:padding="0dp"
+            android:text="↓"
+            android:textAllCaps="false"
+            android:textColor="@color/button"
+            android:textSize="16sp" />
+
+    </LinearLayout>
 
     <ListView
         android:layout_width="match_parent"
@@ -66,39 +161,59 @@
         android:layout_weight="1" />
 
     <LinearLayout
+        android:id="@+id/layout_find"
         android:orientation="horizontal"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:gravity="center">
+        android:gravity="center_vertical"
+        android:paddingStart="8dp"
+        android:paddingTop="4dp"
+        android:paddingEnd="8dp"
+        android:paddingBottom="8dp">
 
+        <!-- 筛选输入框: 白色圆角底, 实时过滤列表 -->
         <EditText
             android:layout_width="0dp"
-            android:layout_height="wrap_content"
+            android:layout_height="40dp"
             android:layout_weight="1"
             android:id="@+id/edt_find"
-            android:hint="@string/search" />
+            android:background="@drawable/bg_user_guide_search"
+            android:gravity="center_vertical"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
+            android:singleLine="true"
+            android:textSize="14sp"
+            android:hint="@string/filter" />
 
-        <Button
+        <!-- 上一个: 浅蓝胶囊 -->
+        <TextView
             android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:textColor="@color/button"
+            android:layout_height="32dp"
+            android:layout_marginStart="6dp"
+            android:background="@drawable/bg_user_guide_button"
+            android:gravity="center"
+            android:minWidth="52dp"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
+            android:textColor="@color/colorPrimary"
             android:text="@string/last"
-            android:textAllCaps="false"
-            android:minHeight="50dp"
-            android:background="@drawable/button"
-            android:id="@+id/btn_find_last"
-            android:padding="12dp" />
+            android:textSize="13sp"
+            android:id="@+id/btn_find_last" />
 
-        <Button
+        <!-- 下一个: 浅蓝胶囊 -->
+        <TextView
             android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:textColor="@color/button"
+            android:layout_height="32dp"
+            android:layout_marginStart="6dp"
+            android:background="@drawable/bg_user_guide_button"
+            android:gravity="center"
+            android:minWidth="52dp"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
+            android:textColor="@color/colorPrimary"
             android:text="@string/next"
-            android:textAllCaps="false"
-            android:minHeight="50dp"
-            android:background="@drawable/button"
-            android:id="@+id/btn_find_next"
-            android:padding="12dp" />
+            android:textSize="13sp"
+            android:id="@+id/btn_find_next" />
 
     </LinearLayout>
 

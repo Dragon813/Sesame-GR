@@ -5,6 +5,8 @@ import android.content.Context;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.lang.reflect.Proxy;
@@ -48,6 +50,9 @@ public class DdHostAdapter {
     private Method topicInteractionMethod;
 
     private boolean topicInteractionScanned;
+
+    /** 退群消息里使用的本人昵称, 批量退群时避免反复查资料 */
+    private volatile String selfDisplayName;
 
     private boolean messageServiceLogged;
 
@@ -141,7 +146,7 @@ public class DdHostAdapter {
     }
 
     /**
-     * 按 uid 从钉钉本地用户资料取昵称(润森方案):
+     * 按 uid 从钉钉本地用户资料取昵称(根据数据分析):
      * {@code userbase.a.l()/k()} → {@code m(long)} → {@code card.name}。
      */
     public String getNickByUid(long uid) {
@@ -689,6 +694,557 @@ public class DdHostAdapter {
         return invokeStatic(engine, "getIMService", serviceClass);
     }
 
+    /** 查询会话标题(群名); 取不到返回空串。 */
+    public String conversationName(String cid) {
+        Object conversation = queryConversation(cid);
+        if (conversation == null) {
+            return "";
+        }
+        String name = stringValue(conversation, "mTitle", "title", "getTitle", "name", "getName");
+        return name == null ? "" : name;
+    }
+
+    /**
+     * 读取会话置顶消息(根据数据分析: ConversationService.getConvPinMsgList)。
+     * uid&lt;=0 时查询全部置顶消息, 失败返回空列表。
+     */
+    public List<?> loadPinnedMessages(String cid, int limit) {
+        if (cid == null || cid.isEmpty()) {
+            return Collections.emptyList();
+        }
+        Object service = conversationService();
+        Class<?> callbackClass = findClass("com.alibaba.wukong.Callback");
+        if (service == null || callbackClass == null) {
+            return Collections.emptyList();
+        }
+        List<Object> result = new ArrayList<>();
+        int count = Math.max(1, limit);
+        for (boolean forward : new boolean[]{true, false}) {
+            CountDownLatch latch = new CountDownLatch(1);
+            Object callback = listCallback(callbackClass, result, latch, "置顶消息");
+            Method method = findMethod(service.getClass(), "getConvPinMsgList",
+                    cid, 0L, 0L, count, forward, callback);
+            if (method == null) {
+                DdRuntime.log("置顶消息", "未找到 getConvPinMsgList(Callback) 方法");
+                return result;
+            }
+            try {
+                method.setAccessible(true);
+                method.invoke(service, cid, 0L, 0L, count, forward, callback);
+                DdRuntime.log("置顶消息", "getConvPinMsgList 已调用 cid=" + cid
+                        + " forward=" + forward + " count=" + count);
+                awaitQuietly(latch, 8000L);
+            } catch (Throwable t) {
+                DdRuntime.log("置顶消息", "getConvPinMsgList 调用异常 " + t);
+                return result;
+            }
+            if (!result.isEmpty()) {
+                break;
+            }
+        }
+        DdRuntime.log("置顶消息", "cid=" + cid + " 共 " + result.size() + " 条");
+        return result;
+    }
+
+    /**
+     * 通过邀请链接入群(根据数据分析: ConversationService.applyJoinGroup)。
+     *
+     * @param cid  目标群会话 ID
+     * @param code 邀请码, 可为空
+     * @return 是否成功入群
+     */
+    public boolean joinGroupByInvite(String cid, String code) {
+        if (cid == null || cid.isEmpty()) {
+            return false;
+        }
+        Object service = conversationService();
+        Class<?> callbackClass = findClass("com.alibaba.wukong.Callback");
+        if (service == null || callbackClass == null) {
+            DdRuntime.log("专列加群", "缺少 ConversationService/Callback, 无法入群 cid=" + cid);
+            return false;
+        }
+        CountDownLatch latch = new CountDownLatch(1);
+        boolean[] success = new boolean[]{false};
+        Object callback = Proxy.newProxyInstance(classLoader, new Class<?>[]{callbackClass},
+                (proxy, method, args) -> {
+                    String name = method.getName();
+                    if ("onSuccess".equals(name)) {
+                        success[0] = true;
+                        latch.countDown();
+                    } else if ("onException".equals(name) || "onError".equals(name)) {
+                        if (args != null && args.length > 0) {
+                            DdRuntime.log("专列加群", "入群回调失败 " + args[0]);
+                        }
+                        latch.countDown();
+                    }
+                    return proxyDefault(method);
+                });
+        int origin = (code == null || code.isEmpty()) ? 2 : 1;
+        Method method = findMethod(service.getClass(), "applyJoinGroup",
+                cid, "", 0L, origin, code == null ? "" : code, callback);
+        if (method == null) {
+            DdRuntime.log("专列加群", "未找到 applyJoinGroup 方法 cid=" + cid);
+            return false;
+        }
+        try {
+            method.setAccessible(true);
+            method.invoke(service, cid, "", 0L, origin, code == null ? "" : code, callback);
+            DdRuntime.log("专列加群", "applyJoinGroup 已调用 cid=" + cid + " origin=" + origin);
+            awaitQuietly(latch, 10000L);
+        } catch (Throwable t) {
+            DdRuntime.log("专列加群", "applyJoinGroup 调用异常 " + t);
+            return false;
+        }
+        return success[0];
+    }
+
+    /**
+     * 退出群聊(根据数据分析: 会话服务 quitSilent/quit)。
+     *
+     * <p>群主退群会被服务端拒绝, 这里只返回 false 并记录原因, 由调用方按“跳过”处理。</p>
+     *
+     * @param cid 群会话 ID
+     * @return 是否成功退出
+     */
+    public boolean quitGroup(String cid) {
+        if (cid == null || cid.isEmpty()) {
+            return false;
+        }
+        Class<?> callbackClass = findClass("com.alibaba.wukong.Callback");
+        if (callbackClass == null) {
+            DdRuntime.log("退群", "缺少 Callback 类, 无法退群 cid=" + cid);
+            return false;
+        }
+        Object conversation = conversationFromService(cid);
+        if (conversation == null) {
+            conversation = queryConversation(cid);
+        }
+        if (isGroupOwner(conversation)) {
+            DdRuntime.log("退群", "群主跳过 cid=" + cid);
+            return false;
+        }
+        CountDownLatch latch = new CountDownLatch(1);
+        boolean[] success = new boolean[]{false};
+        String[] error = new String[]{""};
+        Object callback = Proxy.newProxyInstance(classLoader, new Class<?>[]{callbackClass},
+                (proxy, method, args) -> {
+                    String name = method.getName();
+                    if ("onSuccess".equals(name)) {
+                        success[0] = true;
+                        latch.countDown();
+                    } else if ("onException".equals(name) || "onError".equals(name)) {
+                        if (args != null && args.length > 0) {
+                            error[0] = String.valueOf(args[args.length - 1]);
+                        }
+                        latch.countDown();
+                    }
+                    return proxyDefault(method);
+                });
+        // 退群消息与RPC链路都按宿主实际结构解析, 任一入口调用成功即停止
+        Object quitMessage = buildQuitMessage(cid);
+        boolean invoked = invokeConversationQuit(conversation, quitMessage, callback)
+                || invokeServiceQuit(cid, quitMessage, callback, callbackClass)
+                || invokeImplQuit(cid, quitMessage, callback, callbackClass);
+        if (!invoked) {
+            DdRuntime.log("退群", "未找到退群方法 cid=" + cid);
+            return false;
+        }
+        awaitQuietly(latch, 10000L);
+        if (!success[0]) {
+            DdRuntime.log("退群", "退群未成功 cid=" + cid
+                    + (error[0].isEmpty() ? " (可能为群主或无权限)" : " " + error[0]));
+        }
+        return success[0];
+    }
+
+    /** 会话对象公开接口 quitSilent/quit(Message, Callback), 跨版本最稳。 */
+    private boolean invokeConversationQuit(Object conversation, Object message, Object callback) {
+        if (conversation == null) {
+            return false;
+        }
+        for (String name : new String[]{"quitSilent", "quit"}) {
+            Method method = findMethod(conversation.getClass(), name, message, callback);
+            if (method == null || method.getParameterTypes().length != 2) {
+                continue;
+            }
+            try {
+                method.setAccessible(true);
+                method.invoke(conversation, message, callback);
+                DdRuntime.log("退群", "已调用会话对象 " + name);
+                return true;
+            } catch (Throwable t) {
+                DdRuntime.log("退群", "会话对象 " + name + " 调用异常 " + t);
+            }
+        }
+        return false;
+    }
+
+    /** 会话服务上的四参退群方法(部分版本直接暴露 quitSilent/quit)。 */
+    private boolean invokeServiceQuit(String cid, Object message, Object callback,
+                                      Class<?> callbackClass) {
+        Object service = conversationService();
+        if (service == null) {
+            return false;
+        }
+        Method method = findMethod(service.getClass(), "quitSilent",
+                cid, Boolean.TRUE, message, callback);
+        if (method == null) {
+            method = findMethod(service.getClass(), "quit", cid, Boolean.TRUE, message, callback);
+        }
+        if (method == null) {
+            method = findQuitImplMethod(service.getClass(), callbackClass);
+        }
+        if (method == null) {
+            return false;
+        }
+        try {
+            method.setAccessible(true);
+            method.invoke(service, cid, Boolean.TRUE, message, callback);
+            return true;
+        } catch (Throwable t) {
+            DdRuntime.log("退群", "会话服务退群调用异常 cid=" + cid + " " + t);
+            return false;
+        }
+    }
+
+    /** 宿主的内部退群实现类(混淆短名随版本变化)。 */
+    private boolean invokeImplQuit(String cid, Object message, Object callback,
+                                   Class<?> callbackClass) {
+        Object target = quitImplInstance(callbackClass);
+        Method method = target == null ? null : findQuitImplMethod(target.getClass(), callbackClass);
+        if (method == null) {
+            return false;
+        }
+        try {
+            method.setAccessible(true);
+            method.invoke(target, cid, Boolean.TRUE, message, callback);
+            return true;
+        } catch (Throwable t) {
+            DdRuntime.log("退群", "内部退群调用异常 cid=" + cid + " " + t);
+            return false;
+        }
+    }
+
+    /**
+     * 取退群内部实现对象: 先复用服务实例里持有的, 再按常见短名尝试无参构造。
+     * 7.6.x/8.x 为 conversation.b, 9.x 为 conversation.d, 这里按实际方法签名确认。
+     */
+    private Object quitImplInstance(Class<?> callbackClass) {
+        Object service = conversationService();
+        if (service != null && findQuitImplMethod(service.getClass(), callbackClass) != null) {
+            return service;
+        }
+        if (service != null) {
+            Class<?> current = service.getClass();
+            while (current != null && current != Object.class) {
+                for (Field field : current.getDeclaredFields()) {
+                    try {
+                        field.setAccessible(true);
+                        Object value = field.get(service);
+                        if (value != null
+                                && findQuitImplMethod(value.getClass(), callbackClass) != null) {
+                            return value;
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+                current = current.getSuperclass();
+            }
+        }
+        for (String letter : new String[]{"b", "d", "c", "e", "f"}) {
+            Class<?> type = findClass("com.alibaba.wukong.im.conversation." + letter);
+            Object instance = newInstance(type);
+            if (instance != null && findQuitImplMethod(instance.getClass(), callbackClass) != null) {
+                return instance;
+            }
+        }
+        return null;
+    }
+
+    /** 当前账号是否该群群主(读不到群信息时返回 false, 由服务端拒绝兜底)。 */
+    private boolean isGroupOwner(Object conversation) {
+        if (conversation == null) {
+            return false;
+        }
+        long self = getSelfUid();
+        if (self <= 0L) {
+            return false;
+        }
+        Object owner = invoke(conversation, "ownerId");
+        if (owner == null) {
+            owner = invoke(conversation, "getOwnerId");
+        }
+        return toLong(owner) == self;
+    }
+
+    /**
+     * 构造退群消息(根据数据分析: ConversationTools.o(uid, 昵称, null, quitV2)
+     * → message.d 转换 SendMessageModel), 任一步失败返回 null 由宿主按空消息处理。
+     */
+    private Object buildQuitMessage(String cid) {
+        try {
+            long uid = getSelfUid();
+            Class<?> toolsClass =
+                    findClass("com.alibaba.android.dingtalkim.imtools.ConversationTools");
+            Class<?> purposeClass = findClass(
+                    "com.alibaba.android.dingtalkim.imtools.ConversationTools$BuildPurpose");
+            Object tools = newInstance(toolsClass);
+            Object purpose = enumConstantStrict(purposeClass, "quitV2");
+            if (tools == null || purpose == null) {
+                return null;
+            }
+            String name = selfDisplayName;
+            if (name == null) {
+                name = uid > 0L ? getNickByUid(uid) : "";
+                if (name.isEmpty()) {
+                    name = String.valueOf(uid);
+                }
+                selfDisplayName = name;
+            }
+            Method builder = null;
+            for (Method method : toolsClass.getDeclaredMethods()) {
+                Class<?>[] params = method.getParameterTypes();
+                if (!method.getName().equals("o") || params.length != 4) {
+                    continue;
+                }
+                if (params[0] != long.class && params[0] != Long.class) {
+                    continue;
+                }
+                if (params[1] != String.class || !params[3].isInstance(purpose)) {
+                    continue;
+                }
+                builder = method;
+                break;
+            }
+            if (builder == null) {
+                return null;
+            }
+            builder.setAccessible(true);
+            Object message = builder.invoke(tools, uid, name, null, purpose);
+            return toSendMessageModel(message, name);
+        } catch (Throwable t) {
+            DdRuntime.log("退群", "构造退群消息失败, 改用空消息 " + t);
+            return null;
+        }
+    }
+
+    /** Message → SendMessageModel: 兼容静态转换方法与 message.d 内的转换器实例。 */
+    private Object toSendMessageModel(Object message, String name) {
+        if (message == null) {
+            return null;
+        }
+        Class<?> converterClass = findClass("com.alibaba.wukong.im.message.d");
+        if (converterClass == null) {
+            return null;
+        }
+        for (Method method : converterClass.getDeclaredMethods()) {
+            Class<?>[] params = method.getParameterTypes();
+            if (!Modifier.isStatic(method.getModifiers()) || params.length != 2
+                    || params[1] != String.class || !params[0].isInstance(message)
+                    || !method.getReturnType().getName().endsWith("SendMessageModel")) {
+                continue;
+            }
+            try {
+                method.setAccessible(true);
+                Object model = method.invoke(null, message, name);
+                if (model != null) {
+                    return model;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        for (Field field : converterClass.getDeclaredFields()) {
+            if (!Modifier.isStatic(field.getModifiers())) {
+                continue;
+            }
+            try {
+                field.setAccessible(true);
+                Object converter = field.get(null);
+                if (converter == null) {
+                    continue;
+                }
+                for (Method method : converter.getClass().getDeclaredMethods()) {
+                    Class<?>[] params = method.getParameterTypes();
+                    if (params.length != 2 || params[1] != String.class
+                            || !params[0].isInstance(message)
+                            || !method.getReturnType().getName().endsWith("SendMessageModel")) {
+                        continue;
+                    }
+                    method.setAccessible(true);
+                    Object model = method.invoke(converter, message, name);
+                    if (model != null) {
+                        return model;
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return null;
+    }
+
+    /** 严格按名称取枚举常量, 不退回其它用途的常量。 */
+    private Object enumConstantStrict(Class<?> enumClass, String name) {
+        if (enumClass == null) {
+            return null;
+        }
+        try {
+            Object[] constants = enumClass.getEnumConstants();
+            if (constants != null) {
+                for (Object constant : constants) {
+                    if (constant instanceof Enum && name.equals(((Enum<?>) constant).name())) {
+                        return constant;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    private Object newInstance(Class<?> type) {
+        if (type == null) {
+            return null;
+        }
+        try {
+            Constructor<?> constructor = type.getDeclaredConstructor();
+            constructor.setAccessible(true);
+            return constructor.newInstance();
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** 在内部实现类(含父类)上按签名找退群方法, 优先静默退群。 */
+    private Method findQuitImplMethod(Class<?> implClass, Class<?> callbackClass) {
+        List<Method> methods = new ArrayList<>();
+        Class<?> current = implClass;
+        while (current != null && current != Object.class) {
+            Collections.addAll(methods, current.getDeclaredMethods());
+            current = current.getSuperclass();
+        }
+        for (String name : new String[]{"quitSilent", "S", "quit", "R"}) {
+            for (Method method : methods) {
+                if (method.getName().equals(name) && isQuitMethod(method, callbackClass)) {
+                    return method;
+                }
+            }
+        }
+        for (Method method : methods) {
+            if (isQuitMethod(method, callbackClass)) {
+                return method;
+            }
+        }
+        return null;
+    }
+
+    private boolean isQuitMethod(Method method, Class<?> callbackClass) {
+        Class<?>[] params = method.getParameterTypes();
+        if (params.length != 4 || method.getReturnType() != void.class) {
+            return false;
+        }
+        if (params[0] != String.class) {
+            return false;
+        }
+        boolean flag = params[1] == boolean.class || params[1] == Boolean.class;
+        boolean callback = callbackClass.isAssignableFrom(params[3])
+                || params[3].isAssignableFrom(callbackClass);
+        // 第 3 个参数是退群消息模型, 允许传 null
+        return flag && callback && !params[2].isPrimitive();
+    }
+
+    /** 通用列表回调: 把 onSuccess 返回的列表合并到 result。 */
+    private Object listCallback(Class<?> callbackClass, List<Object> result,
+                                CountDownLatch latch, String tag) {
+        return Proxy.newProxyInstance(classLoader, new Class<?>[]{callbackClass},
+                (proxy, method, args) -> {
+                    String name = method.getName();
+                    if ("onSuccess".equals(name)) {
+                        if (args != null) {
+                            for (Object arg : args) {
+                                collectList(arg, result);
+                            }
+                        }
+                        latch.countDown();
+                    } else if ("onException".equals(name) || "onError".equals(name)) {
+                        if (args != null && args.length > 0) {
+                            DdRuntime.log(tag, "回调失败 " + args[0]);
+                        }
+                        latch.countDown();
+                    }
+                    return proxyDefault(method);
+                });
+    }
+
+    /** 把回调参数(集合或单对象)合并到结果列表。 */
+    private void collectList(Object arg, List<Object> result) {
+        if (arg == null) {
+            return;
+        }
+        if (arg instanceof Collection) {
+            for (Object item : (Collection<?>) arg) {
+                if (item != null) {
+                    result.add(item);
+                }
+            }
+            return;
+        }
+        Object nested = getFieldValue(arg, "list");
+        if (nested instanceof Collection) {
+            collectList(nested, result);
+        } else {
+            result.add(arg);
+        }
+    }
+
+    /**
+     * 设置会话消息免打扰(根据数据分析: Conversation.updateNotification)。
+     *
+     * @param off true=开启免打扰(关闭通知), false=取消免打扰
+     * @return 是否下发成功
+     */
+    public boolean setConversationNotificationOff(String cid, boolean off) {
+        Object conversation = queryConversation(cid);
+        if (conversation == null) {
+            DdRuntime.log("群免打扰", "未取到会话, 跳过 cid=" + cid);
+            return false;
+        }
+        Class<?> callbackClass = findClass("com.alibaba.wukong.Callback");
+        if (callbackClass == null) {
+            return false;
+        }
+        CountDownLatch latch = new CountDownLatch(1);
+        boolean[] success = new boolean[]{false};
+        Object callback = Proxy.newProxyInstance(classLoader, new Class<?>[]{callbackClass},
+                (proxy, method, args) -> {
+                    String name = method.getName();
+                    if ("onSuccess".equals(name)) {
+                        success[0] = true;
+                        latch.countDown();
+                    } else if ("onException".equals(name) || "onError".equals(name)) {
+                        if (args != null && args.length > 0) {
+                            DdRuntime.log("群免打扰", "回调失败 " + args[0]);
+                        }
+                        latch.countDown();
+                    }
+                    return proxyDefault(method);
+                });
+        // updateNotification(boolean on, Callback): on=false 即关闭通知(免打扰)
+        Method method = findMethod(conversation.getClass(), "updateNotification", !off, callback);
+        if (method == null) {
+            DdRuntime.log("群免打扰", "未找到 updateNotification 方法 cid=" + cid);
+            return false;
+        }
+        try {
+            method.setAccessible(true);
+            method.invoke(conversation, !off, callback);
+            awaitQuietly(latch, 5000L);
+        } catch (Throwable t) {
+            DdRuntime.log("群免打扰", "updateNotification 调用异常 cid=" + cid + " " + t);
+            return false;
+        }
+        return success[0];
+    }
+
     /**
      * 回退方案: 读取会话的 getMembers 回调。
      */
@@ -808,7 +1364,7 @@ public class DdHostAdapter {
     }
 
     /**
-     * 润森方案: {@code MemberService.queryDisplayName(cid, uids)} 返回
+     * 根据数据分析，{@code MemberService.queryDisplayName(cid, uids)} 返回
      * uid -&gt; (显示名, 昵称, 头像 URL), 头像可直接下载, 比 listMembers 完整。
      */
     private void fillAvatarUrlsByRpc(String cid, Map<Long, String> members,
@@ -1594,7 +2150,7 @@ public class DdHostAdapter {
     }
 
     /**
-     * 各档位 backgroundMediaIdForPanel 的默认值(从真实客户端和润森反编译代码中提取)。
+     * 各档位 backgroundMediaIdForPanel 的默认值(根据数据分析提取)。
      * 服务端返回的部分档位缺少该字段, 缺失时 SDK 内部构造的 GroupTopicEmotionReplyObject.extension=null,
      * 导致 transferEnergy RPC 服务端返回"系统繁忙"。
      */
@@ -1607,7 +2163,7 @@ public class DdHostAdapter {
                 return "@lQLPD3YV3eIvIclIzPCwfMOKQgiRCVMGVGrBmOtiAA";
             case "energy_lbym_99g":
             default:
-                // 老板英明 99g 及其他档位统一回退到 99g 的固定值(真实客户端和润森均使用该值)
+                // 老板英明 99g 及其他档位统一回退到 99g 的固定值(根据数据分析均使用该值)
                 return "@lQLPD4WsutH-3YlIzPCwEJ2-pNd-kWEGVGsvnRxnAA";
         }
     }
@@ -1830,16 +2386,32 @@ public class DdHostAdapter {
                 || atUsers == null || atUsers.isEmpty()) {
             return false;
         }
-        // 润森方案: 文本里用 @<uid> 占位, atMap 传 uid -> 昵称
+        // 文本用群显示名(去掉括号备注), atOpenIds 的 value 用完整显示名, 客户端才能识别成可点击的 @
         HashMap<Long, String> atMap = new HashMap<>();
+        String finalText = text;
         for (Map.Entry<Long, String> entry : atUsers.entrySet()) {
             if (entry.getKey() == null) {
                 continue;
             }
-            atMap.put(entry.getKey(), entry.getValue() == null ? "" : entry.getValue());
+            String name = entry.getValue() == null ? "" : entry.getValue();
+            String display = getGroupDisplayName(cid, entry.getKey());
+            if (display.isEmpty()) {
+                display = name;
+            }
+            atMap.put(entry.getKey(), display);
+            String mention = display;
+            int paren = display.indexOf('(');
+            if (paren > 0) {
+                mention = display.substring(0, paren);
+            }
+            if (!name.isEmpty() && !mention.isEmpty() && !name.equals(mention)) {
+                finalText = finalText.replace("@" + name, "@" + mention);
+            }
         }
         // 7.6.55: MessageBuilderParam.text 用可见文案, atOpenIds 单独传 uid -> 昵称
-        if (sendViaSendTo(cid, text, atMap)) {
+        DdRuntime.log("提醒", "发送@ cid=" + cid + " 人数=" + atMap.size()
+                + " at=" + atMap + " text=" + finalText);
+        if (sendViaSendTo(cid, finalText, atMap)) {
             return true;
         }
         return sendAtTextLegacy(cid, atUsers, text);
@@ -2152,6 +2724,13 @@ public class DdHostAdapter {
             if (message == null) {
                 return false;
             }
+            // 仅设置 MessageBuilderParam.atOpenIds 不足以让客户端识别可点击 @, 需要再追加 at 信息
+            try {
+                XposedHelpers.callMethod(builder, "appendAtOpenIdInfo", message,
+                        atMap == null ? new HashMap<Long, String>() : atMap);
+            } catch (Throwable t) {
+                DdRuntime.log("发送", "appendAtOpenIdInfo 失败: " + t);
+            }
             final CountDownLatch latch = new CountDownLatch(1);
             final boolean[] success = {false};
             Object callback = Proxy.newProxyInstance(classLoader,
@@ -2161,7 +2740,8 @@ public class DdHostAdapter {
                             success[0] = true;
                             Object value = args != null && args.length > 0 ? args[0] : null;
                             DdRuntime.log("发送", "sendTo 成功 cid=" + cid
-                                    + " messageId=" + (value == null ? 0L : messageId(value)));
+                                    + " messageId=" + (value == null ? 0L : messageId(value))
+                                    + " at=" + (atMap == null ? 0 : atMap.size()));
                             latch.countDown();
                         } else if ("onException".equals(name)) {
                             String code = args != null && args.length > 0
@@ -2466,7 +3046,7 @@ public class DdHostAdapter {
             setField(emotion, "backgroundId", tier.backgroundId.isEmpty() ? null : tier.backgroundId);
             setField(emotion, "backgroundMediaId", tier.backgroundMediaId);
             // 关键: 服务端返回的部分档位(如 99g)缺少 backgroundMediaIdForPanel,
-            // 但真实客户端和润森都硬编码了该值, 缺失时 SDK 内部构造的 GroupTopicEmotionReplyObject.extension=null,
+            // 但根据数据分析，客户端都硬编码了该值, 缺失时 SDK 内部构造的 GroupTopicEmotionReplyObject.extension=null,
             // 导致 transferEnergy RPC 服务端返回"系统繁忙"
             String panelMediaId = tier.backgroundMediaIdForPanel;
             if (panelMediaId == null || panelMediaId.isEmpty()) {
@@ -2503,7 +3083,7 @@ public class DdHostAdapter {
                         continue;
                     }
                     method.setAccessible(true);
-                    // 真实客户端手动贴和润森都传 null listener, 这里保持一致;
+                    // 根据数据分析，手动贴时传 null listener, 这里保持一致;
                     // 成败以 SDK 回写 localEmotion 后查询消息上的已贴表情为准
                     Object listener = null;
                     // 第三个参数 false(跟手动贴一致), 真实客户端非重发场景为 false
@@ -2606,7 +3186,7 @@ public class DdHostAdapter {
                 value = "{\"energy\":\"" + energy + "\"}";
             } else if (java.util.Map.class.isAssignableFrom(type)) {
                 java.util.Map<String, Object> map = new java.util.HashMap<>();
-                // 【关键】润森的 extension.energy 是字符串, 模块之前是整数, 可能导致 c.m() 检查失败
+                // 【关键】根据数据分析，extension.energy 是字符串, 模块之前是整数, 可能导致 c.m() 检查失败
                 map.put("energy", String.valueOf(energy));
                 value = map;
             } else if (type == int.class || type == Integer.class) {

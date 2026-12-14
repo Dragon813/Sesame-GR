@@ -31,7 +31,85 @@ public class FriendWatch extends IdAndName {
 
     private int monthGet;
 
+    /** ta 的森林总能量（每日从能量榜更新），-1 表示尚未取到 */
+    private int totalEnergy = -1;
+
+    /** 被水次数（好友浇我） */
+    private int wateredCount;
+
+    /** 浇水次数（我浇好友） */
+    private int wateringCount;
+
+    /** 成为好友时间（毫秒），0 表示未知 */
+    private long friendTime;
+
     public String headImageUrl;
+
+    public int getWeekGet() {
+        return weekGet;
+    }
+
+    public int getDayGet() {
+        return dayGet;
+    }
+
+    public int getMonthGet() {
+        return monthGet;
+    }
+
+    public int getAllGet() {
+        return allGet;
+    }
+
+    public int getTotalEnergy() {
+        return totalEnergy;
+    }
+
+    public int getWateredCount() {
+        return wateredCount;
+    }
+
+    public int getWateringCount() {
+        return wateringCount;
+    }
+
+    public long getFriendTime() {
+        return friendTime;
+    }
+
+    /**
+     * 开始统计日期转毫秒；解析失败返回 0（好友清理的周/日均条件据此按未满 7 天处理）
+     */
+    public long getStartTimeMillis() {
+        if (StringUtil.isEmpty(startTime) || "无".equals(startTime)) {
+            return 0;
+        }
+        try {
+            return java.text.DateFormat.getDateInstance().parse(startTime).getTime();
+        }
+        catch (Throwable t) {
+            return 0;
+        }
+    }
+
+    /** 删除成功后从当前账号的好友统计中移除该条目 */
+    public static void remove(String userId) {
+        try {
+            String selfId = UserIdMap.getCurrentUid();
+            if (StringUtil.isEmpty(selfId) || StringUtil.isEmpty(userId)) {
+                return;
+            }
+            JSONObject jo = readJo(selfId);
+            if (!jo.has(userId)) {
+                return;
+            }
+            jo.remove(userId);
+            writeJo(selfId, jo);
+        }
+        catch (Throwable t) {
+            Log.printStackTrace(TAG, t);
+        }
+    }
 
     /* 标题行(头像右侧第一行): 用户名|真实姓名(登录名), 与"不收取能量"列表的fullName同格式; 无好友表数据时回退纯用户名 */
     public String titleText;
@@ -339,6 +417,9 @@ public class FriendWatch extends IdAndName {
                 friendWatch.weekGet = friend.optInt("weekGet", 0);
                 friendWatch.monthGet = friend.optInt("monthGet", 0);
                 friendWatch.allGet = friend.optInt("allGet", 0);
+                friendWatch.totalEnergy = friend.has("totalEnergy") ? friend.optInt("totalEnergy", 0) : -1;
+                friendWatch.wateredCount = friend.optInt("wateredCount", 0);
+                friendWatch.wateringCount = friend.optInt("wateringCount", 0);
                 //name保持纯用户名(头像右侧第一行+搜索用), 统计内容放bodyText
                 String showText = "开始统计时间:" + friendWatch.startTime
                         + "\n日收:" + friendWatch.dayGet + " 周收:" + friendWatch.weekGet
@@ -352,6 +433,7 @@ public class FriendWatch extends IdAndName {
                 }
                 UserEntity userEntity = UserIdMap.get(id);
                 if (userEntity != null) {
+                    friendWatch.friendTime = userEntity.getFriendTime() == null ? 0 : userEntity.getFriendTime();
                     //标题行与"不收取能量"列表一致: 用户名|真实姓名(登录名)
                     friendWatch.titleText = userEntity.getFullName();
                     //更改时间(extVersion)/成为好友时间(version)为毫秒时间戳, 单删(isDelete)为true时标记

@@ -2,6 +2,9 @@ package io.github.Dragon813.sesame.model.task.antOrchard;
 
 import android.util.Base64;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
 import java.util.List;
 
 import io.github.Dragon813.sesame.hook.ApplicationHook;
@@ -231,6 +234,91 @@ public class AntOrchardRpcCall {
      */
     public static String orchardSyncIndex(String param) {
         return orchardSyncIndex();
+    }
+
+    /* ==================== 广告权益肥料 ==================== */
+
+    private static final String AD_INTERACTION_SOURCE = "staticLinkFeed";
+    private static final String XLIGHT_AD_SDK_VERSION = "4.31.4";
+    private static final String XLIGHT_AD_UNION_APP_ID = "2060090000304921";
+    private static final String XLIGHT_AD_PAGE_FROM = "ch_url-https://render.alipay.com/p/yuyan/180020010001263018/game.html";
+    private static final String XLIGHT_AD_PAGE_URL = "https://render.alipay.com/p/yuyan/180020010001256918/multi-stage-task.html?caprMode=sync";
+
+    /**
+     * 创建广告互动（广告位由 spaceCode 指定）
+     */
+    public static String createAdInteraction(String spaceCode) {
+        return ApplicationHook.requestString(
+                "com.alipay.adtask.biz.mobilegw.service.interaction.create",
+                "[{\"source\":\"" + AD_INTERACTION_SOURCE + "\",\"spaceCode\":\"" + spaceCode + "\"}]");
+    }
+
+    /**
+     * 完成广告互动并领奖
+     */
+    public static String finishAdInteraction(String playBizId) {
+        return ApplicationHook.requestString(
+                "com.alipay.adtask.biz.mobilegw.service.interaction.finish",
+                "[{\"playBizId\":\"" + playBizId + "\",\"source\":\"" + AD_INTERACTION_SOURCE + "\"}]");
+    }
+
+    /**
+     * 查询 Feeds 广告玩法（返回 playingResult，内含播放凭证与奖励信息）
+     */
+    public static String xlightPluginFeeds(String spaceCode) {
+        try {
+            JSONObject positionRequest = new JSONObject();
+            positionRequest.put("extMap", new JSONObject());
+            positionRequest.put("referInfo", new JSONObject());
+            positionRequest.put("searchInfo", new JSONObject());
+            positionRequest.put("spaceCode", spaceCode);
+
+            JSONObject sdkPageInfo = new JSONObject();
+            sdkPageInfo.put("adComponentType", "FEEDS");
+            sdkPageInfo.put("adComponentVersion", XLIGHT_AD_SDK_VERSION);
+            sdkPageInfo.put("enableFusion", true);
+            sdkPageInfo.put("networkType", "WIFI");
+            sdkPageInfo.put("pageFrom", XLIGHT_AD_PAGE_FROM);
+            sdkPageInfo.put("pageNo", 1);
+            sdkPageInfo.put("pageUrl", XLIGHT_AD_PAGE_URL + "&spaceCodeFeeds=" + spaceCode + "&usePlayLink=true");
+            sdkPageInfo.put("session", "u_sf1fe_" + Long.toHexString(System.currentTimeMillis()));
+            sdkPageInfo.put("unionAppId", XLIGHT_AD_UNION_APP_ID);
+            sdkPageInfo.put("usePlayLink", "true");
+            sdkPageInfo.put("xlightRuntimeSDKversion", XLIGHT_AD_SDK_VERSION);
+            sdkPageInfo.put("xlightSDKType", "h5");
+            sdkPageInfo.put("xlightSDKVersion", XLIGHT_AD_SDK_VERSION);
+
+            JSONObject req = new JSONObject();
+            req.put("positionRequest", positionRequest);
+            req.put("sdkPageInfo", sdkPageInfo);
+            return ApplicationHook.requestString("com.alipay.adexchange.ad.facade.xlightPlugin",
+                    new JSONArray().put(req).toString());
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    /**
+     * 完成 Feeds 广告玩法领奖（需回传播放凭证 playEventInfo）
+     */
+    public static String finishAdInteractionEvent(String playBizId, String iepTaskType, JSONObject playEventInfo) {
+        try {
+            JSONObject extendInfo = new JSONObject();
+            extendInfo.put("iepTaskSceneCode", "");
+            extendInfo.put("iepTaskType", iepTaskType == null ? "" : iepTaskType);
+
+            JSONObject req = new JSONObject();
+            req.put("extendInfo", extendInfo);
+            req.put("playBizId", playBizId);
+            if (playEventInfo != null) {
+                req.put("playEventInfo", playEventInfo);
+            }
+            req.put("source", AD_INTERACTION_SOURCE);
+            return ApplicationHook.requestString("com.alipay.adtask.biz.mobilegw.service.interaction.finish",
+                    new JSONArray().put(req).toString());
+        } catch (Exception e) {
+            return "";
+        }
     }
 
     /*

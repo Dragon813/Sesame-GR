@@ -486,10 +486,17 @@ public final class DdAccountSwitchBridge {
     }
 
     /**
-     * 获取可用的 Activity：优先最近 resume 的宿主 Activity，其次扫描 ActivityThread 中存活的 Activity；
-     * 若钉钉在后台重启后尚未打开任何页面，则构造一个绑定了 appContext 的轻量 HeadlessHostActivity，
-     * 使 com.alibaba.android.user.login.change.a(Activity, View) 可连续在纯后台执行切号。
+     * 供授权续绑等后台流程复用宿主 Activity; 获取规则见 {@link #resolveHostActivity()}。
      */
+    static Activity hostActivity() {
+        try {
+            return resolveHostActivity();
+        } catch (Throwable t) {
+            DdRuntime.log(TAG, "获取宿主 Activity 失败: " + t);
+            return null;
+        }
+    }
+
     private static Activity resolveHostActivity() {
         Activity cached = lastActivityRef != null ? lastActivityRef.get() : null;
         if (cached != null && !cached.isFinishing() && !cached.isDestroyed()) {

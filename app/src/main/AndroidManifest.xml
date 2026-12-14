@@ -85,10 +85,16 @@
         <activity
             android:name="io.github.Dragon813.sesame.ui.DdSettingsActivity"
             android:resizeableActivity="true"
+            android:windowSoftInputMode="stateHidden"
             tools:targetApi="n" />
 
         <activity
             android:name="io.github.Dragon813.sesame.ui.HtmlViewerActivity"
+            android:resizeableActivity="true"
+            tools:targetApi="n" />
+
+        <activity
+            android:name="io.github.Dragon813.sesame.ui.UserGuideActivity"
             android:resizeableActivity="true"
             tools:targetApi="n" />
 

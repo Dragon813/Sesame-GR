@@ -284,12 +284,13 @@ public class NewSettingsActivity extends BaseActivity {
     
     @Override
     public void onBackPressed() {
+        // 返回时先保存, 有改动会提示“保存成功！”, 再执行 WebView 内返回或关闭页面
+        save();
         if (webView.canGoBack()) {
             webView.goBack();
         }
         else {
             super.onBackPressed();
-            save();
         }
     }
     
@@ -475,6 +476,25 @@ public class NewSettingsActivity extends BaseActivity {
                 }
                 catch (Exception e) {
                     Log.printStackTrace(e);
+                }
+            }
+            return "FAILED";
+        }
+
+        /**
+         * 执行按钮型字段（EMPTY）：Web UI 里点击行时调用。
+         * 在 Activity 的 Context 下执行回调，便于回调内部弹 Toast/对话框。
+         */
+        @JavascriptInterface
+        public String runField(String modelCode, String fieldCode) {
+            awaitInit();
+            ModelConfig modelConfig = ModelTask.getModelConfigMap().get(modelCode);
+            if (modelConfig != null) {
+                ModelField<?> modelField = modelConfig.getModelField(fieldCode);
+                if (modelField instanceof io.github.Dragon813.sesame.data.modelFieldExt.EmptyModelField) {
+                    runOnUiThread(() -> ((io.github.Dragon813.sesame.data.modelFieldExt.EmptyModelField) modelField)
+                            .runClick(NewSettingsActivity.this));
+                    return "SUCCESS";
                 }
             }
             return "FAILED";

@@ -1,13 +1,21 @@
 package io.github.Dragon813.sesame.ui;
 
 import android.annotation.SuppressLint;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.DialogInterface.OnClickListener;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.net.Uri;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.view.LayoutInflater;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.*;
 
 import androidx.appcompat.app.AlertDialog;
@@ -49,7 +57,9 @@ import io.github.Dragon813.sesame.entity.AlipayrpcRequest;
 import io.github.Dragon813.sesame.entity.CooperateUser;
 import io.github.Dragon813.sesame.entity.FriendWatch;
 import io.github.Dragon813.sesame.entity.IdAndName;
+import io.github.Dragon813.sesame.entity.UserEntity;
 import io.github.Dragon813.sesame.entity.WalkPath;
+import io.github.Dragon813.sesame.util.Log;
 import io.github.Dragon813.sesame.util.ToastUtil;
 import io.github.Dragon813.sesame.util.idMap.*;
 
@@ -57,7 +67,7 @@ import java.util.List;
 
 public class ListDialog {
     static AlertDialog listDialog;
-    static Button btn_find_last, btn_find_next, btn_select_all, btn_select_invert;
+    static TextView btn_find_last, btn_find_next, btn_select_all, btn_select_invert;
     static EditText searchText, oneClickText;
     static ListView lv_list;
     private static SelectModelFieldFunc selectModelFieldFunc;
@@ -65,7 +75,29 @@ public class ListDialog {
     
     static ListType listType;
     
-    static RelativeLayout layout_batch_process;
+    static View layout_batch_process;
+
+    static LinearLayout layout_friend_stats, layout_find;
+
+    static EditText edt_friend_search;
+
+    static TextView tv_friend_sort;
+
+    static Button btn_friend_sort_order;
+
+    static TextView tv_friend_count;
+
+    /** 当前列表是否为好友统计: 决定显示顶部搜索框与排序条件 */
+    static boolean friendStatsList;
+
+    /** 好友排序条件: 0日收 1周收 2总收 3总能量 4名称 5统计时间 6被水次数 7浇水次数 8成为好友 */
+    static int friendSortMode = 0;
+
+    /** 好友排序方向: false降序(默认) true升序 */
+    static boolean friendSortAscending = false;
+
+    private static final String[] FRIEND_SORT_NAMES = {"日收", "周收", "总收", "总能量", "名称", "统计时间",
+            "被水次数", "浇水次数", "成为好友"};
     
     /* 列表关闭后的回调(用于刷新入口处的"已设置数") */
     private static Runnable dismissCallback;
@@ -112,6 +144,8 @@ public class ListDialog {
         ListAdapter la = ListAdapter.getClear(c, listType);
         la.setBaseList(bl);
         la.setSelectedList(selectModelFieldFunc);
+        // 好友统计列表: 顶部展示搜索框与排序条件
+        friendStatsList = title != null && title.toString().startsWith(c.getString(R.string.friend_watch));
         showListDialog(c, title);
         ListDialog.listType = listType;
     }
@@ -132,6 +166,28 @@ public class ListDialog {
             layout_batch_process = d.findViewById(R.id.layout_batch_process);
             assert layout_batch_process != null;
             layout_batch_process.setVisibility(listType == ListType.CHECK ? View.VISIBLE : View.GONE);
+            if (layout_friend_stats != null) {
+                layout_friend_stats.setVisibility(friendStatsList ? View.VISIBLE : View.GONE);
+            }
+            if (layout_find != null) {
+                layout_find.setVisibility(friendStatsList ? View.GONE : View.VISIBLE);
+            }
+            if (friendStatsList) {
+                // 好友统计默认: 按日收降序
+                friendSortMode = 0;
+                friendSortAscending = false;
+                if (edt_friend_search != null) {
+                    edt_friend_search.setText("");
+                }
+                if (tv_friend_sort != null) {
+                    updateFriendSortText();
+                }
+                if (btn_friend_sort_order != null) {
+                    btn_friend_sort_order.setText("↓");
+                }
+                applyFriendSort(c);
+                layout_friend_stats.post(ListDialog::fitFriendStatsRow);
+            }
             ListAdapter.get(c).notifyDataSetChanged();
         });
         listDialog.show();
@@ -152,6 +208,51 @@ public class ListDialog {
         return Integer.MAX_VALUE;
     }
 
+    /** 一键设置: 把输入框的数量批量写入当前筛选结果中已选中的条目 */
+    private static void applyOneClickSetup(Context c) {
+        if (oneClickText == null || selectModelFieldFunc == null) {
+            return;
+        }
+        String input = oneClickText.getText().toString().trim();
+        if (input.isEmpty()) {
+            Toast.makeText(c, "请输入数量", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        int count;
+        try {
+            count = Integer.parseInt(input);
+        }
+        catch (NumberFormatException e) {
+            Toast.makeText(c, "请输入有效的数字", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (count < 0) {
+            Toast.makeText(c, "请输入大于等于 0 的数字", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        int maxCount = maxCountLimit();
+        if (count > maxCount) {
+            Toast.makeText(c, "不能超过 " + maxCount, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        ListAdapter la = ListAdapter.get(c);
+        List<IdAndName> selectedItems = la.getSelectedVisibleItems();
+        if (selectedItems.isEmpty()) {
+            Toast.makeText(c, "请先全选或勾选筛选出的项", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        for (IdAndName item : selectedItems) {
+            if (count > 0) {
+                selectModelFieldFunc.add(item.id, count);
+            }
+            else {
+                // 输入 0 表示取消设置, 同时取消该项的勾选
+                selectModelFieldFunc.remove(item.id);
+            }
+        }
+        la.notifyDataSetChanged();
+    }
+
     private static View getListView(Context c) {
         View v = LayoutInflater.from(c).inflate(R.layout.dialog_list, null);
         
@@ -159,6 +260,54 @@ public class ListDialog {
         btn_find_next = v.findViewById(R.id.btn_find_next);
         btn_select_all = v.findViewById(R.id.btn_select_all);
         btn_select_invert = v.findViewById(R.id.btn_select_invert);
+
+        layout_friend_stats = v.findViewById(R.id.layout_friend_stats);
+        layout_find = v.findViewById(R.id.layout_find);
+        edt_friend_search = v.findViewById(R.id.edt_friend_search);
+        tv_friend_sort = v.findViewById(R.id.tv_friend_sort);
+        btn_friend_sort_order = v.findViewById(R.id.btn_friend_sort_order);
+        tv_friend_count = v.findViewById(R.id.tv_friend_count);
+
+        tv_friend_sort.setOnClickListener(v3 -> {
+            if (!friendStatsList) {
+                return;
+            }
+            new AlertDialog.Builder(c).setTitle("排序方式")
+                    .setSingleChoiceItems(FRIEND_SORT_NAMES, friendSortMode, (dialog, which) -> {
+                        friendSortMode = which;
+                        updateFriendSortText();
+                        applyFriendSort(c);
+                        dialog.dismiss();
+                    })
+                    .setNegativeButton(c.getString(R.string.cancel), null)
+                    .create().show();
+        });
+        btn_friend_sort_order.setOnClickListener(v2 -> {
+            if (!friendStatsList) {
+                return;
+            }
+            friendSortAscending = !friendSortAscending;
+            btn_friend_sort_order.setText(friendSortAscending ? "↑" : "↓");
+            applyFriendSort(v2.getContext());
+        });
+        edt_friend_search.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+            }
+
+            @Override
+            public void afterTextChanged(Editable s) {
+                if (!friendStatsList) {
+                    return;
+                }
+                ListAdapter.get(c).filter(s == null ? "" : s.toString());
+                refreshFriendCount();
+            }
+        });
         
         View.OnClickListener onBtnClickListener = new View.OnClickListener() {
             @SuppressLint("NonConstantResourceId")
@@ -206,45 +355,17 @@ public class ListDialog {
                 // 获得焦点时，清除提示内容
                 oneClickText.setHint("");
             }
-            else {
-                // 失去焦点时，处理输入内容
-                String input = oneClickText.getText().toString();
-                if (input.isEmpty()) {
-                    // 如果输入为空，恢复提示内容
-                    oneClickText.setHint("请输入数量");
-                }
-                else {
-                    try {
-                        // 将输入内容转换为整数
-                        int count = Integer.parseInt(input);
-                        int maxCount = maxCountLimit();
-                        
-                        if (count <= 0) {
-                            // 如果输入的值小于等于 0，弹出提示
-                            Toast.makeText(v2.getContext(), "请输入大于 0 的数字", Toast.LENGTH_SHORT).show();
-                        }
-                        else if (count > maxCount) {
-                            Toast.makeText(v2.getContext(), "不能超过 " + maxCount, Toast.LENGTH_SHORT).show();
-                        }
-                        else {
-                            // 如果输入的值有效，为选中的复选框赋值
-                            ListAdapter la = ListAdapter.get(v2.getContext());
-                            for (IdAndName item : la.getSelectedItems()) {
-                                selectModelFieldFunc.add(item.id, count); // 为选中的项设置次数
-                            }
-                            la.notifyDataSetChanged(); // 刷新列表
-                        }
-                    }
-                    catch (NumberFormatException e) {
-                        // 如果输入的不是有效数字，弹出提示
-                        Toast.makeText(v2.getContext(), "请输入有效的数字", Toast.LENGTH_SHORT).show();
-                    }
-                }
+            else if (oneClickText.getText().toString().isEmpty()) {
+                // 失去焦点且输入为空时，恢复提示内容
+                oneClickText.setHint("请输入数量");
             }
         });
+        TextView btnOneClickSetup = v.findViewById(R.id.btn_one_click_setup);
+        btnOneClickSetup.setOnClickListener(v3 -> applyOneClickSetup(v3.getContext()));
         
         if (!hasCount) {
             oneClickText.setVisibility(View.GONE);
+            btnOneClickSetup.setVisibility(View.GONE);
         }
         
         searchText = v.findViewById(R.id.edt_find);
@@ -522,22 +643,45 @@ public class ListDialog {
                                 break;
                             
                             case 3:
-                                try {
-                                    new AlertDialog.Builder(c).setTitle("删除 " + curIdAndName.name).setPositiveButton(c.getString(R.string.ok), (dialog, which) -> {
-                                        if (which == DialogInterface.BUTTON_POSITIVE) {
-                                            if (curIdAndName instanceof AlipayUser) {
-                                                UserIdMap.remove(curIdAndName.id);
-                                            }
-                                            else if (curIdAndName instanceof FriendWatch) {
-                                                // nothing to do
-                                            }
-                                            selectModelFieldFunc.remove(curIdAndName.id);
-                                            ListAdapter.get(c).exitFind();
-                                        }
-                                        ListAdapter.get(c).notifyDataSetChanged();
-                                    }).setNegativeButton(c.getString(R.string.cancel), null).create().show();
+                                if (curIdAndName instanceof FriendWatch) {
+                                    // 好友统计: 真正删除支付宝好友
+                                    try {
+                                        new AlertDialog.Builder(c).setTitle("删除好友 " + curIdAndName.name)
+                                                .setMessage("将调用支付宝通讯录接口真正删除该好友，确定吗？")
+                                                .setPositiveButton(c.getString(R.string.ok), (dialog, which) -> {
+                                                    if (which == DialogInterface.BUTTON_POSITIVE) {
+                                                        String accountValue = "";
+                                                        try {
+                                                            UserEntity userEntity = UserIdMap.getUserMap().get(curIdAndName.id);
+                                                            if (userEntity != null) {
+                                                                accountValue = userEntity.getAccount();
+                                                            }
+                                                        }
+                                                        catch (Throwable ignored) {
+                                                        }
+                                                        requestDeleteFriend(c, curIdAndName.id, curIdAndName.name, accountValue);
+                                                    }
+                                                })
+                                                .setNegativeButton(c.getString(R.string.cancel), null).create().show();
+                                    }
+                                    catch (Throwable ignored) {
+                                    }
                                 }
-                                catch (Throwable ignored) {
+                                else {
+                                    try {
+                                        new AlertDialog.Builder(c).setTitle("删除 " + curIdAndName.name).setPositiveButton(c.getString(R.string.ok), (dialog, which) -> {
+                                            if (which == DialogInterface.BUTTON_POSITIVE) {
+                                                if (curIdAndName instanceof AlipayUser) {
+                                                    UserIdMap.remove(curIdAndName.id);
+                                                }
+                                                selectModelFieldFunc.remove(curIdAndName.id);
+                                                ListAdapter.get(c).exitFind();
+                                            }
+                                            ListAdapter.get(c).notifyDataSetChanged();
+                                        }).setNegativeButton(c.getString(R.string.cancel), null).create().show();
+                                    }
+                                    catch (Throwable ignored) {
+                                    }
                                 }
                         }
                         if (url != null) {
@@ -551,5 +695,147 @@ public class ListDialog {
         });
         return v;
     }
-    
+
+    /** 排序当前条件: 12sp 加粗, 后面带下拉三角 */
+    private static void updateFriendSortText() {
+        if (tv_friend_sort == null) {
+            return;
+        }
+        tv_friend_sort.setText(FRIEND_SORT_NAMES[friendSortMode] + " ▾");
+        // 文字变宽后重新计算搜索框宽度, 保证右侧箭头始终可见
+        if (layout_friend_stats != null) {
+            layout_friend_stats.requestLayout();
+            layout_friend_stats.post(ListDialog::fitFriendStatsRow);
+        }
+    }
+
+    /** 搜索框占剩余空间但不超过整行一半, 排序控件与箭头保持靠右 */
+    private static void fitFriendStatsRow() {
+        if (layout_friend_stats == null || edt_friend_search == null) {
+            return;
+        }
+        int rowWidth = layout_friend_stats.getWidth()
+                - layout_friend_stats.getPaddingStart() - layout_friend_stats.getPaddingEnd();
+        if (rowWidth <= 0) {
+            return;
+        }
+        int others = 0;
+        for (int i = 0; i < layout_friend_stats.getChildCount(); i++) {
+            View child = layout_friend_stats.getChildAt(i);
+            if (child == edt_friend_search) {
+                continue;
+            }
+            int childWidth = child.getMeasuredWidth();
+            if (child == tv_friend_sort) {
+                // 用最新文字宽度计算, 避免刚切换排序后测量值仍是旧内容
+                childWidth = (int) Math.ceil(tv_friend_sort.getPaint().measureText(
+                        String.valueOf(tv_friend_sort.getText())))
+                        + tv_friend_sort.getPaddingStart() + tv_friend_sort.getPaddingEnd();
+            }
+            others += childWidth;
+            ViewGroup.LayoutParams lp = child.getLayoutParams();
+            if (lp instanceof ViewGroup.MarginLayoutParams) {
+                ViewGroup.MarginLayoutParams margin = (ViewGroup.MarginLayoutParams) lp;
+                others += margin.getMarginStart() + margin.getMarginEnd();
+            }
+        }
+        int width = Math.max(0, Math.min(rowWidth / 2, rowWidth - others));
+        ViewGroup.LayoutParams params = edt_friend_search.getLayoutParams();
+        if (params.width != width) {
+            params.width = width;
+            edt_friend_search.setLayoutParams(params);
+        }
+    }
+
+    /** 按当前排序条件重排好友统计列表, 并同步搜索过滤与人数统计 */
+    private static void applyFriendSort(Context c) {
+        ListAdapter la = ListAdapter.get(c);
+        la.sortFriendWatch(friendSortMode, friendSortAscending);
+        String query = edt_friend_search == null ? "" : edt_friend_search.getText().toString();
+        if (query != null && !query.trim().isEmpty()) {
+            la.filter(query);
+        }
+        refreshFriendCount();
+    }
+
+    private static void refreshFriendCount() {
+        if (tv_friend_count == null) {
+            return;
+        }
+        tv_friend_count.setText("好友 " + ListAdapter.get(tv_friend_count.getContext()).getCount() + " 人");
+    }
+
+    private static final String ALIPAY_PACKAGE = "com.eg.android.AlipayGphone";
+
+    private static final String ACTION_DELETE_FRIEND = "com.eg.android.AlipayGphone.sesame.deleteFriend";
+
+    private static final String ACTION_DELETE_FRIEND_RESULT = "io.github.Dragon813.sesame.deleteFriend";
+
+    /** 好友统计长按删除: 通知支付宝进程调用通讯录删除接口, 收到回包后刷新列表 */
+    private static void requestDeleteFriend(Context c, String userId, String name, String account) {
+        final BroadcastReceiver[] receiverHolder = new BroadcastReceiver[1];
+        final Handler handler = new Handler(Looper.getMainLooper());
+        final Runnable[] timeoutHolder = new Runnable[1];
+        receiverHolder[0] = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                try {
+                    c.unregisterReceiver(receiverHolder[0]);
+                }
+                catch (Throwable ignored) {
+                }
+                if (timeoutHolder[0] != null) {
+                    handler.removeCallbacks(timeoutHolder[0]);
+                }
+                boolean success = intent != null && intent.getBooleanExtra("success", false);
+                String message = intent == null ? "" : intent.getStringExtra("message");
+                ToastUtil.show(c, success ? "已删除好友 " + name
+                        : (message == null || message.isEmpty() ? "删除失败" : message));
+                if (success) {
+                    try {
+                        FriendWatch.remove(userId);
+                    }
+                    catch (Throwable ignored) {
+                    }
+                    ListAdapter.get(c).removeItem(userId);
+                    refreshFriendCount();
+                }
+            }
+        };
+        timeoutHolder[0] = () -> {
+            try {
+                c.unregisterReceiver(receiverHolder[0]);
+            }
+            catch (Throwable ignored) {
+            }
+            ToastUtil.show(c, "支付宝未响应，请确认支付宝正在运行");
+        };
+        try {
+            IntentFilter filter = new IntentFilter(ACTION_DELETE_FRIEND_RESULT);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                c.registerReceiver(receiverHolder[0], filter, Context.RECEIVER_EXPORTED);
+            }
+            else {
+                c.registerReceiver(receiverHolder[0], filter);
+            }
+            handler.postDelayed(timeoutHolder[0], 20000L);
+            Intent intent = new Intent(ACTION_DELETE_FRIEND);
+            intent.setPackage(ALIPAY_PACKAGE);
+            intent.putExtra("userId", userId);
+            intent.putExtra("name", name);
+            intent.putExtra("account", account);
+            c.sendBroadcast(intent);
+            ToastUtil.show(c, "正在删除好友…");
+        }
+        catch (Throwable t) {
+            try {
+                c.unregisterReceiver(receiverHolder[0]);
+            }
+            catch (Throwable ignored) {
+            }
+            handler.removeCallbacks(timeoutHolder[0]);
+            ToastUtil.show(c, "删除请求发送失败");
+        }
+    }
+
 }

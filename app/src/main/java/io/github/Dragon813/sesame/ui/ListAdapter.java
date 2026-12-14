@@ -79,6 +79,71 @@ public class ListAdapter extends BaseAdapter {
         prefetchIcons(l);
     }
 
+    /** 删除成功后从当前展示列表移除对应条目, 避免列表残留已删除的好友 */
+    public void removeItem(String id) {
+        if (id == null) {
+            return;
+        }
+        try {
+            if (filteredList != null) {
+                filteredList.removeIf(item -> item != null && id.equals(item.id));
+            }
+            if (list != null) {
+                list.removeIf(item -> item != null && id.equals(item.id));
+            }
+            notifyDataSetChanged();
+        }
+        catch (Throwable t) {
+            Log.printStackTrace(t);
+        }
+    }
+
+    /** 好友统计排序: 0日收 1周收 2总收 3总能量 4名称 5统计时间 6被水次数 7浇水次数 8成为好友时间 */
+    public void sortFriendWatch(int mode, boolean ascending) {
+        if (list == null || list.isEmpty() || !(list.get(0) instanceof FriendWatch)) {
+            return;
+        }
+        try {
+            @SuppressWarnings("unchecked")
+            List<FriendWatch> watches = (List<FriendWatch>) list;
+            Comparator<FriendWatch> comparator;
+            switch (mode) {
+                case 1:
+                    comparator = Comparator.comparingInt(FriendWatch::getWeekGet);
+                    break;
+                case 2:
+                    comparator = Comparator.comparingInt(FriendWatch::getAllGet);
+                    break;
+                case 3:
+                    comparator = Comparator.comparingInt(FriendWatch::getTotalEnergy);
+                    break;
+                case 4:
+                    comparator = Comparator.comparing((FriendWatch w) -> w.name == null ? "" : w.name);
+                    break;
+                case 5:
+                    comparator = Comparator.comparingLong(FriendWatch::getStartTimeMillis);
+                    break;
+                case 6:
+                    comparator = Comparator.comparingInt(FriendWatch::getWateredCount);
+                    break;
+                case 7:
+                    comparator = Comparator.comparingInt(FriendWatch::getWateringCount);
+                    break;
+                case 8:
+                    comparator = Comparator.comparingLong(FriendWatch::getFriendTime);
+                    break;
+                default:
+                    comparator = Comparator.comparingInt(FriendWatch::getDayGet);
+                    break;
+            }
+            Collections.sort(watches, ascending ? comparator : comparator.reversed());
+            notifyDataSetChanged();
+        }
+        catch (Throwable t) {
+            Log.printStackTrace(t);
+        }
+    }
+
     /* 列表打开时后台预下载全部图标到 zip 缓存, 避免快速滚动时逐行等网络出现1秒空档 */
     private static void prefetchIcons(List<? extends IdAndName> items) {
         if (items == null || items.isEmpty()) {
@@ -246,16 +311,41 @@ public class ListAdapter extends BaseAdapter {
         return filteredList != null ? filteredList : list;
     }
 
+    /** 当前筛选结果中被选中的项 */
+    public List<IdAndName> getSelectedVisibleItems() {
+        List<IdAndName> selectedItems = new ArrayList<>();
+        List<? extends IdAndName> vl = visibleList();
+        if (vl != null && selectModelFieldFunc != null) {
+            for (IdAndName item : vl) {
+                if (selectModelFieldFunc.contains(item.id)) {
+                    selectedItems.add(item);
+                }
+            }
+        }
+        return selectedItems;
+    }
+
+    /** 仅全选当前筛选出来的项, 不影响其他已配置项 */
     public void selectAll() {
-        selectModelFieldFunc.clear();
-        for (IdAndName ai : list) {
-            selectModelFieldFunc.add(ai.id, 0);
+        List<? extends IdAndName> vl = visibleList();
+        if (vl == null || selectModelFieldFunc == null) {
+            return;
+        }
+        for (IdAndName ai : vl) {
+            if (!selectModelFieldFunc.contains(ai.id)) {
+                selectModelFieldFunc.add(ai.id, 0);
+            }
         }
         notifyDataSetChanged();
     }
 
+    /** 仅对当前筛选出来的项反选 */
     public void SelectInvert() {
-        for (IdAndName ai : list) {
+        List<? extends IdAndName> vl = visibleList();
+        if (vl == null || selectModelFieldFunc == null) {
+            return;
+        }
+        for (IdAndName ai : vl) {
             if (!selectModelFieldFunc.contains(ai.id)) {
                 selectModelFieldFunc.add(ai.id, 0);
             } else {

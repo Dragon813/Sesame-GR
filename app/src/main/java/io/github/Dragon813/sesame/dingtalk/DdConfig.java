@@ -22,8 +22,11 @@ public class DdConfig {
     /** 总开关 */
     public boolean enabled = true;
 
+    /** 授权凭证过期续绑: 检测到支付宝授权过期/未绑定且已配置钉钉支付宝关联时自动重新授权 */
+    public boolean alipayAuthRebindEnabled = true;
+
     /** 单群单次最多扫描消息条数 */
-    public int maxMessagesScan = 100;
+    public int maxMessagesScan = 800;
 
     /** 每日给同一人的贴贴能量上限(克), 0=不限制, 默认200(客户端Toast: 今天送给TA的能量已达200g) */
     public int perUserDailyLimit = 200;
@@ -58,6 +61,12 @@ public class DdConfig {
     /** 浇水开关 */
     public boolean wateringEnabled = true;
 
+    /** 专列浇水: 置顶链接递归最大深度 */
+    public int specialMaxDepth = 5;
+
+    /** 专列浇水: 单次运行最多新加群数量 */
+    public int specialMaxJoin = 10;
+
     /** 失败重试次数 */
     public int retry = 2;
 
@@ -75,6 +84,12 @@ public class DdConfig {
 
     /** 贴贴检测消息不限当天 */
     public boolean emotionAnyDay = false;
+
+    /** 群消息免打扰: 浇水成功后对该群开启消息免打扰 */
+    public boolean waterMuteGroup = false;
+
+    /** 超200人继续浇水: 开启后跳过 canUserWatering 检查直接浇水 */
+    public boolean waterContinueOver200 = false;
 
     /** 每日群消息每条之间的发送间隔(秒) */
     public int messageSendIntervalSeconds = 5;
@@ -110,6 +125,9 @@ public class DdConfig {
     /** 合种总浇水量列表: cid -> 累计上限克数 */
     public final Map<String, Integer> cooperateWaterTotalLimitList = new LinkedHashMap<>();
 
+    /** 专列浇水: cid -> 累计总水量目标克数(单日浇水上限 500g, 跨天累计直到目标) */
+    public final Map<String, Integer> specialWaterList = new LinkedHashMap<>();
+
     public final List<Group> groups = new ArrayList<>();
 
     /** 盲贴默认正则: 匹配“我的第XX条消息” */
@@ -142,6 +160,38 @@ public class DdConfig {
         public String dailyMessages = "";
 
         public List<Target> targets = new ArrayList<>();
+
+        /** 应贴用户角色组: 角色名 -> (TA应贴别人总数, 别人应贴TA总数), 用于群内成员分组设置贴收/贴送 */
+        public List<RoleGroup> roleGroups = new ArrayList<>();
+
+        /** 成员所属应贴角色组: uid -> 角色名, 仅作分组标记, 不参与执行 */
+        public Map<Long, String> memberRoles = new LinkedHashMap<>();
+
+        /** 应贴提醒 | 提醒时间范围(HH:mm-HH:mm), 默认 18:00-23:00 */
+        public String beRemindRange = "18:00-23:00";
+
+        /** 应贴提醒 | 提醒方式: none=不提醒, simple=简单提醒, detail=明细提醒 */
+        public String beRemindMode = "none";
+    }
+
+    /** 应贴用户角色组 */
+    public static class RoleGroup {
+        public String name = "";
+
+        /** 该角色组 TA应贴别人总数(克) */
+        public int energy;
+
+        /** 该角色组 别人应贴TA总数(克) */
+        public int beEmotionEnergy;
+
+        public RoleGroup() {
+        }
+
+        public RoleGroup(String name, int energy, int beEmotionEnergy) {
+            this.name = name;
+            this.energy = energy;
+            this.beEmotionEnergy = beEmotionEnergy;
+        }
     }
 
     public static class Target {
@@ -153,6 +203,12 @@ public class DdConfig {
 
         /** 每日应被别人贴的目标能量(克), 0 表示未设置; 仅用于“被贴”选项卡的目标展示与提醒 */
         public int beEmotionEnergy;
+
+        /** 应贴分析: TA应贴别人总数(克), 仅用于对比实际贴出, 不参与贴贴执行 */
+        public int expectGive;
+
+        /** 应贴分析: 别人应贴TA总数(克), 仅用于对比实际被贴, 不参与贴贴执行 */
+        public int expectReceive;
 
         /** 每日计划浇水克数, 0 表示未设置; 仅用于“缺水”展示, 不参与实际浇水执行 */
         public int plannedWater;

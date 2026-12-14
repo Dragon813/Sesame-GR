@@ -71,6 +71,13 @@ public class DdRecord {
         ACTION_ICONS.put("浇水日榜", "📊");
         ACTION_ICONS.put("浇水榜单", "📋");
         ACTION_ICONS.put("浇水汇总", "📈");
+        ACTION_ICONS.put("专列浇水", "🚊");
+        ACTION_ICONS.put("专列加群", "➕");
+        ACTION_ICONS.put("专列链接", "🔗");
+        ACTION_ICONS.put("专列完成", "🏁");
+        ACTION_ICONS.put("群免打扰", "🔕");
+        ACTION_ICONS.put("退群", "🚪");
+        ACTION_ICONS.put("退群跳过", "⏭️");
         ACTION_ICONS.put("发送提醒", "📣");
         ACTION_ICONS.put("发送消息", "💬");
         ACTION_ICONS.put("发送失败", "❌");
@@ -81,10 +88,13 @@ public class DdRecord {
         ACTION_ICONS.put("收到提醒", "🔔");
         ACTION_ICONS.put("群内提醒", "📢");
         ACTION_ICONS.put("应贴不足", "⚠️");
+        ACTION_ICONS.put("应贴提醒", "📢");
         ACTION_ICONS.put("森林能量", "🌳");
         ACTION_ICONS.put("账号信息", "👤");
         ACTION_ICONS.put("初始配置", "⚙️");
         ACTION_ICONS.put("KeepAlive Alipay", "🔄️");
+        ACTION_ICONS.put("授权续绑成功", "🔑");
+        ACTION_ICONS.put("授权续绑失败", "❌");
     }
 
     /** 取动作图标, 未知动作返回空串。 */

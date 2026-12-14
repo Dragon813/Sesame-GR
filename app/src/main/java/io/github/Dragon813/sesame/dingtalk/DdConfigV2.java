@@ -47,11 +47,15 @@ public class DdConfigV2 {
     public static final String F_CAPTURE = "captureEnabled";
     public static final String F_RUNTIME_LOG = "runtimeLogEnabled";
     public static final String F_WATERING_ENABLED = "wateringEnabled";
+    public static final String F_SPECIAL_MAX_DEPTH = "specialMaxDepth";
+    public static final String F_SPECIAL_MAX_JOIN = "specialMaxJoin";
     public static final String F_PER_USER_LIMIT = "perUserDailyLimit";
     public static final String F_DAILY_MSG_LIMIT = "dailyEmotionMessageLimit";
     public static final String F_DAILY_USER_LIMIT = "dailyEmotionUserLimit";
     public static final String F_MAX_SCAN = "maxMessagesScan";
     public static final String F_EMOTION_ANY_DAY = "emotionAnyDay";
+    public static final String F_WATER_MUTE_GROUP = "waterMuteGroup";
+    public static final String F_WATER_CONTINUE_OVER200 = "waterContinueOver200";
     public static final String F_REMIND_MODE = "noMessageRemindMode";
     public static final String F_REMIND_INTERVAL = "remindIntervalMinutes";
     public static final String F_REMIND_UNSENT_ENABLED = "remindUnsentEnabled";
@@ -76,12 +80,14 @@ public class DdConfigV2 {
     public static final String F_REMIND_BE_ENABLED = "remindBeEnabled";
     public static final String F_REMIND_BE_RANGE = "remindBeRange";
     public static final String F_REMIND_BE_TEMPLATE = "remindBeTemplate";
+    public static final String F_AUTH_REBIND = "alipayAuthRebindEnabled";
 
     /** 基础页字段顺序, wateringEnabled 放在合种页 */
     public static final String[] BASIC_FIELD_CODES = {
             F_ENABLED, F_INTERVAL, F_EXEC_AT_TIMES,
             F_PER_USER_LIMIT, F_DAILY_MSG_LIMIT, F_DAILY_USER_LIMIT,
             F_MAX_SCAN, F_EMOTION_ANY_DAY,
+            F_WATER_MUTE_GROUP, F_WATER_CONTINUE_OVER200,
             F_MIN_INTERVAL, F_MAX_INTERVAL, F_RETRY,
             F_MESSAGE_KEEP_DAYS, F_LOG_KEEP_DAYS,
             F_KEEP_ALIVE_ALIPAY, F_KEEP_ALIVE_INTERVAL,
@@ -114,6 +120,9 @@ public class DdConfigV2 {
 
     /** 合种总水量: cid -> 累计上限克数 */
     private Map<String, Integer> cooperateWaterTotalLimitList = new LinkedHashMap<>();
+
+    /** 专列浇水: cid -> 累计总水量目标克数(单日浇水上限 500g, 跨天累计直到目标) */
+    private Map<String, Integer> specialWaterList = new LinkedHashMap<>();
 
     /** 浇水未浇够提醒: 需要发送提醒的群 cid 集合 */
     private Set<String> remindWaterGroups = new LinkedHashSet<>();
@@ -394,12 +403,17 @@ public class DdConfigV2 {
     public DdConfig toRuntimeConfig() {
         DdConfig config = new DdConfig();
         config.enabled = bool(F_ENABLED);
+        config.alipayAuthRebindEnabled = bool(F_AUTH_REBIND);
         config.wateringEnabled = bool(F_WATERING_ENABLED);
+        config.specialMaxDepth = integer(F_SPECIAL_MAX_DEPTH);
+        config.specialMaxJoin = integer(F_SPECIAL_MAX_JOIN);
         config.perUserDailyLimit = integer(F_PER_USER_LIMIT);
         config.dailyEmotionMessageLimit = integer(F_DAILY_MSG_LIMIT);
         config.dailyEmotionUserLimit = integer(F_DAILY_USER_LIMIT);
         config.maxMessagesScan = integer(F_MAX_SCAN);
         config.emotionAnyDay = bool(F_EMOTION_ANY_DAY);
+        config.waterMuteGroup = bool(F_WATER_MUTE_GROUP);
+        config.waterContinueOver200 = bool(F_WATER_CONTINUE_OVER200);
         config.noMessageRemindMode = valueOf(REMIND_VALUES, integer(F_REMIND_MODE), "each");
         config.remindIntervalMinutes = integer(F_REMIND_INTERVAL);
         config.remindUnsentEnabled = bool(F_REMIND_UNSENT_ENABLED);
@@ -436,6 +450,10 @@ public class DdConfigV2 {
         config.cooperateWaterTotalLimitList.clear();
         if (cooperateWaterTotalLimitList != null) {
             config.cooperateWaterTotalLimitList.putAll(cooperateWaterTotalLimitList);
+        }
+        config.specialWaterList.clear();
+        if (specialWaterList != null) {
+            config.specialWaterList.putAll(specialWaterList);
         }
         config.remindWaterGroups.clear();
         if (remindWaterGroups != null) {
@@ -475,6 +493,8 @@ public class DdConfigV2 {
                 ? new LinkedHashMap<>() : parsed.cooperateWaterList;
         cooperateWaterTotalLimitList = parsed.cooperateWaterTotalLimitList == null
                 ? new LinkedHashMap<>() : parsed.cooperateWaterTotalLimitList;
+        specialWaterList = parsed.specialWaterList == null
+                ? new LinkedHashMap<>() : parsed.specialWaterList;
         remindWaterGroups = parsed.remindWaterGroups == null
                 ? new LinkedHashSet<>() : parsed.remindWaterGroups;
         accountUid = parsed.accountUid;
@@ -490,6 +510,7 @@ public class DdConfigV2 {
         groups = new ArrayList<>();
         cooperateWaterList = new LinkedHashMap<>();
         cooperateWaterTotalLimitList = new LinkedHashMap<>();
+        specialWaterList = new LinkedHashMap<>();
         remindWaterGroups = new LinkedHashSet<>();
         accountUid = 0L;
         accountUserId = "";
@@ -580,14 +601,19 @@ public class DdConfigV2 {
                 "定时执行(关闭:-1)", new ArrayList<>(java.util.Collections.singletonList("-1"))));
         f.addField(new BooleanModelField(F_CAPTURE, "抓包 | 记录手动操作调用", false));
         f.addField(new BooleanModelField(F_RUNTIME_LOG, "运行 | 记录执行过程日志", true));
+        f.addField(new BooleanModelField(F_AUTH_REBIND, "授权凭证过期续绑", true));
 
         f.addField(new BooleanModelField(F_WATERING_ENABLED, "公益林 | 开启", false));
+        f.addField(new IntegerModelField(F_SPECIAL_MAX_DEPTH, "专列 | 读取置顶链接上限", 5, 1, 20));
+        f.addField(new IntegerModelField(F_SPECIAL_MAX_JOIN, "专列 | 单次执行加群上限", 10, 1, 100));
 
         f.addField(new IntegerModelField(F_PER_USER_LIMIT, "每日给单人可贴能量上限g(0不限)", 200, 0, 1000));
         f.addField(new IntegerModelField(F_DAILY_MSG_LIMIT, "每日可贴消息数(0不限)", 100, 0, 100000));
         f.addField(new IntegerModelField(F_DAILY_USER_LIMIT, "每日可贴人数(0不限)", 50, 0, 10000));
         f.addField(new IntegerModelField(F_MAX_SCAN, "每次扫描消息条数", 300, 1, 10000));
         f.addField(new BooleanModelField(F_EMOTION_ANY_DAY, "贴消息不限当天", false));
+        f.addField(new BooleanModelField(F_WATER_MUTE_GROUP, "群消息免打扰", false));
+        f.addField(new BooleanModelField(F_WATER_CONTINUE_OVER200, "超200人继续浇水", false));
 
         f.addField(new ChoiceModelField(F_REMIND_MODE, "群成员提醒方式", 1, REMIND_LABELS));
         f.addField(new BooleanModelField(F_REMIND_UNSENT_ENABLED, "提醒未发被贴消息", false));

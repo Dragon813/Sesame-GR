@@ -63,6 +63,7 @@ public class DdRuntime {
         TAG_EMOJI.put("浇水", "💧");
         TAG_EMOJI.put("等待", "⏱️");
         TAG_EMOJI.put("LWP", "🌐");
+        TAG_EMOJI.put("授权续绑", "🔑");
         TAG_EMOJI.put("提醒", "📣");
         TAG_EMOJI.put("记录", "📝");
         TAG_EMOJI.put("校验", "✅");

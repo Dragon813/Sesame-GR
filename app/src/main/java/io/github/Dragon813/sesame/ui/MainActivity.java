@@ -135,6 +135,11 @@ public class MainActivity extends BaseActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
+        // 释放 APK 内置使用说明到支付宝侧 sesame 根目录(与 log 平级), 已存在同编译日期文件时跳过
+        try {
+            FileUtil.releaseUserGuide(getAssets().open(FileUtil.USER_GUIDE_ASSET_NAME));
+        } catch (Throwable ignored) {
+        }
         tvStatistics = findViewById(R.id.tv_statistics);
         tvGithubBuild = findViewById(R.id.tv_github_build);
         ViewAppInfo.checkRunType();
@@ -328,6 +333,9 @@ public class MainActivity extends BaseActivity {
             return;
         } else if (v.getId() == R.id.btn_settings) {
             selectSettingUid();
+            return;
+        } else if (v.getId() == R.id.tv_user_guide) {
+            startActivity(new Intent(this, UserGuideActivity.class));
             return;
         }
         Intent it = new Intent(this, HtmlViewerActivity.class);

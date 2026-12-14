@@ -134,11 +134,23 @@ public class SettingsActivity extends BaseActivity {
                             String parentCode = modelField.getParentCode();
                             if (parentCode != null) {
                                 View childView = fieldViewMap.get(modelField.getCode());
-                                ModelField<?> parentField = modelFields.get(parentCode);
-                                if (childView != null && parentField != null) {
-                                    boolean visible = Boolean.TRUE.equals(parentField.getValue());
-                                    childView.setVisibility(visible ? View.VISIBLE : View.GONE);
+                                if (childView == null) {
+                                    continue;
                                 }
+                                // 逐级向上检查，支持多层展开/收起
+                                boolean visible = true;
+                                ModelField<?> cursor = modelField;
+                                int depth = 0;
+                                while (cursor.getParentCode() != null && depth < 10) {
+                                    ModelField<?> parentField = modelFields.get(cursor.getParentCode());
+                                    if (parentField == null || !Boolean.TRUE.equals(parentField.getValue())) {
+                                        visible = false;
+                                        break;
+                                    }
+                                    cursor = parentField;
+                                    depth++;
+                                }
+                                childView.setVisibility(visible ? View.VISIBLE : View.GONE);
                             }
                         }
                     };
@@ -166,8 +178,9 @@ public class SettingsActivity extends BaseActivity {
     
     @Override
     public void onBackPressed() {
-        super.onBackPressed();
+        // 先保存再关闭, 有改动会提示“保存成功！”
         save();
+        super.onBackPressed();
     }
 
     

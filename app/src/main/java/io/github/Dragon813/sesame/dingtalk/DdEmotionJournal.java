@@ -1477,6 +1477,29 @@ public final class DdEmotionJournal {
     }
 
     /**
+     * 当天有效贴贴事件明细(按时间升序), 供差异树展开到单条记录。
+     * 每项字段: giverUid / receiverUid / energy / time。
+     */
+    public static synchronized JSONArray loadGiftEvents(String cid, int dailyLimit) {
+        JSONArray events = new JSONArray();
+        if (cid == null || cid.isEmpty()) {
+            return events;
+        }
+        for (Gift gift : effectiveGifts(cid, dailyLimit)) {
+            try {
+                JSONObject item = new JSONObject();
+                item.put("giverUid", gift.giver);
+                item.put("receiverUid", gift.receiver);
+                item.put("energy", gift.energy);
+                item.put("time", gift.time);
+                events.put(item);
+            } catch (Throwable ignored) {
+            }
+        }
+        return events;
+    }
+
+    /**
      * 统计今天 cid 群中每个成员的贴贴总量。
      *
      * <p>返回: uid -> int[2], 其中 [0] 是该 uid 贴给所有人的能量(uid->all),

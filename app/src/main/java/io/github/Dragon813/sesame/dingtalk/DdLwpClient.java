@@ -83,6 +83,17 @@ public class DdLwpClient {
         return hooked;
     }
 
+    /** 响应提示支付宝授权过期/掉绑时的续绑回调; 返回 true 表示续绑成功, 可重试原请求。 */
+    public interface AuthExpiredListener {
+        boolean onAuthExpired(String path, String body, JSONObject response);
+    }
+
+    private volatile AuthExpiredListener authExpiredListener;
+
+    public void setAuthExpiredListener(AuthExpiredListener listener) {
+        this.authExpiredListener = listener;
+    }
+
     /**
      * 发起一次 LWP 请求, 返回 Plugin.success 回传的 JSONObject, 超时返回 null。
      */
@@ -94,6 +105,11 @@ public class DdLwpClient {
      * 指定首参 URL 的 LWP 请求。首参是宿主页面地址(表情统计用独立域), 第二参才是 RPC 路径。
      */
     public JSONObject requestUrl(String url, String path, String appId, String body, String referer) {
+        return requestUrl(url, path, appId, body, referer, true);
+    }
+
+    private JSONObject requestUrl(String url, String path, String appId, String body, String referer,
+                                  boolean allowRenew) {
         if (!hooked) {
             DdRuntime.log("LWP", "未就绪, 跳过 " + path);
             return null;
@@ -143,6 +159,15 @@ public class DdLwpClient {
                     + "\n数据: " + (item.result == null ? "null" : item.result.toString())
                     + "\n耗时: " + (System.currentTimeMillis() - start) + "ms"
                     + "\nrequestId: " + requestId);
+            if (allowRenew && item.result != null && DdAlipayAuth.isAuthExpired(item.result)) {
+                AuthExpiredListener listener = authExpiredListener;
+                DdRuntime.log("授权续绑", "LWP 响应提示支付宝授权失效\n方法: " + path
+                        + "\n数据: " + item.result);
+                if (listener != null && listener.onAuthExpired(path, body, item.result)) {
+                    DdRuntime.log("授权续绑", "续绑成功, 重试原请求\n方法: " + path);
+                    return requestUrl(url, path, appId, body, referer, false);
+                }
+            }
             return item.result;
         } catch (Throwable t) {
             Log.printStackTrace(t);

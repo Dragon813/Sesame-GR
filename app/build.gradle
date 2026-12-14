@@ -96,6 +96,80 @@ tasks.withType(JavaCompile).configureEach {
     options.compilerArgs += ['-Xlint:none']
 }
 
+// 每次编译前用 start_message.txt 重建 assets/使用说明.md 的「七、更新日志」，保证两份内容严格一致
+def syncUserGuide = tasks.register("syncUserGuide") {
+    def startMessageFile = file("src/main/res/raw/start_message.txt")
+    def guideFile = file("src/main/assets/使用说明.md")
+    inputs.file(startMessageFile)
+    outputs.file(guideFile)
+    doLast {
+        if (!startMessageFile.exists() || !guideFile.exists()) {
+            return
+        }
+        def cnDigits = ["零", "一", "二", "三", "四", "五", "六", "七", "八", "九"]
+        def cnNumber = { int n ->
+            if (n < 10) {
+                return cnDigits[n]
+            }
+            if (n == 10) {
+                return "十"
+            }
+            if (n < 20) {
+                return "十" + cnDigits[n % 10]
+            }
+            int tens = n.intdiv(10)
+            int rest = n % 10
+            return cnDigits[tens] + "十" + (rest == 0 ? "" : cnDigits[rest])
+        }
+        def guideLines = guideFile.readLines("UTF-8")
+        int start = guideLines.indexOf("七、更新日志")
+        int end = guideLines.indexOf("八、项目参与")
+        if (start < 0 || end <= start) {
+            logger.warn("使用说明.md 缺少「七、更新日志」或「八、项目参与」标记，跳过同步")
+            return
+        }
+        def block = ["七、更新日志"]
+        int versionCount = 0
+        boolean started = false
+        startMessageFile.readLines("UTF-8").each { raw ->
+            String line = raw == null ? "" : raw.trim()
+            if (!line) {
+                return
+            }
+            if (!started) {
+                if (line.startsWith("更新日志：") || line.startsWith("更新日志:")) {
+                    started = true
+                } else {
+                    return
+                }
+            }
+            def versionMatcher = line =~ /^更新日志[：:](.+)$/
+            if (versionMatcher.matches()) {
+                versionCount++
+                block.add("（" + cnNumber(versionCount) + "）" + versionMatcher[0][1].trim())
+                return
+            }
+            def itemMatcher = line =~ /^(\d+)、(.+)$/
+            if (itemMatcher.matches()) {
+                block.add(itemMatcher[0][1] + ". " + itemMatcher[0][2])
+                return
+            }
+            // 注、缩进续行、项目地址等正文行：行首加零宽空格，避免“六、”被解析成一级标题
+            block.add("\u200B" + line)
+        }
+        def out = []
+        out.addAll(guideLines.subList(0, start))
+        out.addAll(block)
+        out.addAll(guideLines.subList(end, guideLines.size()))
+        String newText = out.join("\n") + "\n"
+        if (!newText.equals(guideFile.getText("UTF-8"))) {
+            guideFile.setText(newText, "UTF-8")
+            logger.lifecycle("使用说明更新日志已同步: " + versionCount + " 个版本")
+        }
+    }
+}
+tasks.named("preBuild").configure { dependsOn syncUserGuide }
+
 dependencies {
     //noinspection GradleCompatible
     implementation 'com.android.support:appcompat-v7:28.0.0'

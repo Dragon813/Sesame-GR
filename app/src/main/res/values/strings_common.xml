@@ -43,4 +43,13 @@
     <string name="github_build_yes">Github开源编译版：是</string>
     <string name="github_build_no">Github开源编译版：否</string>
     <string name="github_build_unknown">Github开源编译版：未知</string>
+    <string name="user_guide">User guide</string>
+    <string name="user_guide_search_hint">Enter keywords and tap Search</string>
+    <string name="user_guide_clear">Clear</string>
+    <string name="user_guide_expand_all">Expand all</string>
+    <string name="user_guide_expand_level1">Level 1</string>
+    <string name="user_guide_expand_level2">Level 2</string>
+    <string name="user_guide_collapse_level2">Collapse level 2</string>
+    <string name="user_guide_collapse_all">Collapse all</string>
+    <string name="user_guide_loading">Loading guide…</string>
 </resources>

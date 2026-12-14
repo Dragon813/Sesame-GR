@@ -79,6 +79,7 @@ import io.github.Dragon813.sesame.model.extensions.TestRpc;
 import io.github.Dragon813.sesame.model.normal.base.BaseModel;
 import io.github.Dragon813.sesame.model.task.antMember.AntMemberRpcCall;
 import io.github.Dragon813.sesame.model.task.antForest.AntForestV2;
+import io.github.Dragon813.sesame.model.task.friend.FriendCleanup;
 import io.github.Dragon813.sesame.rpc.bridge.NewRpcBridge;
 import io.github.Dragon813.sesame.rpc.bridge.OldRpcBridge;
 import io.github.Dragon813.sesame.rpc.bridge.RpcBridge;
@@ -909,6 +910,11 @@ public class ApplicationHook implements IXposedHookLoadPackage, IXposedHookZygot
 
                 UserIdMap.initUser(userId);
                 Model.initAllModel();
+                // 释放 APK 内置使用说明到支付宝侧 sesame 根目录(与 log 平级), 已存在同编译日期文件时跳过
+                try {
+                    FileUtil.releaseUserGuide(FileUtil.openUserGuideAsset());
+                } catch (Throwable ignored) {
+                }
                 Log.record("模块版本：" + modelVersion);
                 Log.record("开始加载");
                 ConfigV2.load(userId);
@@ -1560,6 +1566,43 @@ public class ApplicationHook implements IXposedHookLoadPackage, IXposedHookZygot
                             Log.printStackTrace(TAG, th);
                         }
                         break;
+                    case "com.eg.android.AlipayGphone.sesame.deleteFriend": {
+                        // 好友统计列表长按删除: 真正调用支付宝通讯录删除接口, 完成后回包给设置页
+                        BroadcastReceiver.PendingResult r4 = goAsync();
+                        String deleteUserId = intent.getStringExtra("userId");
+                        String deleteAccount = intent.getStringExtra("account");
+                        String deleteName = intent.getStringExtra("name");
+                        new Thread(() -> {
+                            boolean success = false;
+                            String message = "";
+                            try {
+                                if (StringUtil.isEmpty(deleteUserId)) {
+                                    message = "缺少好友ID";
+                                } else if (FriendCleanup.deleteFriendNow(deleteUserId, deleteAccount, deleteName)) {
+                                    success = true;
+                                } else {
+                                    message = "删除失败，请确认好友关系正常";
+                                }
+                            } catch (Throwable th) {
+                                Log.error(TAG, "sesame deleteFriend err:");
+                                Log.printStackTrace(TAG, th);
+                                message = "删除失败：" + th.getMessage();
+                            }
+                            try {
+                                Intent reply = new Intent("io.github.Dragon813.sesame.deleteFriend");
+                                reply.setPackage(BuildConfig.APPLICATION_ID);
+                                reply.putExtra("success", success);
+                                reply.putExtra("userId", deleteUserId);
+                                reply.putExtra("message", message);
+                                context.sendBroadcast(reply);
+                            } catch (Throwable th) {
+                                Log.error(TAG, "sesame deleteFriend reply err:");
+                                Log.printStackTrace(TAG, th);
+                            }
+                            r4.finish();
+                        }, "Sesame-DeleteFriend").start();
+                        break;
+                    }
                     case "com.eg.android.AlipayGphone.sesame.energyDynamic": {
                         // 设置页手动同步: 拉取森林能量动态写入支付宝日志, 完成后回包
                         BroadcastReceiver.PendingResult r3 = goAsync();
@@ -1626,6 +1669,7 @@ public class ApplicationHook implements IXposedHookLoadPackage, IXposedHookZygot
             intentFilter.addAction("com.eg.android.AlipayGphone.sesame.status");
             intentFilter.addAction("com.eg.android.AlipayGphone.sesame.rpctest");
             intentFilter.addAction("com.eg.android.AlipayGphone.sesame.energyDynamic");
+            intentFilter.addAction("com.eg.android.AlipayGphone.sesame.deleteFriend");
 
             broadcastReceiver = new AlipayBroadcastReceiver();
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {

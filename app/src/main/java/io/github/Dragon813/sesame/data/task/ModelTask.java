@@ -142,6 +142,11 @@ public abstract class ModelTask extends Model {
         return childTaskMap.size();
     }
 
+    /** 当前任务是否正在执行（供其它模块判断前置任务是否结束） */
+    public boolean isRunning() {
+        return MAIN_TASK_MAP.containsKey(this);
+    }
+
     public Boolean startTask() {
         return startTask(false);
     }
