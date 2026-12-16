@@ -23,6 +23,17 @@ public class AntFarmRpcCall {
         return ApplicationHook.requestString("com.alipay.antfarm.enterFarm", args);
     }
 
+    /**
+     * 指定 source 进园：庄园气泡联动任务（ZHUANGYUAN_QIPAO_GJSL）只有用对应 source 进园，
+     * 服务端才会把联动任务挂到本次会话上。
+     */
+    public static String enterFarmBySource(String userId, String source) {
+        String args = "[{\"queryLastRecordNum\":true,\"recall\":false,\"requestType\":\"NORMAL\","
+                + "\"sceneCode\":\"ANTFARM\",\"source\":\"" + source + "\",\"userId\":\"" + userId
+                + "\",\"version\":\"" + VERSION + "\"}]";
+        return ApplicationHook.requestString("com.alipay.antfarm.enterFarm", args);
+    }
+
     public static String enterFarm(String farmId, String userId) {
         String shareUniqueId = System.currentTimeMillis() + "_" + userId;
         return ApplicationHook.requestString("com.alipay.antfarm.enterFarm", "[{\"animalId\":\"\",\"bizCode\":\"\",\"farmId\":\"" + farmId + "\",\"gotoneScene\":\"\",\"gotoneTemplateId\":\"\"," + "\"groupId\":\"\",\"growthExtInfo\":\"\",\"inviteUserId\":\"\",\"masterFarmId\":\"\",\"queryLastRecordNum\":true,\"recall\":false," + "\"requestType\":\"NORMAL\",\"sceneCode\":\"ANTFARM\",\"shareId\":\"\",\"shareUniqueId\":\"" + shareUniqueId + "\"," + "\"source\":\"ANTFOREST\",\"starFarmId\":\"\",\"subBizCode\":\"\",\"touchRecordId\":\"\"," + "\"userId\":\"" + userId + "\",\"version\":\"" + VERSION + "\"}]");

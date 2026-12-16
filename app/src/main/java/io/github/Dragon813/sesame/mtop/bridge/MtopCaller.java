@@ -30,16 +30,25 @@ public class MtopCaller {
     private static volatile Method parseObjectMethodCache;
 
     public static String call(ClassLoader loader, String apiName, String dataText) {
-        return call(loader, apiName, dataText, (String) null, false, false, 15000);
+        return call(loader, apiName, "1.0", dataText, (String) null, "", false, false, 15000);
     }
 
     public static String call(ClassLoader loader, String apiName, String dataText,
                               boolean usePost, boolean needWua, int timeoutMs) {
-        return call(loader, apiName, dataText, (String) null, usePost, needWua, timeoutMs);
+        return call(loader, apiName, "1.0", dataText, (String) null, "", usePost, needWua, timeoutMs);
     }
 
     public static String call(ClassLoader loader, String apiName, String dataText,
                               String headersJson,
+                              boolean usePost, boolean needWua, int timeoutMs) {
+        return call(loader, apiName, "1.0", dataText, headersJson, "", usePost, needWua, timeoutMs);
+    }
+
+    /**
+     * 淘宝 H5 通道调用：ttid 决定服务端把这笔请求算到哪个端能力上（农场道具施肥/换种/兔子等必须带）。
+     */
+    public static String call(ClassLoader loader, String apiName, String apiVersion, String dataText,
+                              String headersJson, String ttid,
                               boolean usePost, boolean needWua, int timeoutMs) {
         MtopIntervalLimit.enterIntervalLimit(apiName);
 
@@ -63,7 +72,7 @@ public class MtopCaller {
 
             Object map = XposedHelpers.newInstance(jsonCls);
             put.invoke(map, "apiName", apiName);
-            put.invoke(map, "apiVersion", "1.0");
+            put.invoke(map, "apiVersion", apiVersion == null || apiVersion.isEmpty() ? "1.0" : apiVersion);
             put.invoke(map, "dataText", dataText);
             put.invoke(map, "usePost", resolveMethodEnum(loader, usePost));
             put.invoke(map, "type", "originaljson");
@@ -77,7 +86,7 @@ public class MtopCaller {
             put.invoke(map, "isvOpenAppkey", "DEFAULT_AUTH");
             put.invoke(map, "isvAccessToken", "");
             put.invoke(map, "customHost", "");
-            put.invoke(map, "ttid", "");
+            put.invoke(map, "ttid", ttid == null ? "" : ttid);
             put.invoke(map, "tb_eagleeyex_scm_project", "");
 
             Object headersObj;

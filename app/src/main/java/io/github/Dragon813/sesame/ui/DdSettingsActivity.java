@@ -14,13 +14,16 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.text.Editable;
 import android.text.InputType;
+import android.text.SpannableString;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
 import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.text.style.ForegroundColorSpan;
+import android.text.style.RelativeSizeSpan;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.GestureDetector;
@@ -155,6 +158,15 @@ public class DdSettingsActivity extends BaseActivity {
 
     /** 进入页面后等待窗口获得焦点时, 对“基础”页做一次焦点/滚动复位 */
     private boolean pendingBasicFocusReset;
+
+    /** 上次切换选项卡的时刻(uptimeMillis), 用于区分切换手势与切换后用户主动点击输入框 */
+    private long tabSwitchUptime;
+
+    /** 切换选项卡后用户是否已主动触摸界面; 为 true 时不再强行清焦点, 避免抢走用户正在输入的焦点 */
+    private boolean userTouchedAfterTabSwitch;
+
+    /** 选项卡切换后布局完成时的一次性焦点复位(布局完成时系统才会把焦点给到第一个输入框) */
+    private android.view.ViewTreeObserver.OnGlobalLayoutListener focusResetLayoutListener;
 
     private String userId;
 
@@ -330,6 +342,8 @@ public class DdSettingsActivity extends BaseActivity {
         savedConfigJson = JsonUtil.toFormatJsonString(DdConfigV2.INSTANCE);
         // 按当前账号真实群列表清理已退群的配置, 避免群列表里出现已退出的群
         pruneLeftGroups();
+        // 首次使用补入内置默认角色组(用户清除后不再自动加回)
+        seedDefaultRoleGroups();
         setContentView(R.layout.activity_dd_settings);
         // 优先显示钉钉当前登录账号, 取不到才回退到支付宝侧账号名
         String dingTalkAccount = DdAccount.getDisplay();
@@ -360,6 +374,9 @@ public class DdSettingsActivity extends BaseActivity {
         tabHost.setOnTabChangedListener(tabTag -> {
             // 切换选项卡时静默保存, 避免切换后配置丢失
             saveQuietly();
+            // 记录切换时刻: 之后用户再触摸界面就不再强行清焦点
+            tabSwitchUptime = SystemClock.uptimeMillis();
+            userTouchedAfterTabSwitch = false;
             updateTabTextColors();
             // TabWidget 可能在本回调之后才完成选中态切换, 再刷新一次确保颜色正确
             tabHost.post(this::updateTabTextColors);
@@ -386,11 +403,9 @@ public class DdSettingsActivity extends BaseActivity {
                 notifyDingTalk(DdHostEntry.ACTION_QUERY_GROUPS);
                 buildBlindGroupList();
                 uiHandler.postDelayed(this::buildBlindGroupList, 1500);
-                resetContentFocusAndScroll();
             } else if ("basic".equals(tabTag)) {
                 refreshAccountSwitchSection();
                 buildAccountMappingList();
-                resetContentFocusAndScroll();
             } else if ("taEmotion".equals(tabTag)) {
                 notifyDingTalk(DdHostEntry.ACTION_QUERY_GROUPS);
                 buildTaGroupList();
@@ -412,6 +427,9 @@ public class DdSettingsActivity extends BaseActivity {
                 notifyDingTalk(DdHostEntry.ACTION_QUERY_GROUPS);
                 buildDailyMsgGroupList();
                 uiHandler.postDelayed(this::buildDailyMsgGroupList, 1500);
+            }
+            // 所有非日志选项卡进入后都清掉输入框焦点(与“盲贴”一致), 避免键盘自动弹出、页面滚到输入框
+            if (!logTab) {
                 resetContentFocusAndScroll();
             }
         });
@@ -585,6 +603,10 @@ public class DdSettingsActivity extends BaseActivity {
     public boolean dispatchTouchEvent(MotionEvent ev) {
         if (ev.getActionMasked() == MotionEvent.ACTION_DOWN) {
             swipeSwitching = false;
+            // 切换选项卡之后的新手势: 用户已主动操作界面, 后续延时复位不再抢焦点
+            if (ev.getEventTime() > tabSwitchUptime + 30) {
+                userTouchedAfterTabSwitch = true;
+            }
         }
         if (swipeDetector != null) {
             swipeDetector.onTouchEvent(ev);
@@ -621,6 +643,8 @@ public class DdSettingsActivity extends BaseActivity {
         layout.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         layout.setOrientation(LinearLayout.VERTICAL);
         layout.setGravity(Gravity.START);
+        // 选项卡根容器自身可获得焦点: 切换时系统会把焦点交给它, 而不是页内第一个输入框
+        layout.setFocusableInTouchMode(true);
         return layout;
     }
 
@@ -1028,6 +1052,8 @@ public class DdSettingsActivity extends BaseActivity {
         accountView.setTextSize(13f);
         accountView.setPadding(0, 0, 0, 8);
         layout.addView(accountView);
+        // 所有群共用的角色组设置, 直接展示在页面上方
+        layout.addView(createBeRolePanel());
         layout.addView(buildGroupFilterRow(beGroupFilter,
                 s -> { beGroupFilter = s; }, this::buildBeGroupList));
         beGroupListContainer = new LinearLayout(this);
@@ -1039,7 +1065,7 @@ public class DdSettingsActivity extends BaseActivity {
         uiHandler.postDelayed(this::buildBeGroupList, 2000);
         TextView hint = new TextView(this);
         hint.setText("点群查看成员; 点成员分别设置“TA应贴别人总数/别人应贴TA总数”; "
-                + "点“设置成员角色”维护角色组, 成员列表可勾选后一键设置角色; "
+                + "上方角色组所有群共用, 成员列表可勾选后一键设置角色; "
                 + "同一行可设提醒时间范围与方式, 立即提醒发到群聊, 输出日志写入 water 日志。");
         hint.setTextSize(12f);
         hint.setPadding(dp(12), dp(12), dp(12), dp(12));
@@ -1082,28 +1108,98 @@ public class DdSettingsActivity extends BaseActivity {
         if (svContent == null) {
             return;
         }
-        View focus = getCurrentFocus();
-        if (focus instanceof EditText) {
-            focus.clearFocus();
+        applyContentFocusReset();
+        // 选项卡内容刚替换完时系统还会做一次焦点查找, 可能把焦点给到页内第一个输入框,
+        // 因此在布局稳定后再复位几次; 用户已经点了界面就不再介入。
+        svContent.post(this::applyContentFocusReset);
+        svContent.postDelayed(() -> {
+            if (!userTouchedAfterTabSwitch) {
+                applyContentFocusReset();
+            }
+        }, 120);
+        svContent.postDelayed(() -> {
+            if (!userTouchedAfterTabSwitch) {
+                applyContentFocusReset();
+            }
+        }, 350);
+        svContent.postDelayed(() -> {
+            if (!userTouchedAfterTabSwitch) {
+                applyContentFocusReset();
+            }
+        }, 700);
+        armLayoutFocusReset();
+    }
+
+    /**
+     * 布局完成时再复位一次: 群列表等较重的选项卡布局晚于上面的定时复位,
+     * 系统可能在这次布局里把焦点给到页内第一个输入框(如应贴页的角色组输入框)。
+     */
+    private void armLayoutFocusReset() {
+        if (svContent == null) {
+            return;
         }
-        svContent.requestFocus();
+        removeLayoutFocusReset();
+        android.view.ViewTreeObserver observer = svContent.getViewTreeObserver();
+        focusResetLayoutListener = new android.view.ViewTreeObserver.OnGlobalLayoutListener() {
+            @Override
+            public void onGlobalLayout() {
+                boolean touched = userTouchedAfterTabSwitch;
+                removeLayoutFocusReset();
+                if (!touched) {
+                    applyContentFocusReset();
+                }
+            }
+        };
+        observer.addOnGlobalLayoutListener(focusResetLayoutListener);
+    }
+
+    private void removeLayoutFocusReset() {
+        if (focusResetLayoutListener == null || svContent == null) {
+            return;
+        }
+        android.view.ViewTreeObserver observer = svContent.getViewTreeObserver();
+        if (observer.isAlive()) {
+            observer.removeOnGlobalLayoutListener(focusResetLayoutListener);
+        }
+        focusResetLayoutListener = null;
+    }
+
+    /** 清掉当前选项卡内所有输入框焦点, 把焦点交给选项卡根容器(而不是第一个 EditText)并收起键盘。 */
+    private void applyContentFocusReset() {
+        if (svContent == null || isFinishing()) {
+            return;
+        }
+        View focused = getCurrentFocus();
+        if (focused instanceof EditText) {
+            focused.clearFocus();
+        }
+        View content = tabHost == null ? null : tabHost.getCurrentView();
+        clearInputFocus(content);
+        View target = content != null ? content : svContent;
+        target.setFocusableInTouchMode(true);
+        target.requestFocus();
         InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
         if (imm != null) {
-            imm.hideSoftInputFromWindow(svContent.getWindowToken(), 0);
+            imm.hideSoftInputFromWindow(target.getWindowToken(), 0);
         }
-        svContent.post(() -> svContent.scrollTo(0, 0));
-        svContent.postDelayed(() -> {
-            if (isFinishing() || isDestroyed()) {
-                return;
+        svContent.scrollTo(0, 0);
+    }
+
+    /** 递归清除子树里的输入框焦点(焦点可能落在任意一个 EditText 上)。 */
+    private void clearInputFocus(View root) {
+        if (root == null) {
+            return;
+        }
+        if (root instanceof EditText) {
+            root.clearFocus();
+            return;
+        }
+        if (root instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) root;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                clearInputFocus(group.getChildAt(i));
             }
-            // 布局完成后可能因输入控件再次获得焦点而滚动, 这里再复位一次
-            View current = getCurrentFocus();
-            if (current instanceof EditText) {
-                current.clearFocus();
-            }
-            svContent.requestFocus();
-            svContent.scrollTo(0, 0);
-        }, 150);
+        }
     }
 
     private void buildBlindGroupList() {
@@ -1997,7 +2093,7 @@ public class DdSettingsActivity extends BaseActivity {
     }
 
     /**
-     * 应贴页的群块: 群标题行 + “设置成员角色” + “查询贴送差异明细” + “查询贴收差异明细”,
+     * 应贴页的群块: 群标题行 + 提醒行 + “根据应贴数查询贴送差异明细” + “根据应贴数查询贴收差异明细”,
      * 组与组之间沿用盲贴页的分割线样式。
      */
     private View createBeGroupBlock(DdConfig.Group group, int configured,
@@ -2005,7 +2101,7 @@ public class DdSettingsActivity extends BaseActivity {
         LinearLayout block = new LinearLayout(this);
         block.setOrientation(LinearLayout.VERTICAL);
         block.addView(createGroupRow(group, configured, listener));
-        block.addView(createBeRoleRow(group));
+        block.addView(createBeReminderRow(group));
         block.addView(createBeDiffSection(group, "give"));
         block.addView(createBeDiffSection(group, "recv"));
         View divider = new View(this);
@@ -2015,42 +2111,26 @@ public class DdSettingsActivity extends BaseActivity {
         return block;
     }
 
-    /** 应贴页群块: 第一行“设置成员角色 + 提醒时段”, 第二行“提醒方式 + 立即提醒/输出日志”。 */
-    private View createBeRoleRow(DdConfig.Group group) {
-        LinearLayout block = new LinearLayout(this);
-        block.setOrientation(LinearLayout.VERTICAL);
-        block.setPadding(dp(12), dp(6), dp(12), dp(6));
-
+    /** 应贴页群块提醒行: 单选框 + 时间输入框 + 提醒方式 + 立即提醒 + 输出日志, 一行排列。 */
+    private View createBeReminderRow(DdConfig.Group group) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
+        // 左右留白收窄, 让最左单选框和最右按钮更靠边, 中间留给时间框与提醒方式
+        row.setPadding(dp(6), dp(6), dp(6), dp(6));
 
-        TextView link = new TextView(this);
-        link.setText("设置成员角色");
-        link.setTextSize(13f);
-        link.setTextColor(0xFF1565C0);
-        link.setSingleLine(true);
-        link.setPadding(0, dp(6), dp(8), dp(6));
-        link.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-        link.setBackground(selectableBackground());
-        link.setOnClickListener(v -> {
-            clearSearchFocus();
-            showBeRoleDialog(group);
-        });
-        row.setWeightSum(2f);
-        // 左半为“设置成员角色”入口, 右半为“提醒时段：”+输入框
-        row.addView(link, new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        LinearLayout rangeGroup = new LinearLayout(this);
-        rangeGroup.setOrientation(LinearLayout.HORIZONTAL);
-        rangeGroup.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
-        TextView rangeLabel = new TextView(this);
-        rangeLabel.setText("提醒时段：");
-        rangeLabel.setTextSize(13f);
-        rangeLabel.setTextColor(Color.BLACK);
-        rangeLabel.setSingleLine(true);
-        rangeGroup.addView(rangeLabel);
+        // 提醒开关默认不勾选: 旧配置里缺少“显式设置”标记时, 遗留的 true 只是历史默认值, 统一归零
+        if (!group.beRemindEnabledSet) {
+            group.beRemindEnabled = false;
+        }
+        // 单选框: 打勾后本群的应贴提醒逻辑才生效
+        final CheckBox enableCheck = new CheckBox(this);
+        enableCheck.setChecked(group.beRemindEnabled);
+        enableCheck.setMinWidth(0);
+        enableCheck.setMinimumWidth(0);
+        enableCheck.setPadding(0, 0, 0, 0);
+        row.addView(enableCheck, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(32)));
 
         final EditText rangeInput = new EditText(this);
         styleRoundedInput(rangeInput);
@@ -2059,9 +2139,15 @@ public class DdSettingsActivity extends BaseActivity {
         rangeInput.setText(beRemindRangeOf(group));
         LinearLayout.LayoutParams rangeLp = new LinearLayout.LayoutParams(
                 0, dp(34), 1f);
-        rangeGroup.addView(rangeInput, rangeLp);
-        row.addView(rangeGroup, new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        rangeLp.setMargins(dp(2), 0, dp(2), 0);
+        row.addView(rangeInput, rangeLp);
+        applyBeRemindEnabled(rangeInput, group.beRemindEnabled);
+        enableCheck.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            group.beRemindEnabledSet = true;
+            group.beRemindEnabled = isChecked;
+            applyBeRemindEnabled(rangeInput, isChecked);
+            saveQuietly();
+        });
         rangeInput.addTextChangedListener(new TextWatcher() {
             @Override
             public void beforeTextChanged(CharSequence s, int start, int count, int after) {
@@ -2087,12 +2173,6 @@ public class DdSettingsActivity extends BaseActivity {
             }
             saveQuietly();
         });
-        block.addView(row);
-
-        LinearLayout controlRow = new LinearLayout(this);
-        controlRow.setOrientation(LinearLayout.HORIZONTAL);
-        controlRow.setGravity(Gravity.CENTER_VERTICAL);
-        controlRow.setPadding(0, dp(4), 0, 0);
 
         final String[] modeValues = {"none", "simple", "detail"};
         List<String> modeLabels = Arrays.asList("不提醒", "简单提醒", "明细提醒");
@@ -2102,7 +2182,7 @@ public class DdSettingsActivity extends BaseActivity {
             @Override
             public View getView(int position, View convertView, ViewGroup parent) {
                 TextView view = (TextView) super.getView(position, convertView, parent);
-                view.setTextSize(12f);
+                view.setTextSize(13f);
                 view.setSingleLine(true);
                 // 选中项与下拉列表都靠左
                 view.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
@@ -2118,22 +2198,15 @@ public class DdSettingsActivity extends BaseActivity {
         };
         modeAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         modeSpinner.setAdapter(modeAdapter);
-        // 选中项靠左显示, 与下拉列表一致
+        // 选中项靠左显示, 与下拉列表一致; 收窄内边距, 让文字用满加宽后的控件
         modeSpinner.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        modeSpinner.setPadding(dp(4), 0, 0, 0);
         modeSpinner.setSelection(beRemindModeIndex(modeValues, group.beRemindMode), false);
-        // 三个控件同宽: “明细提醒”完整显示再多一个字, 另留出下拉箭头与内边距
-        TextView measureView = new TextView(this);
-        measureView.setTextSize(12f);
-        int textWidth = (int) Math.ceil(measureView.getPaint().measureText("明细提醒"));
-        int perChar = (int) Math.ceil(measureView.getPaint().measureText("明"));
-        final int controlWidth = textWidth + perChar + dp(24);
-        // 提醒方式在统一宽度基础上再加三分之一, 两个按钮保持原宽度
-        final int modeWidth = controlWidth + controlWidth / 3;
-        controlRow.setGravity(Gravity.CENTER_HORIZONTAL | Gravity.CENTER_VERTICAL);
+        // 提醒方式固定宽度: “明细提醒”完整显示并留出下拉箭头
         LinearLayout.LayoutParams modeLp = new LinearLayout.LayoutParams(
-                modeWidth, dp(40));
-        modeLp.setMargins(0, 0, dp(6), 0);
-        controlRow.addView(modeSpinner, modeLp);
+                dp(118), dp(40));
+        modeLp.setMargins(0, 0, dp(2), 0);
+        row.addView(modeSpinner, modeLp);
         modeSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override
             public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
@@ -2152,14 +2225,18 @@ public class DdSettingsActivity extends BaseActivity {
             }
         });
 
+        // 两个操作按钮文字按两行显示, 宽度压缩, 把空间让给时间输入框与提醒方式
         Button nowBtn = new Button(this);
-        nowBtn.setText("立即提醒");
+        nowBtn.setText("立即\n提醒");
         styleAsLinkButton(nowBtn);
         nowBtn.setTextSize(12f);
+        nowBtn.setSingleLine(false);
+        nowBtn.setIncludeFontPadding(false);
+        nowBtn.setPadding(dp(2), dp(2), dp(2), dp(2));
         LinearLayout.LayoutParams nowLp = new LinearLayout.LayoutParams(
-                controlWidth, dp(32));
-        nowLp.setMargins(0, 0, dp(6), 0);
-        controlRow.addView(nowBtn, nowLp);
+                dp(42), dp(40));
+        nowLp.setMargins(0, 0, dp(2), 0);
+        row.addView(nowBtn, nowLp);
         nowBtn.setOnClickListener(v -> {
             group.beRemindRange = beRemindRangeOf(group);
             saveQuietly();
@@ -2168,11 +2245,14 @@ public class DdSettingsActivity extends BaseActivity {
         });
 
         Button logBtn = new Button(this);
-        logBtn.setText("输出日志");
+        logBtn.setText("输出\n日志");
         styleAsLinkButton(logBtn);
         logBtn.setTextSize(12f);
-        controlRow.addView(logBtn, new LinearLayout.LayoutParams(
-                controlWidth, dp(32)));
+        logBtn.setSingleLine(false);
+        logBtn.setIncludeFontPadding(false);
+        logBtn.setPadding(dp(2), dp(2), dp(2), dp(2));
+        row.addView(logBtn, new LinearLayout.LayoutParams(
+                dp(42), dp(40)));
         logBtn.setOnClickListener(v -> {
             String text = buildBeRemindDetail(group);
             if (text.isEmpty()) {
@@ -2183,8 +2263,13 @@ public class DdSettingsActivity extends BaseActivity {
             ToastUtil.show(this, "已输出提醒内容到 water 日志");
         });
 
-        block.addView(controlRow);
-        return block;
+        return row;
+    }
+
+    /** 应贴提醒单选框未勾选时, 时间输入框置灰且不可编辑 */
+    private void applyBeRemindEnabled(EditText input, boolean enabled) {
+        input.setEnabled(enabled);
+        input.setTextColor(enabled ? Color.BLACK : 0xFF9E9E9E);
     }
 
     /** 应贴提醒时间范围, 空时回退默认 18:00-23:00 */
@@ -2257,27 +2342,70 @@ public class DdSettingsActivity extends BaseActivity {
         return detail.toString();
     }
 
-    /** 设置成员角色: 输入或选择角色组, 保存/清除下方两个目标能量。 */
-    private void showBeRoleDialog(DdConfig.Group group) {
-        LinearLayout content = new LinearLayout(this);
-        content.setOrientation(LinearLayout.VERTICAL);
-        content.setPadding(dp(12), dp(8), dp(12), dp(8));
+    /**
+     * 应贴页角色设置面板(所有群共用): 左侧两行标签框 + 角色组输入 + 保存 + 清除 +
+     * TA应贴别人总数 + 别人应贴TA总数, 控件放在一个圆角长框内。
+     */
+    private View createBeRolePanel() {
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.HORIZONTAL);
+        panel.setGravity(Gravity.CENTER_VERTICAL);
+        panel.setBackgroundResource(R.drawable.bg_user_guide_search);
+        panel.setPadding(dp(8), dp(8), dp(8), dp(8));
+
+        // 左侧标签框: 占整行四分之一宽, 文字按换行显示; 灰底灰字作为说明样式, 避免与保存/清除按钮混淆
+        TextView label = new TextView(this);
+        label.setText("定义群成员\n角色组");
+        label.setTextSize(12f);
+        label.setSingleLine(false);
+        label.setGravity(Gravity.CENTER);
+        label.setTextColor(0xFF616161);
+        label.setBackgroundResource(R.drawable.bg_dd_role_label);
+        label.setPadding(dp(4), dp(4), dp(4), dp(4));
+        LinearLayout.LayoutParams labelLp = new LinearLayout.LayoutParams(0, dp(64), 1f);
+        labelLp.setMargins(0, 0, dp(6), 0);
+        panel.addView(label, labelLp);
+
+        // 右侧输入区: 三个输入框压缩后放到剩下的四分之三宽
+        LinearLayout fields = new LinearLayout(this);
+        fields.setOrientation(LinearLayout.VERTICAL);
+        panel.addView(fields, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 3f));
 
         LinearLayout nameRow = new LinearLayout(this);
         nameRow.setOrientation(LinearLayout.HORIZONTAL);
         nameRow.setGravity(Gravity.CENTER_VERTICAL);
-        final AutoCompleteTextView roleInput = new AutoCompleteTextView(this);
+        final AutoCompleteTextView roleInput = new AutoCompleteTextView(this) {
+            @Override
+            protected void onFocusChanged(boolean focused, int direction,
+                                          android.graphics.Rect previouslyFocusedRect) {
+                super.onFocusChanged(focused, direction, previouslyFocusedRect);
+                // AutoCompleteTextView 获得焦点会自动筛选并展开下拉;
+                // 系统自动聚焦(进入选项卡)时立即收起, 只有用户点进来才保留
+                if (focused && !userTouchedAfterTabSwitch) {
+                    dismissDropDown();
+                }
+            }
+
+            @Override
+            public void onFilterComplete(int count) {
+                // 自动筛选结果到达后父类会展开下拉, 系统自动聚焦时直接跳过
+                if (!userTouchedAfterTabSwitch) {
+                    return;
+                }
+                super.onFilterComplete(count);
+            }
+        };
         roleInput.setSingleLine(true);
         roleInput.setTextSize(13f);
-        roleInput.setHint("输入或选择用户角色组");
-        roleInput.setHintTextColor(0xFF9E9E9E);
+        setSmallHint(roleInput, "输入或选择角色组", 0.8f);
         roleInput.setThreshold(0);
         roleInput.setInputType(InputType.TYPE_CLASS_TEXT);
         styleRoundedInput(roleInput);
         final ArrayAdapter<String> roleAdapter = new ArrayAdapter<>(this,
                 android.R.layout.simple_dropdown_item_1line, new ArrayList<String>());
         roleInput.setAdapter(roleAdapter);
-        refreshRoleOptions(roleAdapter, group);
+        refreshRoleOptions(roleAdapter);
         roleInput.setOnClickListener(v -> {
             roleInput.requestFocus();
             roleInput.showDropDown();
@@ -2285,7 +2413,9 @@ public class DdSettingsActivity extends BaseActivity {
             roleInput.postDelayed(roleInput::showDropDown, 150);
         });
         roleInput.setOnFocusChangeListener((v, hasFocus) -> {
-            if (hasFocus) {
+            // 只有用户自己点进来的聚焦才自动展开下拉; 切页/系统自动聚焦时不弹下拉,
+            // 否则下拉浮层关闭后会把焦点又还给输入框
+            if (hasFocus && userTouchedAfterTabSwitch) {
                 roleInput.postDelayed(roleInput::showDropDown, 150);
             }
         });
@@ -2305,7 +2435,7 @@ public class DdSettingsActivity extends BaseActivity {
         nameRow.addView(saveBtn, saveLp);
         nameRow.addView(clearBtn, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, dp(32)));
-        content.addView(nameRow);
+        fields.addView(nameRow);
 
         LinearLayout valueRow = new LinearLayout(this);
         valueRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -2314,31 +2444,23 @@ public class DdSettingsActivity extends BaseActivity {
         styleRoundedInput(selfInput);
         selfInput.setTextSize(13f);
         selfInput.setInputType(InputType.TYPE_CLASS_NUMBER);
-        selfInput.setHint("TA应贴别人总数");
+        setSmallHint(selfInput, "TA应贴别人总数", 0.85f);
         final EditText otherInput = new EditText(this);
         styleRoundedInput(otherInput);
         otherInput.setTextSize(13f);
         otherInput.setInputType(InputType.TYPE_CLASS_NUMBER);
-        otherInput.setHint("别人应贴TA总数");
+        setSmallHint(otherInput, "别人应贴TA总数", 0.85f);
         LinearLayout.LayoutParams selfLp = new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         selfLp.setMargins(0, 0, dp(6), 0);
         valueRow.addView(selfInput, selfLp);
         valueRow.addView(otherInput, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        content.addView(valueRow);
-
-        TextView hint = new TextView(this);
-        hint.setTextSize(12f);
-        hint.setTextColor(0xFF757575);
-        hint.setPadding(0, dp(8), 0, 0);
-        hint.setText("选择角色组会带出下方两个数; 输入角色名后点“保存”新增或更新(为空按0保存); "
-                + "“清除”删除该角色组。");
-        content.addView(hint);
+        fields.addView(valueRow);
 
         roleInput.setOnItemClickListener((parent, view, position, id) -> {
             String name = String.valueOf(parent.getItemAtPosition(position));
-            DdConfig.RoleGroup role = findRoleGroup(group, name);
+            DdConfig.RoleGroup role = findRoleGroup(name);
             if (role != null) {
                 selfInput.setText(String.valueOf(role.energy));
                 otherInput.setText(String.valueOf(role.beEmotionEnergy));
@@ -2352,11 +2474,11 @@ public class DdSettingsActivity extends BaseActivity {
             }
             int self = parseAllInput(selfInput);
             int other = parseAllInput(otherInput);
-            putRoleGroup(group, name, self, other);
+            putRoleGroup(name, self, other);
             saveQuietly(true);
             buildBeGroupList();
             refreshOpenBeMemberList();
-            refreshRoleOptions(roleAdapter, group);
+            refreshRoleOptions(roleAdapter);
             ToastUtil.show(this, "角色组 " + name + " 已保存: TA应贴别人总数 " + self
                     + "g / 别人应贴TA总数 " + other + "g");
         });
@@ -2366,7 +2488,7 @@ public class DdSettingsActivity extends BaseActivity {
                 ToastUtil.show(this, "请输入或选择用户角色组");
                 return;
             }
-            if (!removeRoleGroup(group, name)) {
+            if (!removeRoleGroup(name)) {
                 ToastUtil.show(this, "角色组 " + name + " 不存在");
                 return;
             }
@@ -2375,24 +2497,43 @@ public class DdSettingsActivity extends BaseActivity {
             saveQuietly(true);
             buildBeGroupList();
             refreshOpenBeMemberList();
-            refreshRoleOptions(roleAdapter, group);
+            refreshRoleOptions(roleAdapter);
             ToastUtil.show(this, "角色组 " + name + " 已清除");
         });
-
-        new AlertDialog.Builder(this)
-                .setTitle(group.name + " 设置成员角色")
-                .setView(content)
-                .setPositiveButton(R.string.close, null)
-                .show();
+        return panel;
     }
 
-    /** 角色组名列表(去重, 保持配置顺序) */
-    private List<String> roleNames(DdConfig.Group group) {
+    /**
+     * 内置默认角色组: 首次使用时补入 50贴手/50收贴/2小号贴手/大号收贴四组,
+     * 之后不再补; 用户可用“清除”删除。
+     */
+    private void seedDefaultRoleGroups() {
+        if (config == null || DdConfigV2.INSTANCE.isRoleGroupsSeeded()) {
+            return;
+        }
+        DdConfigV2.INSTANCE.setRoleGroupsSeeded(true);
+        putRoleGroupIfAbsent("50贴手组", 9900, 0);
+        putRoleGroupIfAbsent("50收贴组", 0, 9900);
+        putRoleGroupIfAbsent("2小号贴手组", 396, 0);
+        putRoleGroupIfAbsent("大号收贴组", 0, 396);
+    }
+
+    /** 角色组不存在时才补入, 已有同名组保留用户自己的数值 */
+    private void putRoleGroupIfAbsent(String name, int energy, int beEmotionEnergy) {
+        if (findRoleGroup(name) != null) {
+            return;
+        }
+        config.roleGroups.add(new DdConfig.RoleGroup(name, Math.max(0, energy),
+                Math.max(0, beEmotionEnergy)));
+    }
+
+    /** 角色组名列表(所有群共用, 去重且保持配置顺序) */
+    private List<String> roleNames() {
         List<String> names = new ArrayList<>();
-        if (group == null || group.roleGroups == null) {
+        if (config == null || config.roleGroups == null) {
             return names;
         }
-        for (DdConfig.RoleGroup role : group.roleGroups) {
+        for (DdConfig.RoleGroup role : config.roleGroups) {
             if (role != null && role.name != null && !role.name.isEmpty()
                     && !names.contains(role.name)) {
                 names.add(role.name);
@@ -2402,20 +2543,20 @@ public class DdSettingsActivity extends BaseActivity {
     }
 
     /** 刷新角色组下拉选项 */
-    private void refreshRoleOptions(ArrayAdapter<String> adapter, DdConfig.Group group) {
+    private void refreshRoleOptions(ArrayAdapter<String> adapter) {
         if (adapter == null) {
             return;
         }
         adapter.clear();
-        adapter.addAll(roleNames(group));
+        adapter.addAll(roleNames());
         adapter.notifyDataSetChanged();
     }
 
-    private DdConfig.RoleGroup findRoleGroup(DdConfig.Group group, String name) {
-        if (group == null || group.roleGroups == null || name == null) {
+    private DdConfig.RoleGroup findRoleGroup(String name) {
+        if (config == null || config.roleGroups == null || name == null) {
             return null;
         }
-        for (DdConfig.RoleGroup role : group.roleGroups) {
+        for (DdConfig.RoleGroup role : config.roleGroups) {
             if (role != null && name.equals(role.name)) {
                 return role;
             }
@@ -2423,14 +2564,11 @@ public class DdSettingsActivity extends BaseActivity {
         return null;
     }
 
-    /** 新增或更新角色组 */
-    private void putRoleGroup(DdConfig.Group group, String name, int energy, int beEmotionEnergy) {
-        if (group.roleGroups == null) {
-            group.roleGroups = new ArrayList<>();
-        }
-        DdConfig.RoleGroup role = findRoleGroup(group, name);
+    /** 新增或更新角色组(全局共用) */
+    private void putRoleGroup(String name, int energy, int beEmotionEnergy) {
+        DdConfig.RoleGroup role = findRoleGroup(name);
         if (role == null) {
-            group.roleGroups.add(new DdConfig.RoleGroup(name, Math.max(0, energy),
+            config.roleGroups.add(new DdConfig.RoleGroup(name, Math.max(0, energy),
                     Math.max(0, beEmotionEnergy)));
             return;
         }
@@ -2439,17 +2577,20 @@ public class DdSettingsActivity extends BaseActivity {
         role.beEmotionEnergy = Math.max(0, beEmotionEnergy);
     }
 
-    /** 删除角色组, 并清空成员上已失效的角色标记 */
-    private boolean removeRoleGroup(DdConfig.Group group, String name) {
-        if (group.roleGroups == null || name == null) {
+    /** 删除角色组, 并清空各群成员上已失效的角色标记 */
+    private boolean removeRoleGroup(String name) {
+        if (config == null || config.roleGroups == null || name == null) {
             return false;
         }
-        DdConfig.RoleGroup role = findRoleGroup(group, name);
+        DdConfig.RoleGroup role = findRoleGroup(name);
         if (role == null) {
             return false;
         }
-        group.roleGroups.remove(role);
-        if (group.memberRoles != null) {
+        config.roleGroups.remove(role);
+        for (DdConfig.Group group : config.groups) {
+            if (group == null || group.memberRoles == null) {
+                continue;
+            }
             java.util.Iterator<Map.Entry<Long, String>> iterator =
                     group.memberRoles.entrySet().iterator();
             while (iterator.hasNext()) {
@@ -2476,16 +2617,17 @@ public class DdSettingsActivity extends BaseActivity {
      * 当前角色数值一致则保留, 否则找其他数值一致的组, 都不匹配返回空(未设置)。
      */
     private String matchRoleByValues(DdConfig.Group group, long uid, int give, int receive) {
-        if (group == null || group.roleGroups == null || (give <= 0 && receive <= 0)) {
+        if (group == null || config == null || config.roleGroups == null
+                || (give <= 0 && receive <= 0)) {
             return "";
         }
         String current = memberRoleOf(group, uid);
-        DdConfig.RoleGroup currentRole = findRoleGroup(group, current);
+        DdConfig.RoleGroup currentRole = findRoleGroup(current);
         if (currentRole != null && Math.max(0, currentRole.energy) == give
                 && Math.max(0, currentRole.beEmotionEnergy) == receive) {
             return current;
         }
-        for (DdConfig.RoleGroup role : group.roleGroups) {
+        for (DdConfig.RoleGroup role : config.roleGroups) {
             if (role == null || role.name == null || role.name.isEmpty()) {
                 continue;
             }
@@ -2506,7 +2648,7 @@ public class DdSettingsActivity extends BaseActivity {
             group.memberRoles.remove(uid);
             return true;
         }
-        DdConfig.RoleGroup role = findRoleGroup(group, roleName);
+        DdConfig.RoleGroup role = findRoleGroup(roleName);
         if (role == null) {
             return false;
         }
@@ -2524,7 +2666,8 @@ public class DdSettingsActivity extends BaseActivity {
         final String key = group.cid + "|" + mode;
         final List<DiffRow> rows = buildBeDiffRows(group, mode);
         TextView link = new TextView(this);
-        link.setText((give ? "查询贴送差异明细" : "查询贴收差异明细") + "（" + rows.size() + "）");
+        link.setText((give ? "根据应贴数查询贴送差异明细" : "根据应贴数查询贴收差异明细")
+                + "（" + rows.size() + "）");
         link.setTextSize(13f);
         link.setTextColor(0xFF1565C0);
         link.setPadding(dp(58), dp(8), dp(12), dp(8));
@@ -3356,17 +3499,38 @@ public class DdSettingsActivity extends BaseActivity {
         listView.setFastScrollEnabled(true);
         // 行内勾选框/角色下拉不抢焦点, 保证点击行仍能打开成员设置
         listView.setItemsCanFocus(false);
-        final AutoCompleteTextView beRoleInput = new AutoCompleteTextView(this);
+        final AutoCompleteTextView beRoleInput = new AutoCompleteTextView(this) {
+            @Override
+            protected void onFocusChanged(boolean focused, int direction,
+                                          android.graphics.Rect previouslyFocusedRect) {
+                super.onFocusChanged(focused, direction, previouslyFocusedRect);
+                // 系统自动聚焦时不展开下拉, 只有用户点进来才保留
+                if (focused && !userTouchedAfterTabSwitch) {
+                    dismissDropDown();
+                }
+            }
+
+            @Override
+            public void onFilterComplete(int count) {
+                // 自动筛选结果到达后父类会展开下拉, 系统自动聚焦时直接跳过
+                if (!userTouchedAfterTabSwitch) {
+                    return;
+                }
+                super.onFilterComplete(count);
+            }
+        };
         beRoleInput.setSingleLine(true);
         beRoleInput.setTextSize(13f);
-        beRoleInput.setHint("选择角色组");
+        // 灰色提示字号调小, 保证在压缩后的输入框里完整显示
+        setSmallHint(beRoleInput, "选择角色组", 0.75f);
         beRoleInput.setHintTextColor(0xFF9E9E9E);
         beRoleInput.setThreshold(0);
         styleRoundedInput(beRoleInput);
+        beRoleInput.setPadding(dp(8), dp(4), dp(6), dp(4));
         final ArrayAdapter<String> beRoleAdapter = new ArrayAdapter<>(this,
                 android.R.layout.simple_dropdown_item_1line, new ArrayList<String>());
         beRoleInput.setAdapter(beRoleAdapter);
-        refreshRoleOptions(beRoleAdapter, group);
+        refreshRoleOptions(beRoleAdapter);
         beRoleInput.setOnClickListener(v -> {
             beRoleInput.requestFocus();
             beRoleInput.showDropDown();
@@ -3374,7 +3538,8 @@ public class DdSettingsActivity extends BaseActivity {
             beRoleInput.postDelayed(beRoleInput::showDropDown, 150);
         });
         beRoleInput.setOnFocusChangeListener((v, hasFocus) -> {
-            if (hasFocus) {
+            // 仅用户主动点击后的聚焦才展开下拉, 避免系统自动聚焦时弹出下拉抢焦点
+            if (hasFocus && userTouchedAfterTabSwitch) {
                 beRoleInput.postDelayed(beRoleInput::showDropDown, 150);
             }
         });
@@ -3397,9 +3562,9 @@ public class DdSettingsActivity extends BaseActivity {
                 ToastUtil.show(this, "请先选择用户角色组");
                 return;
             }
-            DdConfig.RoleGroup role = findRoleGroup(group, roleName);
+            DdConfig.RoleGroup role = findRoleGroup(roleName);
             if (role == null) {
-                ToastUtil.show(this, "角色组不存在, 请先在应贴页“设置成员角色”中添加");
+                ToastUtil.show(this, "角色组不存在, 请先在应贴页角色设置中添加");
                 return;
             }
             final List<MemberItem> checked = adapter.checkedItems();
@@ -3452,7 +3617,7 @@ public class DdSettingsActivity extends BaseActivity {
         content.addView(header, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         content.addView(listView, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, listMaxHeight()));
+                ViewGroup.LayoutParams.MATCH_PARENT, memberListHeight()));
         // 昵称模糊筛选行, 位于对话框“关闭”按钮上方
         content.addView(buildFilterRow(adapter, listView), new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -3548,6 +3713,21 @@ public class DdSettingsActivity extends BaseActivity {
         input.setHintTextColor(0xFF9E9E9E);
     }
 
+    /** 灰色提示文字: 字号按比例缩小, 避免输入框压缩后提示内容被截断 */
+    private void setSmallHint(TextView input, String text, float scale) {
+        if (input == null) {
+            return;
+        }
+        if (text == null) {
+            input.setHint(null);
+            return;
+        }
+        SpannableString hint = new SpannableString(text);
+        hint.setSpan(new RelativeSizeSpan(scale), 0, hint.length(),
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        input.setHint(hint);
+    }
+
     /** 构建“筛选按钮 + 群名模糊输入框”行, 放在选项卡文字描述下方、群列表上方。 */
     private View buildGroupFilterRow(String initial, GroupFilterSetter setter, Runnable rebuild) {
         return buildGroupFilterRow(initial, setter, rebuild, null);
@@ -3602,6 +3782,8 @@ public class DdSettingsActivity extends BaseActivity {
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(dp(8), dp(6), dp(8), dp(6));
+        // 不透明底色, 避免列表内容透到搜索行区域
+        row.setBackgroundColor(Color.WHITE);
         LinearLayout bar = buildFilterBar();
         EditText input = buildFilterInput("", "搜索");
         input.addTextChangedListener(new android.text.TextWatcher() {
@@ -4279,20 +4461,23 @@ public class DdSettingsActivity extends BaseActivity {
                 row.addView(top);
                 LinearLayout roleRow = new LinearLayout(DdSettingsActivity.this);
                 roleRow.setOrientation(LinearLayout.HORIZONTAL);
-                roleRow.setGravity(Gravity.CENTER_HORIZONTAL);
+                roleRow.setGravity(Gravity.CENTER_VERTICAL);
                 LinearLayout.LayoutParams roleRowLp = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT);
+                        ViewGroup.LayoutParams.MATCH_PARENT, dp(32));
                 roleRowLp.topMargin = dp(4);
                 roleRow.setLayoutParams(roleRowLp);
                 TextView roleLabel = new TextView(DdSettingsActivity.this);
                 roleLabel.setText("当前成员角色：");
                 roleLabel.setTextSize(13f);
                 roleLabel.setSingleLine(true);
-                roleRow.addView(roleLabel);
+                roleLabel.setIncludeFontPadding(false);
+                roleLabel.setGravity(Gravity.CENTER_VERTICAL);
+                roleRow.addView(roleLabel, new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, dp(32)));
                 roleSpinner = new Spinner(DdSettingsActivity.this);
+                // 下拉框占满剩余宽度, 保证“当前成员角色”和下拉框始终在同一行
                 LinearLayout.LayoutParams roleSpinnerLp = new LinearLayout.LayoutParams(
-                        dp(140), dp(36));
+                        0, dp(32), 1f);
                 roleSpinnerLp.setMarginStart(dp(4));
                 roleSpinner.setLayoutParams(roleSpinnerLp);
                 roleSpinner.setFocusable(false);
@@ -4330,7 +4515,7 @@ public class DdSettingsActivity extends BaseActivity {
             });
             final List<String> options = new ArrayList<>();
             options.add("未设置");
-            options.addAll(roleNames(group));
+            options.addAll(roleNames());
             // 成员已记录但角色组已被删除时仍显示原名, 避免绑定滚动时误清角色
             if (item.role != null && !item.role.isEmpty() && !options.contains(item.role)) {
                 options.add(item.role);
@@ -4355,7 +4540,7 @@ public class DdSettingsActivity extends BaseActivity {
                         return;
                     }
                     boundItem.role = roleName;
-                    DdConfig.RoleGroup role = findRoleGroup(group, roleName);
+                    DdConfig.RoleGroup role = findRoleGroup(roleName);
                     if (role != null) {
                         boundItem.energy = Math.max(0, role.energy);
                         boundItem.beEmotionTarget = Math.max(0, role.beEmotionEnergy);
@@ -4415,6 +4600,25 @@ public class DdSettingsActivity extends BaseActivity {
         }
         if (h > max) {
             h = max;
+        }
+        return h;
+    }
+
+    /**
+     * 应贴成员对话框的列表高度: 先预留标题、头部操作行、搜索行和“关闭”按钮,
+     * 保证列表只显示到搜索行上方, 不会把内容挤到搜索行与关闭按钮之间。
+     */
+    private int memberListHeight() {
+        int screenH = getResources().getDisplayMetrics().heightPixels;
+        int reserved = dp(56) + dp(52) + dp(56) + dp(56) + dp(16);
+        int h = screenH - reserved;
+        int min = dp(150);
+        int max = listMaxHeight();
+        if (h > max) {
+            h = max;
+        }
+        if (h < min) {
+            h = min;
         }
         return h;
     }
@@ -4731,6 +4935,13 @@ public class DdSettingsActivity extends BaseActivity {
         if (live.isEmpty()) {
             return;
         }
+        // 群缓存是全进程共用的(不区分账号), 切号后可能残留上一个账号的群列表。
+        // 配置里已配的群一个都不在缓存里时, 说明缓存不是当前账号的, 此时清理会把整份群配置删光,
+        // 先跳过, 等钉钉进程回写当前账号群列表后再清理。
+        if (hasConfiguredGroups() && !hasAnyLiveGroup(live)) {
+            Log.i("DdSettingsActivity", "群缓存与配置群无交集, 跳过已退群清理, 避免误删配置");
+            return;
+        }
         for (int i = config.groups.size() - 1; i >= 0; i--) {
             DdConfig.Group group = config.groups.get(i);
             if (group == null || group.cid == null || group.cid.isEmpty()
@@ -4787,6 +4998,45 @@ public class DdSettingsActivity extends BaseActivity {
                 remindWaterGroupField.remove(cid);
             }
         }
+    }
+
+    /** 配置里是否存在任何群相关数据(群参数/浇水量/浇水提醒群)。 */
+    private boolean hasConfiguredGroups() {
+        return !config.groups.isEmpty()
+                || !config.cooperateWaterList.isEmpty()
+                || !config.cooperateWaterTotalLimitList.isEmpty()
+                || !config.specialWaterList.isEmpty()
+                || !config.remindWaterGroups.isEmpty();
+    }
+
+    /** 配置里的群是否有任意一个出现在群缓存里, 用于判断群缓存是否属于当前账号。 */
+    private boolean hasAnyLiveGroup(Map<String, String> live) {
+        for (DdConfig.Group group : config.groups) {
+            if (group != null && group.cid != null && live.containsKey(group.cid)) {
+                return true;
+            }
+        }
+        for (String cid : config.cooperateWaterList.keySet()) {
+            if (cid != null && live.containsKey(cid)) {
+                return true;
+            }
+        }
+        for (String cid : config.cooperateWaterTotalLimitList.keySet()) {
+            if (cid != null && live.containsKey(cid)) {
+                return true;
+            }
+        }
+        for (String cid : config.specialWaterList.keySet()) {
+            if (cid != null && live.containsKey(cid)) {
+                return true;
+            }
+        }
+        for (String cid : config.remindWaterGroups) {
+            if (cid != null && live.containsKey(cid)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private View buildBasicTab() {
@@ -5339,6 +5589,7 @@ public class DdSettingsActivity extends BaseActivity {
         }
         // 群与水量列表在设置页直接修改, 保存前同步回配置对象
         DdConfigV2.INSTANCE.setGroups(new ArrayList<>(config.groups));
+        DdConfigV2.INSTANCE.setRoleGroups(new ArrayList<>(config.roleGroups));
         DdConfigV2.INSTANCE.setCooperateWaterList(new LinkedHashMap<>(config.cooperateWaterList));
         DdConfigV2.INSTANCE.setCooperateWaterTotalLimitList(
                 new LinkedHashMap<>(config.cooperateWaterTotalLimitList));
@@ -6236,6 +6487,7 @@ public class DdSettingsActivity extends BaseActivity {
     protected void onDestroy() {
         stopLogRefresh();
         uiHandler.removeCallbacksAndMessages(null);
+        removeLayoutFocusReset();
         if (membersUpdatedReceiver != null) {
             try {
                 unregisterReceiver(membersUpdatedReceiver);

@@ -222,7 +222,7 @@ public final class FriendCleanup {
             }
 
             if (candidates.isEmpty()) {
-                Log.record("好友清理✅没有满足删除条件的好友");
+                Log.other("好友清理✅没有满足删除条件的好友");
                 if (dryRun) {
                     savePending(state, candidates);
                 }
@@ -270,12 +270,12 @@ public final class FriendCleanup {
                     continue;
                 }
                 if (remainingFriends - success <= keepMin) {
-                    Log.record("好友清理⏹已达到至少保留" + keepMin + "人的下限，停止删除");
+                    Log.other("好友清理⏹已达到至少保留" + keepMin + "人的下限，停止删除");
                     break;
                 }
                 if (maxPerDay > 0 && deletedToday + attempted >= maxPerDay) {
                     weekScanCompleted = false;
-                    Log.record("好友清理⏹已达到每日删除上限" + maxPerDay + "人，剩余候选下次继续");
+                    Log.other("好友清理⏹已达到每日删除上限" + maxPerDay + "人，剩余候选下次继续");
                     break;
                 }
                 attempted++;
@@ -293,17 +293,17 @@ public final class FriendCleanup {
             saveFailedToday(state, today, failedToday);
 
             if (dryRun) {
-                Log.record("好友清理🧹预演结束：候选" + candidates.size() + "人，未执行删除");
+                Log.other("好友清理🧹预演结束：候选" + candidates.size() + "人，未执行删除");
             }
             else {
                 deletedToday += success;
                 state.put(STATE_DELETED_DATE, today);
                 state.put(STATE_DELETED_COUNT, deletedToday);
-                Log.record("好友清理🧹本轮结束：尝试" + attempted + "，成功" + success
+                Log.other("好友清理🧹本轮结束：尝试" + attempted + "，成功" + success
                         + "，失败" + failed + "，今日累计" + deletedToday);
             }
             if (failed > 0) {
-                Log.record("好友清理🚫本轮有" + failed + "人删除失败，今天不再尝试（次数/间隔可在好友设置里调）");
+                Log.other("好友清理🚫本轮有" + failed + "人删除失败，今天不再尝试（次数/间隔可在好友设置里调）");
             }
             markScanned(state, selfId, today, weekKey, dailyCompleted,
                     weekDue && weekScanCompleted, dryRun);

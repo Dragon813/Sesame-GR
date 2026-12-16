@@ -211,6 +211,30 @@ public final class DdEmotionJournal {
      */
     public static void reconcileEmotionDetails(String cid, List<?> messages,
                                                DdHostAdapter adapter, DdLwpClient client) {
+        reconcileEmotionDetails(cid, messages, adapter, client, MAX_RECONCILE_PER_SCAN);
+    }
+
+    /**
+     * 查漏版重载: maxRequests 控制本次最多发几个请求, 0 表示关闭查漏。
+     */
+    public static void reconcileEmotionDetails(String cid, List<?> messages,
+                                               DdHostAdapter adapter, DdLwpClient client,
+                                               int maxRequests) {
+        reconcileEmotionDetails(cid, messages, adapter, client, maxRequests,
+                RECONCILE_REQUEST_GAP_MS);
+    }
+
+    /**
+     * 查漏完整重载: maxRequests 为请求上限(0关闭), requestGapMs 为连续请求间隔毫秒。
+     */
+    public static void reconcileEmotionDetails(String cid, List<?> messages,
+                                               DdHostAdapter adapter, DdLwpClient client,
+                                               int maxRequests, long requestGapMs) {
+        if (maxRequests <= 0) {
+            return;
+        }
+        long requestGap = Math.max(0L, requestGapMs);
+        int requestLimit = Math.min(maxRequests, MAX_RECONCILE_PER_SCAN);
         if (cid == null || cid.isEmpty() || messages == null || messages.isEmpty()
                 || adapter == null || client == null) {
             return;
@@ -240,7 +264,7 @@ public final class DdEmotionJournal {
         Map<Long, String> cachedNames = DdGroupCache.loadMembers(cid);
         Set<Long> needNames = new LinkedHashSet<>();
         for (Object message : ordered) {
-            if (requested >= MAX_RECONCILE_PER_SCAN) {
+            if (requested >= requestLimit) {
                 break;
             }
             try {
@@ -311,13 +335,13 @@ public final class DdEmotionJournal {
                 // 样本档位都已核实时, 按间隔用统计刷新一次, 发现样本里没带上的新贴手/手动贴
                 Map<String, Integer> stats = null;
                 if (!pending.isEmpty()) {
-                    if (requested >= MAX_RECONCILE_PER_SCAN) {
+                    if (requested >= requestLimit) {
                         break;
                     }
                     requested++;
                     stats = client.queryEmotionStats(cid, messageId, topicId);
                 } else if (discovery < MAX_STATS_DISCOVERY_PER_SCAN
-                        && requested < MAX_RECONCILE_PER_SCAN && statsDue(key, now)) {
+                        && requested < requestLimit && statsDue(key, now)) {
                     requested++;
                     discovery++;
                     stats = client.queryEmotionStats(cid, messageId, topicId);
@@ -350,7 +374,7 @@ public final class DdEmotionJournal {
                     continue;
                 }
                 for (JSONObject textEmotion : pending) {
-                    if (requested >= MAX_RECONCILE_PER_SCAN) {
+                    if (requested >= requestLimit) {
                         break;
                     }
                     String emotionId = textEmotion.optString("emotionId", "");
@@ -369,7 +393,9 @@ public final class DdEmotionJournal {
                         failed++;
                     }
                     // 连续请求之间留出间隔, 降低超时和触发风控的概率
-                    Thread.sleep(RECONCILE_REQUEST_GAP_MS);
+                    if (requestGap > 0L) {
+                        Thread.sleep(requestGap);
+                    }
                 }
             } catch (InterruptedException ignored) {
                 Thread.currentThread().interrupt();

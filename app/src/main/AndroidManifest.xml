@@ -85,7 +85,7 @@
         <activity
             android:name="io.github.Dragon813.sesame.ui.DdSettingsActivity"
             android:resizeableActivity="true"
-            android:windowSoftInputMode="stateHidden"
+            android:windowSoftInputMode="stateAlwaysHidden"
             tools:targetApi="n" />
 
         <activity

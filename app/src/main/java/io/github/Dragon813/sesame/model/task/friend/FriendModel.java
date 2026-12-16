@@ -526,7 +526,7 @@ public class FriendModel extends ModelTask {
                     Log.printStackTrace(TAG, t);
                 }
             }
-            Log.record("单向好友👋删除完成：成功" + successCount + "，失败" + failCount
+            Log.other("单向好友👋删除完成：成功" + successCount + "，失败" + failCount
                     + "，总计" + singleDeletedList.size());
             Status.setCountToday(MANAGE_DELETE_COUNT, todayCount + 1);
         }

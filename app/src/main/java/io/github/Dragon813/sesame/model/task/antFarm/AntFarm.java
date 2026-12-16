@@ -4308,11 +4308,14 @@ public class AntFarm extends ModelTask {
                 String title = task.optString("title", task.optString("bizKey", ""));
                 String taskId = task.optString("taskId", "");
                 String bizKey = task.optString("bizKey", taskId);
-                // TREAT（请家人吃一顿美食）与 FAMILY_TREAD_MALL（一起运动做公益）必须真实完成动作，
-                // 服务端已关闭 doFarmTask 免动作完成通道（3D26 不支持 rpc 调用），不再尝试提交
-                boolean needRealAction = "TREAT".equals(bizKey) || "FAMILY_TREAD_MALL".equals(bizKey);
+                // TREAT（请家人吃一顿美食）、FAMILY_TREAD_MALL（一起运动做公益）、
+                // HELP_FEED_PRIZE（帮喂家人小鸡）必须真实完成动作；服务端已关闭 doFarmTask
+                // 免动作通道（不支持 rpc 调用，不可重试），既不用备用接口补完成，也不在这里领奖
+                boolean needRealAction = "TREAT".equals(bizKey) || "FAMILY_TREAD_MALL".equals(bizKey)
+                        || "HELP_FEED_PRIZE".equals(bizKey);
                 try {
                     if ("TODO".equals(status) && !StringUtil.isEmpty(bizKey) && !needRealAction) {
+                        // 帮喂家人小鸡等任务只由真实动作推进，这里不做免动作提交
                         // 多档任务（如 TREAT 请客 3 次、FAMILY_TREAD_MALL 2 次）需要按 rightsTimesLimit 循环完成
                         int rightsTimes = task.optInt("rightsTimes");
                         int rightsTimesLimit = task.optInt("rightsTimesLimit");
@@ -4337,8 +4340,14 @@ public class AntFarm extends ModelTask {
                                         Log.farm("家庭任务🏠完成[" + title + "]" + TaskAlternative.rightsProgressText(rightsTimes, rightsTimesLimit, j));
                                         break;
                                     }
-                                    Log.record("家庭任务🏠完成失败[" + title + "] memo=" + jo.optString("memo"));
-                                    Log.error("家庭任务🏠完成失败[" + title + "] memo=" + jo.optString("memo"));
+                                    String memo = jo.optString("memo", jo.optString("desc", ""));
+                                    if (MessageUtil.isUnsupportedRpc(jo)
+                                            || memo.contains("不支持 rpc") || memo.contains("不支持rpc")) {
+                                        // 服务端明确不可重试：不用备用接口补完成，也不在这里领奖
+                                        Log.record("家庭任务🏠跳过[" + title + "][服务端不支持rpc完成]");
+                                        break;
+                                    }
+                                    Log.record("家庭任务🏠完成失败[" + title + "] memo=" + memo);
                                 } else {
                                     Log.record("家庭任务🏠完成超时[" + title + "] attempt=" + (attempt + 1));
                                 }
@@ -4358,7 +4367,8 @@ public class AntFarm extends ModelTask {
                         if (allOk && !StringUtil.isEmpty(taskId) && familyTaskAward(taskId, title, awardCount)) {
                             done++;
                         }
-                    } else if ("FINISHED".equals(status) && !StringUtil.isEmpty(taskId)) {
+                    } else if ("FINISHED".equals(status) && !StringUtil.isEmpty(taskId)
+                            && !"HELP_FEED_PRIZE".equals(bizKey)) {
                         if (familyTaskAward(taskId, title, task.optInt("awardCount", task.optInt("canReceiveAwardCount")))) {
                             done++;
                         }

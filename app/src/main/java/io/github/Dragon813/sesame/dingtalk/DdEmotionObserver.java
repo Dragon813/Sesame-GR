@@ -288,7 +288,7 @@ public final class DdEmotionObserver {
         if (cached != null) {
             return cached;
         }
-        List<?> messages = adapter.loadMessages(cid, 200);
+        List<?> messages = adapter.loadMessages(cid, 200, 2);
         noteMessages(cid, messages);
         Long value = senderOf(cid, msgId);
         return value == null ? 0L : value;

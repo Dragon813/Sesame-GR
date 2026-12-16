@@ -562,12 +562,12 @@ public final class FriendAddRunner {
             }
             int failedToday = state.optInt(STATE_FAILED, 0);
             if (failedToday >= failLimit) {
-                Log.record("自动加友⏹今日失败已达" + failedToday + "/" + failLimit + "次，今天不再添加好友");
+                Log.other("自动加友⏹今日失败已达" + failedToday + "/" + failLimit + "次，今天不再添加好友");
                 return;
             }
             int attempted = state.optInt(STATE_ATTEMPTED, 0);
             if (attempted >= dailyLimit) {
-                Log.record("自动加友⏹今日尝试已达上限 " + attempted + "/" + dailyLimit + " 人");
+                Log.other("自动加友⏹今日尝试已达上限 " + attempted + "/" + dailyLimit + " 人");
                 return;
             }
 
@@ -679,7 +679,7 @@ public final class FriendAddRunner {
                     break;
                 }
                 if (attempted >= dailyLimit) {
-                    Log.record("自动加友⏹今日尝试已达上限 " + dailyLimit + " 人，明天继续");
+                    Log.other("自动加友⏹今日尝试已达上限 " + dailyLimit + " 人，明天继续");
                     break;
                 }
 
@@ -761,11 +761,11 @@ public final class FriendAddRunner {
             saveState(state);
 
             if (stoppedByFailLimit) {
-                Log.record("自动加友⏹今日失败达到" + failLimit + "次，停止添加；成功" + success
+                Log.other("自动加友⏹今日失败达到" + failLimit + "次，停止添加；成功" + success
                         + "，尝试" + attempted);
             }
             else {
-                Log.record("自动加友🧾本轮结束：成功" + success + "，尝试" + attempted
+                Log.other("自动加友🧾本轮结束：成功" + success + "，尝试" + attempted
                         + "，跳过 " + filteredThisRun + "，今日失败" + state.optInt(STATE_FAILED, 0));
             }
         }

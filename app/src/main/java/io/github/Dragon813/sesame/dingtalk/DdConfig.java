@@ -76,11 +76,35 @@ public class DdConfig {
     /** 日志保留当天及之前的天数 */
     public int logKeepDays = 2;
 
-    /** 群间最小间隔秒数 */
-    public int minIntervalSeconds = 5;
+    /** 有实际贴贴/浇水的群之间的固定间隔秒数 */
+    public int groupIntervalSeconds = 3;
 
-    /** 群间最大间隔秒数 */
-    public int maxIntervalSeconds = 15;
+    /** 贴贴每分钟发送上限, 0=不限(参照润森 20 条/分钟) */
+    public int emotionPerMinuteLimit = 20;
+
+    /** 贴贴两条之间的最小发送间隔毫秒, 0=不限(参照润森 100ms) */
+    public int emotionSendGapMs = 100;
+
+    /** 贴贴发送后回写确认超时毫秒, 0=发送即走不确认(参照润森) */
+    public int emotionConfirmTimeoutMs = 1200;
+
+    /** 单群服务端历史消息翻页上限, 0=不翻服务端历史 */
+    public int messageHistoryPages = 3;
+
+    /** 服务端历史消息单页等待超时毫秒 */
+    public int messageHistoryTimeoutMs = 3000;
+
+    /** 单群单次查漏请求上限, 0=关闭查漏 */
+    public int reconcileMaxPerScan = 20;
+
+    /** 查漏连续请求之间的间隔毫秒 */
+    public int reconcileRequestGapMs = 150;
+
+    /** 日榜/总榜刷新间隔分钟, 0=每轮都查 */
+    public int waterRankRefreshMinutes = 30;
+
+    /** 仅检测配置群(关闭=配置群优先, 其余在线群补在后面) */
+    public boolean onlyConfiguredGroups = false;
 
     /** 贴贴检测消息不限当天 */
     public boolean emotionAnyDay = false;
@@ -130,6 +154,9 @@ public class DdConfig {
 
     public final List<Group> groups = new ArrayList<>();
 
+    /** 应贴用户角色组(所有群共用的全局列表): 角色名 -> (TA应贴别人总数, 别人应贴TA总数) */
+    public final List<RoleGroup> roleGroups = new ArrayList<>();
+
     /** 盲贴默认正则: 匹配“我的第XX条消息” */
     public static final String DEFAULT_BLIND_REGEX = "我的第\\d+条消息";
 
@@ -161,11 +188,17 @@ public class DdConfig {
 
         public List<Target> targets = new ArrayList<>();
 
-        /** 应贴用户角色组: 角色名 -> (TA应贴别人总数, 别人应贴TA总数), 用于群内成员分组设置贴收/贴送 */
+        /** 应贴用户角色组(历史字段, 新配置统一存到全局 roleGroups, 这里仅用于读取旧配置) */
         public List<RoleGroup> roleGroups = new ArrayList<>();
 
         /** 成员所属应贴角色组: uid -> 角色名, 仅作分组标记, 不参与执行 */
         public Map<Long, String> memberRoles = new LinkedHashMap<>();
+
+        /** 应贴提醒 | 是否启用本群的应贴提醒(单选框, 不打勾时提醒逻辑与时间输入框均不生效); 新群默认不勾选 */
+        public boolean beRemindEnabled = false;
+
+        /** 应贴提醒 | 用户是否在设置页显式设置过本群提醒开关; 旧配置缺该字段视为未设置, 界面按未勾选处理 */
+        public boolean beRemindEnabledSet = false;
 
         /** 应贴提醒 | 提醒时间范围(HH:mm-HH:mm), 默认 18:00-23:00 */
         public String beRemindRange = "18:00-23:00";
