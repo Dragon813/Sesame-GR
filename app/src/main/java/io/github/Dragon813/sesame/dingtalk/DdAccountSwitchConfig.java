@@ -151,7 +151,23 @@ public final class DdAccountSwitchConfig {
     public static synchronized boolean setKeepAliveAlipayEnabled(boolean enabled) {
         Snapshot latest = readFresh();
         latest.setKeepAliveAlipayEnabled(enabled);
-        return saveSnapshot(latest);
+        boolean ok = saveSnapshot(latest);
+        // 两侧保活开关统一：钉钉侧开关变化时同步写入支付宝侧配置
+        try {
+            io.github.Dragon813.sesame.data.AccountSwitchConfig.syncKeepAliveRimetEnabled(enabled);
+        } catch (Throwable ignored) {
+        }
+        return ok;
+    }
+
+    /** 仅同步保活开关到配置文件（供支付宝侧开关联动，避免与 setKeepAliveAlipayEnabled 递归）。 */
+    public static synchronized boolean syncKeepAliveAlipayEnabled(boolean enabled) {
+        Snapshot latest = readFresh();
+        if (latest.isKeepAliveAlipayEnabled() == enabled) {
+            return true;
+        }
+        latest.setKeepAliveAlipayEnabled(enabled);
+        return write(latest);
     }
 
     public static synchronized boolean setKeepAliveIntervalMinutes(int minutes) {

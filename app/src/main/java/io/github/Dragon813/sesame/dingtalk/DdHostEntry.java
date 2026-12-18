@@ -241,6 +241,8 @@ public class DdHostEntry {
         }
         DdAvatarCache.init(hostClassLoader);
         DdAccountLimitHook.install(hostClassLoader);
+        // 保活第三道防线: 宿主内伪装前台状态, 类不存在的版本只跳过对应项
+        DdKeepAliveHook.install(hostClassLoader);
         DdAccountSwitchBridge.install(hostClassLoader, appContext, adapter);
         DdAccountSwitchController.configure(new DdAccountSwitchController.Host() {
             @Override
@@ -263,6 +265,8 @@ public class DdHostEntry {
         });
         registerReceiver();
         startKeepAlive();
+        // 版本适配自检: 一条记录汇总贴贴/发消息/LWP/保活的命中情况, 换版本时先看这条
+        DdSelfCheck.report(hostClassLoader, profile, lwpClient, versionName, versionCode);
         if (!profile.supported) {
             DdRuntime.log("启动", "钉钉版本=" + versionName + "(" + versionCode
                     + ") 低于支持下限 7.6.20, 已停用");

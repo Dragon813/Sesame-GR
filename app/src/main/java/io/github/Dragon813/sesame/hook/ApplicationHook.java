@@ -910,7 +910,7 @@ public class ApplicationHook implements IXposedHookLoadPackage, IXposedHookZygot
 
                 UserIdMap.initUser(userId);
                 Model.initAllModel();
-                // 释放 APK 内置使用说明到支付宝侧 sesame 根目录(与 log 平级), 已存在同编译日期文件时跳过
+                // 释放 APK 内置使用说明到支付宝侧 sesame 根目录(与 log 平级), 固定文件名 使用说明.md 并清理历史版本文件
                 try {
                     FileUtil.releaseUserGuide(FileUtil.openUserGuideAsset());
                 } catch (Throwable ignored) {

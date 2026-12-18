@@ -64,6 +64,8 @@ public final class KeepAliveHelper {
     private static final long HEARTBEAT_MIN_ALIVE_MILLIS = 12 * 60_000L;
     /** 线程被休眠挂起的判定阈值，超过即视为设备刚从睡眠恢复。 */
     private static final long SLEEP_GAP_MILLIS = TICK_MILLIS * 3;
+    /** 唤醒后多久复查一次心跳：2 分钟足够对方进程起来并写入首条心跳。 */
+    private static final long VERIFY_AFTER_WAKE_MILLIS = 2 * 60_000L;
 
     private static volatile boolean started;
 
@@ -127,6 +129,10 @@ public final class KeepAliveHelper {
         long lastWrite = 0L;
         long lastCheck = 0L;
         long lastTick = System.currentTimeMillis();
+        // 最近一次因心跳过期而发起唤醒的时间, 0 表示没有待复查的唤醒
+        long wakeAt = 0L;
+        // 唤醒后是否已复查过心跳
+        boolean wakeVerified = true;
         while (!Thread.currentThread().isInterrupted()) {
             try {
                 long now = System.currentTimeMillis();
@@ -143,7 +149,16 @@ public final class KeepAliveHelper {
                     lastCheck = now - interval * 60_000L + 90_000L;
                 } else if (source.enabled() && now - lastCheck >= interval * 60_000L) {
                     lastCheck = now;
-                    check(context, otherPackage, otherHeartbeat, wakeTargets, sink);
+                    boolean woke = check(context, otherPackage, otherHeartbeat, wakeTargets, sink);
+                    wakeAt = woke ? now : 0L;
+                    wakeVerified = !woke;
+                }
+                // 唤醒后 2 分钟复查一次: 心跳恢复说明拉起成功, 仍未恢复说明被系统拦截或对方不写心跳
+                if (!wakeVerified && wakeAt > 0L && now - wakeAt >= VERIFY_AFTER_WAKE_MILLIS) {
+                    wakeVerified = true;
+                    boolean alive = isHeartbeatFresh(otherHeartbeat);
+                    sink.log(alive ? "唤醒后心跳已更新, 保活生效"
+                            : "唤醒后心跳仍无更新: " + describeHeartbeat(otherHeartbeat));
                 }
             } catch (Throwable ignored) {
                 // 单次异常不影响后续轮询
@@ -157,12 +172,39 @@ public final class KeepAliveHelper {
         }
     }
 
-    private static void check(Context context, String otherPackage, File otherHeartbeat,
-                              List<WakeTarget> wakeTargets, Sink sink) {
+    /**
+     * 心跳判定 + 按需唤醒。
+     *
+     * @return 是否发起了唤醒
+     */
+    private static boolean check(Context context, String otherPackage, File otherHeartbeat,
+                                 List<WakeTarget> wakeTargets, Sink sink) {
         if (isHeartbeatFresh(otherHeartbeat)) {
-            return;
+            return false;
         }
+        // 判定失败时先输出心跳文件状态, 便于区分“对方真的没运行”和“跨应用读不到心跳文件”
+        sink.log("心跳判定对方未运行: " + describeHeartbeat(otherHeartbeat));
         wake(context, otherPackage, wakeTargets, sink);
+        return true;
+    }
+
+    /** 心跳文件状态: 存在性/大小/修改时间/可读性, 用于跨应用读取失败时定位。 */
+    private static String describeHeartbeat(File file) {
+        if (file == null) {
+            return "路径为空";
+        }
+        try {
+            String path = file.getAbsolutePath();
+            if (!file.exists()) {
+                return path + " 不存在";
+            }
+            long last = file.lastModified();
+            long age = last > 0 ? (System.currentTimeMillis() - last) / 1000L : -1L;
+            return path + " 存在 大小=" + file.length() + " 距今=" + age + "s"
+                    + " 可读=" + file.canRead();
+        } catch (Throwable t) {
+            return file.getAbsolutePath() + " 读取失败: " + t;
+        }
     }
 
     /** 不检查心跳，直接尝试拉起对端；供开机和静态闹钟恢复入口复用。 */

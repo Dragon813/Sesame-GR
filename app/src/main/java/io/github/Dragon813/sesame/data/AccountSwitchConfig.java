@@ -232,6 +232,22 @@ public final class AccountSwitchConfig {
     public static synchronized boolean setKeepAliveRimetEnabled(boolean enabled) {
         Snapshot snapshot = readFresh();
         snapshot.setKeepAliveRimetEnabled(enabled);
+        boolean ok = write(snapshot);
+        // 两侧保活开关统一：支付宝侧开关变化时同步写入钉钉侧配置
+        try {
+            io.github.Dragon813.sesame.dingtalk.DdAccountSwitchConfig.syncKeepAliveAlipayEnabled(enabled);
+        } catch (Throwable ignored) {
+        }
+        return ok;
+    }
+
+    /** 仅同步保活开关到配置文件（供钉钉侧开关联动，避免与 setKeepAliveRimetEnabled 递归）。 */
+    public static synchronized boolean syncKeepAliveRimetEnabled(boolean enabled) {
+        Snapshot snapshot = readFresh();
+        if (snapshot.isKeepAliveRimetEnabled() == enabled) {
+            return true;
+        }
+        snapshot.setKeepAliveRimetEnabled(enabled);
         return write(snapshot);
     }
 

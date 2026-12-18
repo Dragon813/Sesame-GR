@@ -1078,7 +1078,7 @@ public class DdSettingsActivity extends BaseActivity {
         // 否则进页面 1.5 秒后的自动刷新会把刚展开的树收起来
         beInteractCache.clear();
         beDiffCollapsers.clear();
-        buildGroupListInto(beGroupListContainer, this::openBeMemberList, beGroupFilter, true);
+        buildGroupListInto(beGroupListContainer, this::openBeMemberList, beGroupFilter, true, false);
     }
 
     /** “盲贴”选项卡: 按时间段 + 正则匹配群内消息, 勾选的群按指定能量贴贴。 */
@@ -1367,16 +1367,37 @@ public class DdSettingsActivity extends BaseActivity {
 
     private View buildWateringTab() {
         LinearLayout layout = newContent();
-        layout.addView(buildFieldView(DdConfigV2.F_WATERING_ENABLED));
+        // 公益林开关打开时才显示下面的三个浇水设置, 关闭时整体收起
+        final LinearLayout wateringSettings = new LinearLayout(this);
+        wateringSettings.setOrientation(LinearLayout.VERTICAL);
+        // 三个设置作为公益林的子项缩进显示, 与开关行形成层级(与支付宝侧子项缩进量一致)
+        wateringSettings.setPaddingRelative(dp(20), 0, 0, 0);
+        ModelField<?> wateringField = DdConfigV2.INSTANCE.get(DdConfigV2.F_WATERING_ENABLED);
+        final boolean wateringOn;
+        if (wateringField instanceof BooleanModelField) {
+            BooleanModelField booleanField = (BooleanModelField) wateringField;
+            wateringOn = Boolean.TRUE.equals(booleanField.getValue());
+            layout.addView(buildSwitchRow(booleanField.getName(), wateringOn,
+                    (button, checked) -> {
+                        booleanField.setObjectValue(checked);
+                        wateringSettings.setVisibility(checked ? View.VISIBLE : View.GONE);
+                        saveQuietly();
+                    }));
+        } else {
+            wateringOn = false;
+            layout.addView(buildFieldView(DdConfigV2.F_WATERING_ENABLED));
+        }
+        wateringSettings.setVisibility(wateringOn ? View.VISIBLE : View.GONE);
         waterListField = new SelectAndCountModelField("cooperateWaterList", "浇水 | 日浇水量列表",
                 config.cooperateWaterList, this::cooperateGroupList, 500);
-        layout.addView(waterListField.getView(this));
+        wateringSettings.addView(waterListField.getView(this));
         waterTotalListField = new SelectAndCountModelField("cooperateWaterTotalLimitList",
                 "浇水 | 总浇水量列表", config.cooperateWaterTotalLimitList, this::cooperateGroupList);
-        layout.addView(waterTotalListField.getView(this));
+        wateringSettings.addView(waterTotalListField.getView(this));
         specialWaterListField = new SelectAndCountModelField("specialWaterList",
-                "浇水 | 专列浇水", config.specialWaterList, this::cooperateGroupList);
-        layout.addView(specialWaterListField.getView(this));
+                "浇水 | 专列浇水起始车和上限", config.specialWaterList, this::cooperateGroupList);
+        wateringSettings.addView(specialWaterListField.getView(this));
+        layout.addView(wateringSettings);
         layout.addView(buildFieldView(DdConfigV2.F_SPECIAL_MAX_DEPTH));
         layout.addView(buildFieldView(DdConfigV2.F_SPECIAL_MAX_JOIN));
         layout.addView(createModelEntryRow("浇水 | 查询浇水情况", v -> showWaterGroupDialog()));
@@ -1974,12 +1995,12 @@ public class DdSettingsActivity extends BaseActivity {
 
     /** 贴贴页直接列出群, 行高/左右留白与支付宝旧 UI 配置列表一致。 */
     private void buildGroupList() {
-        buildGroupListInto(groupListContainer, this::openMemberList, emotionGroupFilter, false);
+        buildGroupListInto(groupListContainer, this::openMemberList, emotionGroupFilter, false, false);
     }
 
     /** “TA贴”页的群列表, 点群进入成员列表(点成员看互贴详情)。 */
     private void buildTaGroupList() {
-        buildGroupListInto(taGroupListContainer, this::openTaMemberList, taGroupFilter, false);
+        buildGroupListInto(taGroupListContainer, this::openTaMemberList, taGroupFilter, false, true);
     }
 
     private interface GroupClickListener {
@@ -1987,7 +2008,7 @@ public class DdSettingsActivity extends BaseActivity {
     }
 
     private void buildGroupListInto(LinearLayout container, GroupClickListener onGroupClick,
-                                    String filter, boolean withDiff) {
+                                    String filter, boolean withDiff, boolean showEnergy) {
         if (container == null || isFinishing() || isDestroyed()) {
             return;
         }
@@ -2013,14 +2034,16 @@ public class DdSettingsActivity extends BaseActivity {
             }
             DdConfig.Group group = ensureGroup(cid, name);
             // 应贴页只统计“应贴分析”目标数, 且不改变互贴执行开关
-            int configured = withDiff ? beConfiguredCount(group) : configuredCount(group);
-            if (!withDiff && configured > 0) {
+            int configured = withDiff ? beConfiguredCount(group)
+                    : (showEnergy ? givenEnergySum(group) : configuredCount(group));
+            // 执行开关仍按互贴设置判断, 不受贴情页的能量统计影响
+            if (!withDiff && configuredCount(group) > 0) {
                 group.enabled = true;
             }
             matchedGroups.add(group);
             configuredMap.put(group, configured);
         }
-        // 按已设置数降序排列, 已设置的群排在前面
+        // 按统计数(已设置数/已贴能量)降序排列, 有值的群排在前面
         Collections.sort(matchedGroups, (a, b) -> Integer.compare(
                 configuredMap.get(b), configuredMap.get(a)));
         for (DdConfig.Group group : matchedGroups) {
@@ -2029,7 +2052,7 @@ public class DdSettingsActivity extends BaseActivity {
                 container.addView(createBeGroupBlock(group, configured,
                         v -> onGroupClick.onGroupClick(group)));
             } else {
-                container.addView(createGroupRow(group, configured,
+                container.addView(createGroupRow(group, configured, showEnergy,
                         v -> onGroupClick.onGroupClick(group)));
             }
         }
@@ -2042,7 +2065,8 @@ public class DdSettingsActivity extends BaseActivity {
         }
     }
 
-    private View createGroupRow(DdConfig.Group group, int configured, View.OnClickListener listener) {
+    private View createGroupRow(DdConfig.Group group, int configured, boolean showEnergy,
+                                View.OnClickListener listener) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -2065,7 +2089,8 @@ public class DdSettingsActivity extends BaseActivity {
         title.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         row.addView(title);
         TextView count = new TextView(this);
-        count.setText("已设置数：" + configured);
+        // 贴情页显示本群所有“我给TA贴”的能量合计, 其余页显示已设置数
+        count.setText(showEnergy ? ("已贴能量：" + configured + "g") : ("已设置数：" + configured));
         count.setTextSize(12f);
         count.setPadding(dp(12), 0, 0, 0);
         if (configured < 0) {
@@ -2077,8 +2102,31 @@ public class DdSettingsActivity extends BaseActivity {
     }
 
     private int configuredCount(DdConfig.Group group) {
-        // target 存在即表示该成员已配置; count<=0 的旧数据仍按全局每日次数执行
-        return group.targets.size();
+        // 只统计设置了互贴能量(“我给TA贴/TA给我贴”)的成员;
+        // 仅设置应贴分析目标或计划浇水的成员不属于互贴设置, 不计入已设置数
+        int count = 0;
+        for (DdConfig.Target target : group.targets) {
+            if (target != null && (target.energy > 0 || target.beEmotionEnergy > 0)) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    /**
+     * 贴情页的已贴能量: 把本群每个成员“TA给所有贴”的当天贴出量加总, 与成员列表里显示的口径一致。
+     * 即取当天的贴贴记录, 按贴出人累计能量(克)。
+     */
+    private int givenEnergySum(DdConfig.Group group) {
+        Map<Long, int[]> totals = DdEmotionJournal.loadMemberTotals(group.cid,
+                config.perUserDailyLimit);
+        int sum = 0;
+        for (int[] value : totals.values()) {
+            if (value != null && value[0] > 0) {
+                sum += value[0];
+            }
+        }
+        return sum;
     }
 
     /** 应贴页的已设置数: 只统计配置了“应贴/应收”分析目标的成员, 与互贴设置无关 */
@@ -2100,7 +2148,7 @@ public class DdSettingsActivity extends BaseActivity {
                                     View.OnClickListener listener) {
         LinearLayout block = new LinearLayout(this);
         block.setOrientation(LinearLayout.VERTICAL);
-        block.addView(createGroupRow(group, configured, listener));
+        block.addView(createGroupRow(group, configured, false, listener));
         block.addView(createBeReminderRow(group));
         block.addView(createBeDiffSection(group, "give"));
         block.addView(createBeDiffSection(group, "recv"));
@@ -2111,43 +2159,33 @@ public class DdSettingsActivity extends BaseActivity {
         return block;
     }
 
-    /** 应贴页群块提醒行: 单选框 + 时间输入框 + 提醒方式 + 立即提醒 + 输出日志, 一行排列。 */
+    /** 应贴页群块提醒行: 时间输入框 + 提醒方式 + 立即提醒 + 输出日志, 一行排列。 */
     private View createBeReminderRow(DdConfig.Group group) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        // 左右留白收窄, 让最左单选框和最右按钮更靠边, 中间留给时间框与提醒方式
+        // 左右留白收窄, 让四个等宽控件占满整行
         row.setPadding(dp(6), dp(6), dp(6), dp(6));
 
-        // 提醒开关默认不勾选: 旧配置里缺少“显式设置”标记时, 遗留的 true 只是历史默认值, 统一归零
-        if (!group.beRemindEnabledSet) {
-            group.beRemindEnabled = false;
+        // 提醒开关由提醒方式里的“不提醒”等效承担: 选“不提醒”即关闭本群应贴提醒
+        boolean remindEnabled = group.beRemindMode != null && !"none".equals(group.beRemindMode);
+        if (group.beRemindEnabled != remindEnabled) {
+            group.beRemindEnabled = remindEnabled;
+            saveQuietly();
         }
-        // 单选框: 打勾后本群的应贴提醒逻辑才生效
-        final CheckBox enableCheck = new CheckBox(this);
-        enableCheck.setChecked(group.beRemindEnabled);
-        enableCheck.setMinWidth(0);
-        enableCheck.setMinimumWidth(0);
-        enableCheck.setPadding(0, 0, 0, 0);
-        row.addView(enableCheck, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, dp(32)));
 
         final EditText rangeInput = new EditText(this);
         styleRoundedInput(rangeInput);
+        // 四个控件按权重均分一行, 内边距收窄保证时段文字完整显示
+        rangeInput.setPadding(dp(4), dp(4), dp(4), dp(4));
         rangeInput.setSingleLine(true);
         rangeInput.setTextSize(12f);
         rangeInput.setText(beRemindRangeOf(group));
         LinearLayout.LayoutParams rangeLp = new LinearLayout.LayoutParams(
-                0, dp(34), 1f);
+                0, dp(34), 1.2f);
         rangeLp.setMargins(dp(2), 0, dp(2), 0);
         row.addView(rangeInput, rangeLp);
-        applyBeRemindEnabled(rangeInput, group.beRemindEnabled);
-        enableCheck.setOnCheckedChangeListener((buttonView, isChecked) -> {
-            group.beRemindEnabledSet = true;
-            group.beRemindEnabled = isChecked;
-            applyBeRemindEnabled(rangeInput, isChecked);
-            saveQuietly();
-        });
+        applyBeRemindEnabled(rangeInput, remindEnabled);
         rangeInput.addTextChangedListener(new TextWatcher() {
             @Override
             public void beforeTextChanged(CharSequence s, int start, int count, int after) {
@@ -2182,7 +2220,8 @@ public class DdSettingsActivity extends BaseActivity {
             @Override
             public View getView(int position, View convertView, ViewGroup parent) {
                 TextView view = (TextView) super.getView(position, convertView, parent);
-                view.setTextSize(13f);
+                // 与同行按钮统一 12sp, 加宽后“明细提醒”与下拉箭头都能完整显示
+                view.setTextSize(12f);
                 view.setSingleLine(true);
                 // 选中项与下拉列表都靠左
                 view.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
@@ -2198,14 +2237,14 @@ public class DdSettingsActivity extends BaseActivity {
         };
         modeAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         modeSpinner.setAdapter(modeAdapter);
-        // 选中项靠左显示, 与下拉列表一致; 收窄内边距, 让文字用满加宽后的控件
+        // 选中项靠左显示, 与下拉列表一致; 右侧留出下拉箭头的位置, 避免文字与箭头重叠
         modeSpinner.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-        modeSpinner.setPadding(dp(4), 0, 0, 0);
+        modeSpinner.setPadding(dp(4), 0, dp(22), 0);
         modeSpinner.setSelection(beRemindModeIndex(modeValues, group.beRemindMode), false);
-        // 提醒方式固定宽度: “明细提醒”完整显示并留出下拉箭头
+        // 提醒方式加宽到 1.5: 文字加下拉箭头完整显示; 两个按钮压到 0.9, 尽可能把宽度让给下拉框
         LinearLayout.LayoutParams modeLp = new LinearLayout.LayoutParams(
-                dp(118), dp(40));
-        modeLp.setMargins(0, 0, dp(2), 0);
+                0, dp(40), 1.5f);
+        modeLp.setMargins(dp(2), 0, dp(2), 0);
         row.addView(modeSpinner, modeLp);
         modeSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override
@@ -2213,6 +2252,10 @@ public class DdSettingsActivity extends BaseActivity {
                 if (position < 0 || position >= modeValues.length) {
                     return;
                 }
+                // “不提醒”等效旧版单选框未勾选: 关闭提醒并置灰时间输入框
+                boolean enabled = !"none".equals(modeValues[position]);
+                group.beRemindEnabled = enabled;
+                applyBeRemindEnabled(rangeInput, enabled);
                 if (modeValues[position].equals(group.beRemindMode)) {
                     return;
                 }
@@ -2225,17 +2268,17 @@ public class DdSettingsActivity extends BaseActivity {
             }
         });
 
-        // 两个操作按钮文字按两行显示, 宽度压缩, 把空间让给时间输入框与提醒方式
+        // 两个操作按钮文字单行显示, 宽度压缩, 把空间让给时段输入框与提醒方式
         Button nowBtn = new Button(this);
-        nowBtn.setText("立即\n提醒");
+        nowBtn.setText("立即提醒");
         styleAsLinkButton(nowBtn);
         nowBtn.setTextSize(12f);
-        nowBtn.setSingleLine(false);
+        nowBtn.setSingleLine(true);
         nowBtn.setIncludeFontPadding(false);
         nowBtn.setPadding(dp(2), dp(2), dp(2), dp(2));
         LinearLayout.LayoutParams nowLp = new LinearLayout.LayoutParams(
-                dp(42), dp(40));
-        nowLp.setMargins(0, 0, dp(2), 0);
+                0, dp(36), 0.9f);
+        nowLp.setMargins(dp(2), 0, dp(2), 0);
         row.addView(nowBtn, nowLp);
         nowBtn.setOnClickListener(v -> {
             group.beRemindRange = beRemindRangeOf(group);
@@ -2245,14 +2288,16 @@ public class DdSettingsActivity extends BaseActivity {
         });
 
         Button logBtn = new Button(this);
-        logBtn.setText("输出\n日志");
+        logBtn.setText("输出日志");
         styleAsLinkButton(logBtn);
         logBtn.setTextSize(12f);
-        logBtn.setSingleLine(false);
+        logBtn.setSingleLine(true);
         logBtn.setIncludeFontPadding(false);
         logBtn.setPadding(dp(2), dp(2), dp(2), dp(2));
-        row.addView(logBtn, new LinearLayout.LayoutParams(
-                dp(42), dp(40)));
+        LinearLayout.LayoutParams logLp = new LinearLayout.LayoutParams(
+                0, dp(36), 0.9f);
+        logLp.setMargins(dp(2), 0, dp(2), 0);
+        row.addView(logBtn, logLp);
         logBtn.setOnClickListener(v -> {
             String text = buildBeRemindDetail(group);
             if (text.isEmpty()) {
@@ -2266,9 +2311,17 @@ public class DdSettingsActivity extends BaseActivity {
         return row;
     }
 
-    /** 应贴提醒单选框未勾选时, 时间输入框置灰且不可编辑 */
+    /** 提醒方式为“不提醒”时, 时间输入框置灰且不可编辑 */
     private void applyBeRemindEnabled(EditText input, boolean enabled) {
+        if (!enabled) {
+            // 先收起焦点与光标, 避免正在输入时切到“不提醒”仍保留编辑态
+            input.clearFocus();
+        }
         input.setEnabled(enabled);
+        input.setFocusable(enabled);
+        input.setFocusableInTouchMode(enabled);
+        input.setCursorVisible(enabled);
+        input.setLongClickable(enabled);
         input.setTextColor(enabled ? Color.BLACK : 0xFF9E9E9E);
     }
 

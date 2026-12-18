@@ -77,6 +77,8 @@ public final class DdAccountSwitchController {
 
     private static volatile long processStartAt;
     private static volatile long runStartTime;
+    /** 运行时长计时对应的账号 uid。 */
+    private static volatile String runStartUid = "";
     private static volatile boolean hasCompletedRun;
     private static volatile long idleSince;
     private static volatile long nextAttemptAt;
@@ -118,8 +120,17 @@ public final class DdAccountSwitchController {
 
     /** 当前账号一轮贴贴/浇水任务开始。 */
     public static void onTaskRunStarted(String uid) {
-        if (runStartTime <= 0L) {
-            runStartTime = System.currentTimeMillis();
+        long now = System.currentTimeMillis();
+        String uidStr = uid == null ? "" : uid;
+        boolean uidChanged = !StringUtil.isEmpty(uidStr) && !StringUtil.isEmpty(runStartUid)
+                && !runStartUid.equals(uidStr);
+        if (runStartTime <= 0L || uidChanged) {
+            runStartTime = now;
+            runStartUid = uidStr;
+            saveState();
+        } else if (StringUtil.isEmpty(runStartUid) && !StringUtil.isEmpty(uidStr)) {
+            runStartUid = uidStr;
+            saveState();
         }
         idleSince = 0L;
         intervalWaitLogged = false;
@@ -129,8 +140,15 @@ public final class DdAccountSwitchController {
     public static void onTaskRunFinished(String uid) {
         hasCompletedRun = true;
         idleSince = System.currentTimeMillis();
-        if (runStartTime <= 0L) {
+        String uidStr = uid == null ? "" : uid;
+        boolean uidChanged = !StringUtil.isEmpty(uidStr) && !StringUtil.isEmpty(runStartUid)
+                && !runStartUid.equals(uidStr);
+        if (runStartTime <= 0L || uidChanged) {
             runStartTime = idleSince;
+            if (!StringUtil.isEmpty(uidStr)) {
+                runStartUid = uidStr;
+            }
+            saveState();
         }
         DdRuntime.log(TAG, "账号 " + label(uid) + " 本轮任务已结束");
     }
@@ -208,7 +226,9 @@ public final class DdAccountSwitchController {
                     }
                     paused = false;
                     runStartTime = now;
+                    runStartUid = currentHost.currentUid();
                     hasCompletedRun = false;
+                    saveState();
                     DdRecord.record("自动切号", "轮次等待结束，开始新一轮执行");
                     currentHost.triggerRun();
                 } else if (now - roundWaitLastLogAt >= ROUND_WAIT_LOG_INTERVAL_MILLIS) {
@@ -227,6 +247,8 @@ public final class DdAccountSwitchController {
             }
             if (runStartTime <= 0L) {
                 runStartTime = now;
+                runStartUid = currentHost.currentUid();
+                saveState();
                 return;
             }
             if (!hasCompletedRun || currentHost.isTaskRunning()) {
@@ -521,7 +543,9 @@ public final class DdAccountSwitchController {
             if (sameAccount) {
                 paused = false;
                 runStartTime = System.currentTimeMillis();
+                runStartUid = currentUid;
                 hasCompletedRun = false;
+                saveState();
                 DdRecord.record("自动切号", "定时切号：当前已是保持账号 " + label(currentUid) + "，立即重新执行");
                 currentHost.triggerRun();
             } else {
@@ -664,6 +688,12 @@ public final class DdAccountSwitchController {
             awaitingResume = json.optBoolean("awaitingResume", false);
             resumeAt = json.optLong("resumeAt", 0L);
             pendingSwitchUid = json.optString("pendingSwitchUid", "");
+            runStartTime = json.optLong("runStartTime", 0L);
+            runStartUid = json.optString("runStartUid", "");
+            long now = System.currentTimeMillis();
+            if (runStartTime <= 0L || runStartTime > now) {
+                runStartTime = 0L;
+            }
             lastSwitchEndAt = json.optLong("lastSwitchEndAt", 0L);
             scheduledSwitchAt = json.optLong("scheduledSwitchAt", 0L);
             scheduleDayStart = json.optLong("scheduleDayStart", 0L);
@@ -689,6 +719,8 @@ public final class DdAccountSwitchController {
             json.put("awaitingResume", awaitingResume);
             json.put("resumeAt", resumeAt);
             json.put("pendingSwitchUid", pendingSwitchUid == null ? "" : pendingSwitchUid);
+            json.put("runStartTime", runStartTime);
+            json.put("runStartUid", runStartUid == null ? "" : runStartUid);
             json.put("lastSwitchEndAt", lastSwitchEndAt);
             json.put("scheduledSwitchAt", scheduledSwitchAt);
             json.put("scheduleDayStart", scheduleDayStart);

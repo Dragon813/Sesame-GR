@@ -1760,7 +1760,7 @@ public class DdTaskRunner {
                 continue;
             }
             if (!group.beRemindEnabled) {
-                DdRuntime.log("应贴提醒", group.name + " 未勾选提醒, 跳过");
+                DdRuntime.log("应贴提醒", group.name + " 未开启提醒, 跳过");
                 continue;
             }
             if (group.beRemindMode == null || "none".equals(group.beRemindMode)) {

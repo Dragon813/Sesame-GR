@@ -52,9 +52,10 @@ public class AntOrchardAutoHarvest {
     /**
      * 自动收获: 静默拉取种成记录并展示, 失败兜底打开兑换页面, 随后按开关尝试种植
      *
-     * @param enableAutoPlant 是否开启自动种植
+     * @param enableAutoPlant   是否开启自动种植
+     * @param changeSeedEnabled 自动换种是否开启（开启才默认种 20-30 档）
      */
-    public static boolean harvest(boolean enableAutoPlant) {
+    public static boolean harvest(boolean enableAutoPlant, boolean changeSeedEnabled) {
         try {
             Log.record(LOG_HARVEST + "开始");
 
@@ -76,7 +77,7 @@ public class AntOrchardAutoHarvest {
             }
 
             if (enableAutoPlant) {
-                autoPlant();
+                autoPlant(changeSeedEnabled);
                 Log.farm(LOG_HARVEST + "完成[收获+补种]");
             } else {
                 Log.farm(LOG_HARVEST + "完成[仅收获]");
@@ -90,17 +91,24 @@ public class AntOrchardAutoHarvest {
     }
 
     /**
-     * 自动种植: 先走淘宝 20-30 元档(取价值最高一支), 失败回退支付宝通道按库存优先级选种
+     * 自动种植: 自动换种开启时先走淘宝 20-30 元档(取价值最高一支), 否则直接走支付宝通道按库存优先级选种;
+     * 淘宝通道失败也会回退支付宝通道
+     *
+     * @param changeSeedEnabled 自动换种是否开启（开启才默认种 20-30 档）
      */
-    public static boolean autoPlant() {
+    public static boolean autoPlant(boolean changeSeedEnabled) {
         try {
             Log.record(LOG_PLANT + "开始");
 
             TimeUtil.sleep(getRandomDelay());
 
-            // ① 淘宝 H5 通道：30 元档价值最高的一支
-            if (plantByTaobao()) {
-                return true;
+            // ① 淘宝 H5 通道：仅自动换种开启时默认种 20-30 元档价值最高的一支
+            if (changeSeedEnabled) {
+                if (plantByTaobao()) {
+                    return true;
+                }
+            } else {
+                Log.record(LOG_PLANT + "跳过[自动换种未开启][改用支付宝种子]");
             }
 
             // ② 支付宝通道：苹果 → 梨子 → 柠檬 → 芒果，都没有则退化为第一个有库存的种子

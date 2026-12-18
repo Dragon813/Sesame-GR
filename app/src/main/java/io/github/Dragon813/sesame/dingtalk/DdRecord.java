@@ -93,6 +93,7 @@ public class DdRecord {
         ACTION_ICONS.put("账号信息", "👤");
         ACTION_ICONS.put("初始配置", "⚙️");
         ACTION_ICONS.put("KeepAlive Alipay", "🔄️");
+        ACTION_ICONS.put("版本自检", "🩺");
         ACTION_ICONS.put("授权续绑成功", "🔑");
         ACTION_ICONS.put("授权续绑失败", "❌");
     }

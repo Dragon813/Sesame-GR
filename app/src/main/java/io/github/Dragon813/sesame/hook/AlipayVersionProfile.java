@@ -1,7 +1,7 @@
 package io.github.Dragon813.sesame.hook;
 
 /**
- * 支付宝版本适配表（10.6.20 ~ 12.12.50，21 个版本二分实测）。
+ * 支付宝版本适配表（10.6.20 ~ 12.12.66，23 个版本实测）。
  *
  * <p>账号段：</p>
  * <ul>
@@ -25,6 +25,9 @@ package io.github.Dragon813.sesame.hook;
  * <p>2026-12-11 追加验证 12.12.62.8000：account=32599f80ed、captcha=befb2fd750、
  * rpc=4dd00ae866、other=4be10cbba0，与 12.12.50 完全一致，直接落入
  * L_ADAPTER + MODE_A，无需新增版本分支。</p>
+ *
+ * <p>2026-12-17 追加验证 12.12.66.8000：四组指纹与 12.12.62/12.12.50 完全一致，
+ * 同样落入 L_ADAPTER + MODE_A，无需新增版本分支。</p>
  */
 public final class AlipayVersionProfile {
 

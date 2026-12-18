@@ -909,17 +909,22 @@ public class FileUtil {
         return debugLogFile;
     }
     
-    /** 使用说明文件前缀: 与 log 目录平级, 释放后文件名形如 使用说明202612131530.md */
+    /** 使用说明文件前缀: 与 log 目录平级, 释放后文件名固定为 使用说明.md */
     public static final String USER_GUIDE_FILE_PREFIX = "使用说明";
 
-    /** APK 内置的使用说明原始文件(assets 目录), 释放时按编译日期重命名 */
+    /** APK 内置的使用说明文件(assets 目录), 释放到 sesame 根目录时保持同名 */
     public static final String USER_GUIDE_ASSET_NAME = "使用说明.md";
 
     /**
-     * 查找支付宝侧与 log 目录平级的“使用说明”文件(使用说明*.md 或 使用说明*.txt)。
-     * 存在多份时取修改时间最新的一份; 找不到返回 null。
+     * 查找支付宝侧与 log 目录平级的“使用说明”文件。
+     * 优先返回固定文件名 使用说明.md; 兼容历史遗留的 使用说明*.md / 使用说明*.txt 时取修改时间最新的一份;
+     * 找不到返回 null。
      */
     public static File findUserGuideFile() {
+        File guide = new File(MAIN_DIRECTORY_FILE, USER_GUIDE_ASSET_NAME);
+        if (guide.isFile()) {
+            return guide;
+        }
         File[] files = MAIN_DIRECTORY_FILE.listFiles();
         if (files == null) {
             return null;
@@ -944,27 +949,27 @@ public class FileUtil {
         return latest;
     }
 
-    /** 编译 APK 的时间(取自 BuildConfig.BUILD_TIME), 格式 yyyyMMddHHmm, 保证每次编译释放的文件名不同 */
+    /** 编译 APK 的日期(取自 BuildConfig.BUILD_TIME), 格式 yyyyMMdd, 用于使用说明页副标题显示 */
     public static String getUserGuideBuildDate() {
         String buildTime = BuildConfig.BUILD_TIME;
         if (StringUtil.isEmpty(buildTime)) {
-            SimpleDateFormat sdf = new SimpleDateFormat("yyyyMMddHHmm", Locale.getDefault());
+            SimpleDateFormat sdf = new SimpleDateFormat("yyyyMMdd", Locale.getDefault());
             return sdf.format(new Date());
         }
         String digits = buildTime.replaceAll("[^0-9]", "");
-        return digits.length() > 12 ? digits.substring(0, 12) : digits;
+        return digits.length() > 8 ? digits.substring(0, 8) : digits;
     }
 
     /**
-     * 把 APK 内置的使用说明释放到支付宝侧 sesame 根目录(与 log 平级):
-     * 使用说明.md -> 使用说明yyyyMMddHHmm.md, 编译时间取自 APK 构建时间;
-     * 内容与已有文件不同时覆盖写入, 保证更新 APK 后能看到最新文档。传入的流由本方法负责关闭。
+     * 把 APK 内置的使用说明释放到支付宝侧 sesame 根目录(与 log 平级), 文件名固定为 使用说明.md:
+     * 内容与已有文件不同时覆盖写入, 保证更新 APK 后能看到最新文档;
+     * 同时清理历史版本释放的 使用说明yyyyMMddHHmm.md 等文件。传入的流由本方法负责关闭。
      */
     public static File releaseUserGuide(InputStream in) {
         if (in == null) {
             return null;
         }
-        File target = new File(MAIN_DIRECTORY_FILE, USER_GUIDE_FILE_PREFIX + getUserGuideBuildDate() + ".md");
+        File target = new File(MAIN_DIRECTORY_FILE, USER_GUIDE_ASSET_NAME);
         StringBuilder content = new StringBuilder();
         BufferedReader reader = null;
         try {
@@ -981,14 +986,39 @@ public class FileUtil {
         }
         close(reader);
         String newContent = content.toString();
+        File result = null;
         if (target.exists() && newContent.equals(readFromFile(target))) {
             // 内容一致时不再重复写盘
-            return target;
+            result = target;
+        } else if (write2File(newContent, target)) {
+            result = target;
         }
-        if (write2File(newContent, target)) {
-            return target;
+        if (result != null) {
+            cleanHistoryUserGuides(target);
         }
-        return null;
+        return result;
+    }
+
+    /** 清理历史版本释放的 使用说明yyyyMMddHHmm.md / .txt 等文件, 只保留固定的 使用说明.md */
+    private static void cleanHistoryUserGuides(File keep) {
+        File[] files = MAIN_DIRECTORY_FILE.listFiles();
+        if (files == null) {
+            return;
+        }
+        for (File file : files) {
+            if (file == null || !file.isFile() || file.equals(keep)) {
+                continue;
+            }
+            String name = file.getName();
+            if (!name.startsWith(USER_GUIDE_FILE_PREFIX)) {
+                continue;
+            }
+            String lower = name.toLowerCase(Locale.US);
+            if (!lower.endsWith(".md") && !lower.endsWith(".txt")) {
+                continue;
+            }
+            file.delete();
+        }
     }
 
     /**

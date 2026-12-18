@@ -1,5 +1,8 @@
 package io.github.Dragon813.sesame.hook;
 
+import org.json.JSONObject;
+
+import java.io.File;
 import java.util.Calendar;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -14,6 +17,7 @@ import java.util.concurrent.TimeUnit;
 
 import io.github.Dragon813.sesame.data.AccountSwitchConfig;
 import io.github.Dragon813.sesame.data.task.ModelTask;
+import io.github.Dragon813.sesame.util.FileUtil;
 import io.github.Dragon813.sesame.util.Log;
 import io.github.Dragon813.sesame.util.StringUtil;
 import io.github.Dragon813.sesame.util.TimeUtil;
@@ -26,7 +30,7 @@ import io.github.Dragon813.sesame.util.TimeUtil;
  * 切号顺序：按 config_common.json 中的账号列表顺序循环，保持账号按列表位置正常参与；
  *          列表走完（回到开头）时，如果当前账号不是保持账号，直接切到保持账号执行一次，作为一轮结束；
  *          轮次等待从切入保持账号时开始计时，期间该账号继续按自己的执行间隔跑任务但不切号，
- *          等待时间到且本轮任务跑完后切到下一轮账号；重启后首次运行时视为等待时间已过，跑完直接切；
+ *          等待时间到且本轮任务跑完后切到下一轮账号；轮次等待状态持久化到 switch_state.json，进程重启后自动衔接；
  *          未配置最终保持账号时，回到列表第一个账号等待轮次间隔。
  * 定时切号：config_common.json 中配置的「切换账号定时执行」到点后，立即终止当前账号任务，
  *          固定等待 20 秒后切换到最终保持账号并执行一轮（设置方式与定时执行相同：HH/HHmm/HHmmss，逗号分隔）。
@@ -49,6 +53,7 @@ public final class AccountSwitchController {
     }
 
     private static final String TAG = "AccountSwitch";
+    private static final String STATE_FILE_NAME = "switch_state.json";
 
     /** 任务刚结束时留一点缓冲，避免任务链切换间隙误判为全部完成。 */
     private static final long IDLE_GRACE_MILLIS = 5_000L;
@@ -84,6 +89,8 @@ public final class AccountSwitchController {
     /** 轮次等待结束后要切入的账号；为空表示等待结束直接恢复当前账号。 */
     private static volatile String pendingSwitchUid;
     private static volatile long runStartTime;
+    /** 运行时长计时对应的账号 uid。 */
+    private static volatile String runStartUid;
     private static volatile long tasksStartedAt;
     private static volatile long idleSince;
     private static volatile long nextAttemptAt;
@@ -106,6 +113,10 @@ public final class AccountSwitchController {
     private static volatile long scheduleDayStart;
 
     private static volatile long processStartAt;
+    /** 进程重启后首次 onAccountRunStarted 保留磁盘恢复的轮次等待状态。 */
+    private static volatile boolean preserveRestoredWait;
+    /** 进程重启后首次 onAccountRunStarted 保留磁盘恢复的运行时长起点。 */
+    private static volatile boolean preserveRestoredRunStart;
 
     private static final java.util.concurrent.atomic.AtomicBoolean syncRequested =
             new java.util.concurrent.atomic.AtomicBoolean();
@@ -122,6 +133,12 @@ public final class AccountSwitchController {
             host = newHost;
             if (processStartAt <= 0) {
                 processStartAt = System.currentTimeMillis();
+                loadState();
+                // 无保持账号的轮次等待：重启后保持暂停直到 resumeAt
+                if (awaitingResume && StringUtil.isEmpty(pendingSwitchUid)
+                        && resumeAt > System.currentTimeMillis()) {
+                    paused = true;
+                }
             }
             if (scheduler == null) {
                 scheduler = Executors.newSingleThreadScheduledExecutor(new DaemonThreadFactory());
@@ -144,15 +161,31 @@ public final class AccountSwitchController {
 
     /** 当前账号开始运行：记录运行时长起点。 */
     public static void onAccountRunStarted(String uid) {
-        runStartTime = System.currentTimeMillis();
+        long now = System.currentTimeMillis();
+        boolean keepRestoredStart = preserveRestoredRunStart;
+        preserveRestoredRunStart = false;
+        if (keepRestoredStart && !StringUtil.isEmpty(runStartUid) && runStartUid.equals(uid)
+                && runStartTime > 0 && runStartTime <= now) {
+            // 进程重启后同一账号继续沿用之前的运行时长起点
+        } else {
+            runStartTime = now;
+        }
+        runStartUid = uid == null ? "" : uid;
         tasksStartedAt = 0;
         idleSince = 0;
         nextAttemptAt = 0;
-        awaitingResume = false;
-        resumeAt = 0;
-        pendingSwitchUid = null;
+        // 保留未到期的轮次等待（进程重启恢复，或等待期间宿主重新初始化），避免被重复清空
+        boolean keepRestoredWait = preserveRestoredWait
+                || (awaitingResume && resumeAt > System.currentTimeMillis());
+        preserveRestoredWait = false;
+        if (!keepRestoredWait) {
+            awaitingResume = false;
+            resumeAt = 0;
+            pendingSwitchUid = null;
+        }
         intervalWaitLogged = false;
         roundWaitLastLogAt = 0;
+        saveState();
         Log.record("自动切号🔄️ 账号开始运行: " + label(uid));
     }
 
@@ -234,6 +267,7 @@ public final class AccountSwitchController {
                     pendingSwitchUid = null;
                     roundWaitLastLogAt = 0;
                     holdEnteredAt = 0;
+                    saveState();
                     currentHost.resume();
                 }
                 return;
@@ -265,15 +299,21 @@ public final class AccountSwitchController {
             }
             if (awaitingResume) {
                 if (now >= resumeAt) {
+                    if (processStartAt > 0 && now - processStartAt < STARTUP_SETTLE_MILLIS) {
+                        // 进程刚重启时先等宿主初始化完成，避免在初始化阶段执行轮次切换
+                        return;
+                    }
                     String pendingUid = pendingSwitchUid;
                     if (!ModelTask.isAllTaskFinished()) {
                         // 保持账号还在按自己的执行间隔跑任务，等这一轮跑完再切号，避免中途打断
                         resumeAt = now + SWITCH_POLL_INTERVAL_MILLIS;
+                        saveState();
                         return;
                     }
                     pendingSwitchUid = null;
                     awaitingResume = false;
                     roundWaitLastLogAt = 0;
+                    saveState();
                     if (!StringUtil.isEmpty(pendingUid) && !pendingUid.equals(currentHost.currentUid())) {
                         // 轮次等待结束：从保持账号切入下一轮账号并立即开始执行。
                         // 先暂停再提交切号，避免提交到真正执行之间又拉起新一轮任务
@@ -326,6 +366,8 @@ public final class AccountSwitchController {
             }
             if (runStartTime <= 0) {
                 runStartTime = now;
+                runStartUid = currentHost.currentUid();
+                saveState();
                 return;
             }
             if (tasksStartedAt <= 0) {
@@ -493,6 +535,7 @@ public final class AccountSwitchController {
                     pendingSwitchUid = target.getUid();
                     roundWaitLastLogAt = System.currentTimeMillis();
                     resumeAt = System.currentTimeMillis() + waitRemainMillis;
+                    saveState();
                     completed = true;
                     Log.record("自动切号🔄️ 保持账号 " + label(currentUid) + " 进入轮次等待，期间按执行间隔继续运行，约 "
                             + ((waitRemainMillis + 59_999L) / 60_000L) + " 分钟后"
@@ -527,6 +570,10 @@ public final class AccountSwitchController {
             if (arrivingHold) {
                 // 到达最终保持账号：记录本次进入时间，先执行一次任务，跑完后再检查轮次等待是否已到
                 holdEnteredAt = System.currentTimeMillis();
+                awaitingResume = false;
+                pendingSwitchUid = null;
+                resumeAt = 0;
+                saveState();
                 if (scheduledSwitchAt <= 0) {
                     paused = false;
                 }
@@ -540,9 +587,11 @@ public final class AccountSwitchController {
             } else if (roundEnd) {
                 awaitingResume = true;
                 paused = true;
+                pendingSwitchUid = null;
                 roundWaitLastLogAt = System.currentTimeMillis();
                 resumeAt = System.currentTimeMillis()
                         + config.getAccountSwitchRoundIntervalMinutes() * 60_000L;
+                saveState();
                 if (!sameAccount && !currentHost.initialize(target.getUid(), false)) {
                     Log.record("自动切号🔄️ 切换后加载账号失败");
                     Log.error("自动切号🔄️ 切换后加载账号失败");
@@ -572,6 +621,7 @@ public final class AccountSwitchController {
                     // 离开保持账号开始新一轮；原地继续执行时重新开始计时
                     holdEnteredAt = sameAccount ? System.currentTimeMillis() : 0L;
                 }
+                saveState();
             }
         } catch (Throwable t) {
             Log.printStackTrace(TAG + "#切换账号失败", t);
@@ -656,6 +706,10 @@ public final class AccountSwitchController {
             completed = currentHost.initialize(targetUid, true);
             if (completed) {
                 holdEnteredAt = 0L;
+                awaitingResume = false;
+                pendingSwitchUid = null;
+                resumeAt = 0;
+                saveState();
                 Log.record("自动切号🔄️ 已切换到账号: " + label(targetUid));
             } else {
                 Log.record("自动切号🔄️ 切换后加载账号失败");
@@ -682,6 +736,7 @@ public final class AccountSwitchController {
             if (stoppedTasks) {
                 lastSwitchEndAt = System.currentTimeMillis();
             }
+            saveState();
             switching = false;
         }
     }
@@ -695,6 +750,7 @@ public final class AccountSwitchController {
         awaitingResume = false;
         pendingSwitchUid = null;
         roundWaitLastLogAt = 0;
+        saveState();
         if (currentHost != null) {
             try {
                 currentHost.pause();
@@ -816,6 +872,10 @@ public final class AccountSwitchController {
                 return;
             }
             holdEnteredAt = System.currentTimeMillis();
+            awaitingResume = false;
+            pendingSwitchUid = null;
+            resumeAt = 0;
+            saveState();
             paused = false;
             completed = currentHost.initialize(targetUid, true);
             if (completed) {
@@ -959,6 +1019,58 @@ public final class AccountSwitchController {
         return left != null && right != null
                 && !StringUtil.isEmpty(left.getUid())
                 && left.getUid().equals(right.getUid());
+    }
+
+    private static File stateFile() {
+        return new File(FileUtil.CONFIG_DIRECTORY_FILE, STATE_FILE_NAME);
+    }
+
+    private static synchronized void loadState() {
+        try {
+            File file = stateFile();
+            if (!file.isFile()) {
+                return;
+            }
+            String text = FileUtil.readFromFile(file);
+            if (StringUtil.isEmpty(text)) {
+                return;
+            }
+            JSONObject json = new JSONObject(text);
+            holdEnteredAt = json.optLong("holdEnteredAt", 0L);
+            awaitingResume = json.optBoolean("awaitingResume", false);
+            resumeAt = json.optLong("resumeAt", 0L);
+            pendingSwitchUid = json.optString("pendingSwitchUid", "");
+            runStartTime = json.optLong("runStartTime", 0L);
+            runStartUid = json.optString("runStartUid", "");
+            long now = System.currentTimeMillis();
+            if (runStartTime <= 0L || runStartTime > now) {
+                runStartTime = 0L;
+            }
+            preserveRestoredWait = awaitingResume || holdEnteredAt > 0;
+            preserveRestoredRunStart = runStartTime > 0L && !StringUtil.isEmpty(runStartUid);
+        } catch (Throwable t) {
+            Log.printStackTrace(TAG + "#读取切号状态失败", t);
+        }
+    }
+
+    private static synchronized void saveState() {
+        try {
+            JSONObject json = new JSONObject();
+            json.put("holdEnteredAt", holdEnteredAt);
+            json.put("awaitingResume", awaitingResume);
+            json.put("resumeAt", resumeAt);
+            json.put("pendingSwitchUid", pendingSwitchUid == null ? "" : pendingSwitchUid);
+            json.put("runStartTime", runStartTime);
+            json.put("runStartUid", runStartUid == null ? "" : runStartUid);
+            File file = stateFile();
+            File parent = file.getParentFile();
+            if (parent != null && !parent.exists()) {
+                parent.mkdirs();
+            }
+            FileUtil.write2File(json.toString(2), file);
+        } catch (Throwable t) {
+            Log.printStackTrace(TAG + "#保存切号状态失败", t);
+        }
     }
 
     /** 日志统一用登录名(loginId)显示账号，查不到再退回 uid。 */

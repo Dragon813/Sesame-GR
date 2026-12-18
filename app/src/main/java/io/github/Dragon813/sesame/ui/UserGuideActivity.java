@@ -28,7 +28,7 @@ import io.github.Dragon813.sesame.util.Log;
 
 /**
  * 使用说明查看页:
- * 读取与 log 目录平级的 使用说明yyyyMMddHHmm.md（APK 内置 assets/使用说明.md 释放时按编译时间重命名）。
+ * 读取与 log 目录平级的 使用说明.md（APK 内置 assets/使用说明.md 释放到 sesame 根目录）。
  * 文档层级：一级“一、”、二级“（一）”可折叠；三级“1.”与四级“（1）”都按正文普通格式逐行显示，
  * 跟随二级展开收起，不单独折叠。
  * 支持关键词搜索高亮，以及展开/收起各层级。
@@ -90,7 +90,9 @@ public class UserGuideActivity extends BaseActivity {
     }
 
     private void loadGuide() {
-        // 每次打开前先尝试释放 APK 内置的使用说明, 已存在同编译日期文件时跳过
+        // 副标题固定显示 使用说明 + 该版本的编译日期(yyyyMMdd)
+        setBaseSubtitle(FileUtil.USER_GUIDE_FILE_PREFIX + FileUtil.getUserGuideBuildDate());
+        // 每次打开前先尝试释放 APK 内置的使用说明, 同名文件内容一致时跳过写盘
         try {
             FileUtil.releaseUserGuide(getAssets().open(FileUtil.USER_GUIDE_ASSET_NAME));
         } catch (Throwable ignored) {
@@ -98,18 +100,11 @@ public class UserGuideActivity extends BaseActivity {
         File file = FileUtil.findUserGuideFile();
         String text = null;
         if (file != null) {
-            String name = file.getName();
-            int dot = name.lastIndexOf('.');
-            if (dot > 0) {
-                name = name.substring(0, dot);
-            }
-            setBaseSubtitle(name);
             text = FileUtil.readFromFile(file);
         }
         if (TextUtils.isEmpty(text) || TextUtils.isEmpty(text.trim())) {
             // 外部目录不可写(如未授予所有文件访问权限)时直接读 APK 内置文档, 保证使用说明始终可查看
             text = readAssetText();
-            setBaseSubtitle(getString(R.string.user_guide));
         }
         if (TextUtils.isEmpty(text)) {
             showMessage("未找到使用说明文件，请确认已授予存储权限。");

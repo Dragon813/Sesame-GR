@@ -194,10 +194,10 @@ public class DdConfig {
         /** 成员所属应贴角色组: uid -> 角色名, 仅作分组标记, 不参与执行 */
         public Map<Long, String> memberRoles = new LinkedHashMap<>();
 
-        /** 应贴提醒 | 是否启用本群的应贴提醒(单选框, 不打勾时提醒逻辑与时间输入框均不生效); 新群默认不勾选 */
+        /** 应贴提醒 | 是否启用本群的应贴提醒(由提醒方式等效控制: 选“不提醒”即关闭); 默认关闭 */
         public boolean beRemindEnabled = false;
 
-        /** 应贴提醒 | 用户是否在设置页显式设置过本群提醒开关; 旧配置缺该字段视为未设置, 界面按未勾选处理 */
+        /** 应贴提醒 | 旧版单选框是否显式设置过, 现界面已改用提醒方式控制, 仅保留以兼容旧配置 */
         public boolean beRemindEnabledSet = false;
 
         /** 应贴提醒 | 提醒时间范围(HH:mm-HH:mm), 默认 18:00-23:00 */

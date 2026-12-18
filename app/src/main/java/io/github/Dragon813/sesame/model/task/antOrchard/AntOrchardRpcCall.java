@@ -69,10 +69,12 @@ public class AntOrchardRpcCall {
     }
 
     // 主要修复：统一方法签名，只保留一个orchardSpreadManure方法
-    public static String orchardSpreadManure(Boolean useBatchSpread, String wua) {
+    // plantScene 决定给哪个场景施肥（main 主场景 / yeb 余额宝场景），服务端按该参数区分场景
+    public static String orchardSpreadManure(String plantScene, Boolean useBatchSpread, String wua) {
+        String scene = (plantScene == null || plantScene.isEmpty()) ? "main" : plantScene;
         // 修复：正确格式化布尔值
         String useBatchSpreadStr = Boolean.TRUE.equals(useBatchSpread) ? "true" : "false";
-        return ApplicationHook.requestString("com.alipay.antfarm.orchardSpreadManure", "[{\"plantScene\":\"main\",\"requestType\":\"NORMAL\",\"sceneCode\":\"ORCHARD\",\"source\":\"ch_appcenter__chsub_9patch\",\"useBatchSpread\":" + useBatchSpreadStr + ",\"version\":\"" + VERSION + "\",\"wua\":\"" + (wua != null ? wua : "") + "\"}]");
+        return ApplicationHook.requestString("com.alipay.antfarm.orchardSpreadManure", "[{\"plantScene\":\"" + scene + "\",\"requestType\":\"NORMAL\",\"sceneCode\":\"ORCHARD\",\"source\":\"ch_appcenter__chsub_9patch\",\"useBatchSpread\":" + useBatchSpreadStr + ",\"version\":\"" + VERSION + "\",\"wua\":\"" + (wua != null ? wua : "") + "\"}]");
     }
 
     public static String receiveTaskAward(String sceneCode, String taskType) {
