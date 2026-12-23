@@ -8,11 +8,13 @@ import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
+import android.graphics.Paint;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.TypedValue;
 import android.view.Menu;
 import android.view.MenuItem;
 import android.view.View;
@@ -79,6 +81,9 @@ public class MainActivity extends BaseActivity {
 
     private TextView tvStatistics;
 
+    /** 统计区基准字号(px)，用于每次重新计算不换行的最大字号 */
+    private float baseStatisticsTextSize = 0f;
+
     // 主界面 GitHub 开源编译版校验文字
     private TextView tvGithubBuild;
 
@@ -141,6 +146,7 @@ public class MainActivity extends BaseActivity {
         } catch (Throwable ignored) {
         }
         tvStatistics = findViewById(R.id.tv_statistics);
+        baseStatisticsTextSize = tvStatistics.getTextSize();
         tvGithubBuild = findViewById(R.id.tv_github_build);
         ViewAppInfo.checkRunType();
         // 未确认前显示"已加载", 避免探测期间闪现"已关闭", 超时后才降级
@@ -167,7 +173,7 @@ public class MainActivity extends BaseActivity {
                             break;
                         case "io.github.Dragon813.sesame.update":
                             Statistics.load();
-                            tvStatistics.setText(Statistics.getText(MainActivity.this));
+                            setStatisticsText();
                             break;
                     }
                 }
@@ -195,6 +201,60 @@ public class MainActivity extends BaseActivity {
         prewarmWebView();
         checkUpdate();
         refreshGithubBuildBadge();
+    }
+
+    /** 设置统计文本，并统一缩小字号保证最长一行也不换行 */
+    private void setStatisticsText() {
+        tvStatistics.setText(Statistics.getText(this));
+        tvStatistics.post(this::fitStatisticsText);
+    }
+
+    /** 按当前可用宽度二分查找能让所有行都不换行的最大字号，统一应用到统计文本 */
+    private void fitStatisticsText() {
+        if (tvStatistics == null || baseStatisticsTextSize <= 0f) {
+            return;
+        }
+        CharSequence text = tvStatistics.getText();
+        View parent = (View) tvStatistics.getParent();
+        if (text == null || parent == null) {
+            return;
+        }
+        int availableWidth = parent.getWidth() - parent.getPaddingLeft() - parent.getPaddingRight()
+                - tvStatistics.getPaddingLeft() - tvStatistics.getPaddingRight();
+        if (availableWidth <= 0) {
+            return;
+        }
+        String[] lines = text.toString().split("\n");
+        Paint paint = tvStatistics.getPaint();
+        // 默认保持现有字号，只有放不下时才缩小，绝不放大
+        paint.setTextSize(baseStatisticsTextSize);
+        float maxWidth = 0f;
+        for (String line : lines) {
+            maxWidth = Math.max(maxWidth, paint.measureText(line));
+        }
+        if (maxWidth <= availableWidth) {
+            if (tvStatistics.getTextSize() != baseStatisticsTextSize) {
+                tvStatistics.setTextSize(TypedValue.COMPLEX_UNIT_PX, baseStatisticsTextSize);
+            }
+            return;
+        }
+        float low = baseStatisticsTextSize * 0.5f;
+        float high = baseStatisticsTextSize;
+        for (int i = 0; i < 20; i++) {
+            float mid = (low + high) / 2f;
+            paint.setTextSize(mid);
+            maxWidth = 0f;
+            for (String line : lines) {
+                maxWidth = Math.max(maxWidth, paint.measureText(line));
+            }
+            if (maxWidth <= availableWidth) {
+                low = mid;
+            }
+            else {
+                high = mid;
+            }
+        }
+        tvStatistics.setTextSize(TypedValue.COMPLEX_UNIT_PX, low);
     }
 
     /** 读取 res/raw 下的文本资源，用于加载较大的启动提示/更新日志，避免 strings.xml 触发 STRING_TOO_LARGE */
@@ -299,7 +359,7 @@ public class MainActivity extends BaseActivity {
             try {
                 Statistics.load();
                 Statistics.updateDay(Calendar.getInstance());
-                tvStatistics.setText(Statistics.getText(MainActivity.this));
+                setStatisticsText();
             } catch (Exception e) {
                 Log.printStackTrace(e);
             }
@@ -437,7 +497,7 @@ public class MainActivity extends BaseActivity {
 
             case 9:
                 if (FileUtil.copyTo(FileUtil.getExportedStatisticsFile(), FileUtil.getStatisticsFile())) {
-                    tvStatistics.setText(Statistics.getText(MainActivity.this));
+                    setStatisticsText();
                     ToastUtil.show(this, "导入成功！");
                 }
                 break;
@@ -553,28 +613,28 @@ public class MainActivity extends BaseActivity {
         final List<String> labels = new ArrayList<>();
         ids.add(null);
         labels.add("默认");
-        // 当前登录的钉钉账号固定使用 config_v2_<钉钉uid>.json, 不迁移旧命名的配置文件
+        // 账号配置统一按钉钉uid建目录, 与钉钉进程读取的是同一份, 不迁移旧命名目录
         if (currentUid > 0L) {
             ids.add(String.valueOf(currentUid));
             labels.add(ddAccountLabel(currentNick, currentUid));
         }
         for (Map.Entry<String, DdConfigV2> entry : profiles.entrySet()) {
             DdConfigV2 profile = entry.getValue();
-            // 同一钉钉账号的历史命名文件(如支付宝 userId)不再展示和写入
-            if (currentUid > 0L && profile != null && profile.getAccountUid() == currentUid) {
+            // 只展示带钉钉 uid 的账号配置: 目录键就是 uid, 历史无账号标识的目录不再展示,
+            // 也不用会话 userId 当账号键打开
+            if (profile == null || profile.getAccountUid() <= 0L) {
                 continue;
             }
-            String label;
-            if (profile != null && profile.getAccountUid() > 0L) {
-                label = "钉钉账号 " + profile.getAccountUid();
-            } else if (profile != null && profile.getAccountUserId() != null
-                    && !profile.getAccountUserId().isEmpty()) {
-                label = "钉钉账号 " + profile.getAccountUserId();
-            } else {
-                label = "配置 " + entry.getKey();
+            long uid = profile.getAccountUid();
+            if (uid == currentUid) {
+                continue;
             }
-            ids.add(entry.getKey());
-            labels.add(label);
+            String key = String.valueOf(uid);
+            if (ids.contains(key)) {
+                continue;
+            }
+            ids.add(key);
+            labels.add("钉钉账号 " + uid);
         }
         final String[] items = labels.toArray(new String[0]);
 

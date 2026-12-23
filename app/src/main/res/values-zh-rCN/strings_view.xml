@@ -6,6 +6,16 @@
     <string name="clear_file">清空文件</string>
     <string name="scroll_to_top">跳到顶部</string>
     <string name="scroll_to_bottom">跳到底部</string>
+    <string name="zoom_out_font">缩小字体</string>
+    <string name="zoom_in_font">放大字体</string>
+    <string name="log_filter">筛选内容</string>
+    <string name="log_filter_hint">关键字(空格分隔选与或)</string>
+    <string name="log_filter_confirm">筛选</string>
+    <string name="log_filter_clear">清除</string>
+    <string name="log_filter_count">显示 %1$s / 共 %2$s 行</string>
+    <string name="log_filter_multi_hint">多个关键字用空格分隔</string>
+    <string name="log_filter_mode_all">与</string>
+    <string name="log_filter_mode_any">或</string>
     <string name="copy_the_url">复制链接</string>
     <string name="copy_success">复制成功</string>
 </resources>

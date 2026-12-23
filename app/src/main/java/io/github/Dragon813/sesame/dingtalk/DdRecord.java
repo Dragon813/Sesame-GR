@@ -23,7 +23,7 @@ public class DdRecord {
 
     private static File stateFile;
 
-    /** 状态文件所属账号: 优先 userId, 其次 uid */
+    /** 状态文件所属账号: 钉钉数字 uid, 与配置目录一致 */
     private static String stateAccount = "";
 
     /** 当前已加载状态文件对应的账号 key */
@@ -187,12 +187,11 @@ public class DdRecord {
 
     /**
      * 钉钉进程取到当前账号后调用, 用于按账号隔离状态文件。
+     *
+     * <p>账号键只使用钉钉数字 uid, 与配置文件目录保持一致, 不再退回会话 userId。</p>
      */
     public static synchronized void bindAccount(long uid, String userId) {
-        String key = userId == null ? "" : userId.trim();
-        if (key.isEmpty() && uid > 0L) {
-            key = String.valueOf(uid);
-        }
+        String key = DdConfigV2.accountKey(uid);
         if (key.isEmpty() || key.equals(stateAccount)) {
             return;
         }
@@ -218,18 +217,13 @@ public class DdRecord {
         loadState();
     }
 
-    /** 优先使用钉钉进程绑定的账号, 未绑定时从 account.json 读取一次 */
+    /** 优先使用钉钉进程绑定的账号(钉钉数字 uid), 未绑定时从 account.json 读取一次 */
     private static String resolveAccount() {
         if (!stateAccount.isEmpty()) {
             return stateAccount;
         }
-        JSONObject account = DdAccount.load();
-        String userId = account.optString("userId", "").trim();
-        long uid = account.optLong("uid", 0L);
-        if (userId.isEmpty() && uid > 0L) {
-            userId = String.valueOf(uid);
-        }
-        stateAccount = userId;
+        long uid = DdAccount.load().optLong("uid", 0L);
+        stateAccount = DdConfigV2.accountKey(uid);
         return stateAccount.isEmpty() ? "default" : stateAccount;
     }
 

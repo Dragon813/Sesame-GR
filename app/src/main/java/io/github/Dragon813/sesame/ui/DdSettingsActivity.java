@@ -22,6 +22,7 @@ import android.text.SpannableStringBuilder;
 import android.text.Spanned;
 import android.text.TextUtils;
 import android.text.TextWatcher;
+import android.text.style.BackgroundColorSpan;
 import android.text.style.ForegroundColorSpan;
 import android.text.style.RelativeSizeSpan;
 import android.util.TypedValue;
@@ -32,6 +33,7 @@ import android.view.MenuItem;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.AbsListView;
 import android.widget.AdapterView;
@@ -155,6 +157,17 @@ public class DdSettingsActivity extends BaseActivity {
     private final Handler logRefreshHandler = new Handler(Looper.getMainLooper());
     private Runnable logRefreshRunnable;
     private final List<LogTail> logTails = new ArrayList<>();
+
+    /** 日志页筛选条 */
+    private LinearLayout layoutDdLogFilter;
+    private EditText etDdLogFilter;
+    private TextView tvDdLogFilterStatus;
+    private TextView btnDdLogFilterMode;
+    private String ddLogFilterKeyword = "";
+    private boolean ddLogFilterMatchAll = false;
+    private static final int DD_LOG_TEXT_SIZE_STEP = 1;
+    private static final int DD_LOG_TEXT_SIZE_MIN = 10;
+    private static final int DD_LOG_TEXT_SIZE_MAX = 28;
 
     /** 进入页面后等待窗口获得焦点时, 对“基础”页做一次焦点/滚动复位 */
     private boolean pendingBasicFocusReset;
@@ -356,19 +369,20 @@ public class DdSettingsActivity extends BaseActivity {
         tabHost = findViewById(R.id.tab_dd_settings);
         svContent = findViewById(R.id.sv_dd_content);
         tabsScrollView = findViewById(R.id.sv_dd_tabs);
+        initDdLogFilterViews();
         tabHost.setup();
 
+        addTab("water", "要情", buildWaterTab());
+        addTab("records", "记录", buildRecordsTab());
+        addTab("runtime", "运行", buildRuntimeTab());
+        addTab("verify", "核贴", buildVerifyTab());
         addTab("basic", "基础", buildBasicTab());
         addTab("remind", "提醒", buildRemindTab());
         addTab("watering", "浇水", buildWateringTab());
         addTab("blindEmotion", "盲贴", buildBlindEmotionTab());
         addTab("emotion", "互贴", buildEmotionTab());
-        addTab("verify", "核贴", buildVerifyTab());
-        addTab("taEmotion", "贴情", buildTaEmotionTab());
         addTab("beEmotion", "应贴", buildBeEmotionTab());
-        addTab("water", "要情", buildWaterTab());
-        addTab("records", "记录", buildRecordsTab());
-        addTab("runtime", "运行", buildRuntimeTab());
+        addTab("taEmotion", "贴情", buildTaEmotionTab());
         addTab("capture", "抓包", buildCaptureTab());
         // 进入“贴贴”页自动向钉钉进程刷新群列表, 不再放手动按钮
         tabHost.setOnTabChangedListener(tabTag -> {
@@ -385,8 +399,14 @@ public class DdSettingsActivity extends BaseActivity {
                 tabsScrollView.post(this::centerCurrentTab);
             }
             // 切换选项卡时回到顶部; 记录/运行/抓包页则直接滚到日志末尾
-            boolean logTab = "water".equals(tabTag) || "records".equals(tabTag)
-                    || "runtime".equals(tabTag) || "capture".equals(tabTag);
+            boolean logTab = isLogTab(tabTag);
+            if (logTab) {
+                applyDdLogTextSize();
+                updateDdLogFilterStatus();
+            } else {
+                resetDdLogFilterOnLeave();
+            }
+            invalidateOptionsMenu();
             if (svContent != null) {
                 if (logTab) {
                     svContent.post(() -> svContent.fullScroll(View.FOCUS_DOWN));
@@ -433,7 +453,7 @@ public class DdSettingsActivity extends BaseActivity {
                 resetContentFocusAndScroll();
             }
         });
-        tabHost.setCurrentTab(0);
+        tabHost.setCurrentTabByTag("basic");
         styleTabs();
         setupTabSwipe();
         // 首次进入默认展示“基础”, 同样需要清掉输入框默认焦点并回到顶部
@@ -4967,15 +4987,16 @@ public class DdSettingsActivity extends BaseActivity {
 
     /** 当前编辑的配置是否对应钉钉当前登录账号; 其它账号的配置不能拿群缓存做判断。 */
     private boolean isCurrentAccountConfig() {
-        if (!config.hasAccount()) {
+        // 账号键统一为钉钉 uid: 目录名就是账号, 不再依赖配置里可能过期的账号字段
+        String key = userId == null ? "" : userId.trim();
+        if (key.isEmpty()) {
             return true;
         }
         try {
-            JSONObject account = DdAccount.load();
-            return config.matchesAccount(account.optLong("uid", 0L),
-                    account.optString("userId", ""), account.optString("corpId", ""));
+            long currentUid = DdAccount.load().optLong("uid", 0L);
+            return currentUid > 0L && String.valueOf(currentUid).equals(key);
         } catch (Throwable t) {
-            return true;
+            return false;
         }
     }
 
@@ -4984,6 +5005,10 @@ public class DdSettingsActivity extends BaseActivity {
      * 群列表未就绪(钉钉未返回)时不做处理, 避免误删配置。
      */
     private void pruneLeftGroups() {
+        // "默认"配置是多账号共用的模板, 不能拿当前账号的群缓存去清理
+        if (userId == null || userId.trim().isEmpty()) {
+            return;
+        }
         Map<String, String> live = liveGroups();
         if (live.isEmpty()) {
             return;
@@ -5427,6 +5452,278 @@ public class DdSettingsActivity extends BaseActivity {
         return runtime ? DdRuntime.getLogFile() : DdRecord.getLogFile();
     }
 
+    /** 初始化工具栏筛选条 */
+    private void initDdLogFilterViews() {
+        layoutDdLogFilter = findViewById(R.id.layout_dd_log_filter);
+        etDdLogFilter = findViewById(R.id.et_dd_log_filter);
+        tvDdLogFilterStatus = findViewById(R.id.tv_dd_log_filter_status);
+        btnDdLogFilterMode = findViewById(R.id.btn_dd_log_filter_mode);
+        findViewById(R.id.btn_dd_log_filter).setOnClickListener(v -> applyDdLogFilterFromInput());
+        findViewById(R.id.btn_dd_log_filter_clear).setOnClickListener(v -> clearDdLogFilter());
+        btnDdLogFilterMode.setOnClickListener(v -> {
+            ddLogFilterMatchAll = !ddLogFilterMatchAll;
+            updateDdLogFilterModeView();
+            renderAllLogTails();
+        });
+        etDdLogFilter.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == EditorInfo.IME_ACTION_SEARCH) {
+                applyDdLogFilterFromInput();
+                return true;
+            }
+            return false;
+        });
+    }
+
+    private static boolean isLogTab(String tag) {
+        return "water".equals(tag) || "records".equals(tag)
+                || "runtime".equals(tag) || "capture".equals(tag);
+    }
+
+    private void updateDdLogFilterModeView() {
+        if (btnDdLogFilterMode != null) {
+            btnDdLogFilterMode.setText(ddLogFilterMatchAll
+                    ? R.string.log_filter_mode_all : R.string.log_filter_mode_any);
+        }
+    }
+
+    private void toggleDdLogFilterBar() {
+        if (layoutDdLogFilter == null) {
+            return;
+        }
+        if (layoutDdLogFilter.getVisibility() == View.VISIBLE) {
+            layoutDdLogFilter.setVisibility(View.GONE);
+            hideDdLogKeyboard();
+            return;
+        }
+        layoutDdLogFilter.setVisibility(View.VISIBLE);
+        if (etDdLogFilter != null) {
+            etDdLogFilter.setText(ddLogFilterKeyword);
+            etDdLogFilter.requestFocus();
+            etDdLogFilter.postDelayed(() -> {
+                InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+                if (imm != null) {
+                    imm.showSoftInput(etDdLogFilter, InputMethodManager.SHOW_IMPLICIT);
+                }
+            }, 150);
+        }
+    }
+
+    private void hideDdLogKeyboard() {
+        if (etDdLogFilter == null) {
+            return;
+        }
+        InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        if (imm != null) {
+            imm.hideSoftInputFromWindow(etDdLogFilter.getWindowToken(), 0);
+        }
+        etDdLogFilter.clearFocus();
+    }
+
+    private void applyDdLogFilterFromInput() {
+        if (etDdLogFilter == null) {
+            return;
+        }
+        String keyword = etDdLogFilter.getText().toString().trim();
+        etDdLogFilter.setText(keyword);
+        etDdLogFilter.setSelection(keyword.length());
+        ddLogFilterKeyword = keyword;
+        renderAllLogTails();
+        hideDdLogKeyboard();
+    }
+
+    private void clearDdLogFilter() {
+        if (etDdLogFilter != null) {
+            etDdLogFilter.setText("");
+        }
+        ddLogFilterKeyword = "";
+        ddLogFilterMatchAll = false;
+        updateDdLogFilterModeView();
+        if (layoutDdLogFilter != null) {
+            layoutDdLogFilter.setVisibility(View.GONE);
+        }
+        if (tvDdLogFilterStatus != null) {
+            tvDdLogFilterStatus.setText("");
+        }
+        renderAllLogTails();
+        hideDdLogKeyboard();
+    }
+
+    /** 离开日志选项卡时清掉筛选状态并恢复全文 */
+    private void resetDdLogFilterOnLeave() {
+        boolean hadFilter = (ddLogFilterKeyword != null && !ddLogFilterKeyword.isEmpty())
+                || (layoutDdLogFilter != null && layoutDdLogFilter.getVisibility() == View.VISIBLE);
+        if (!hadFilter) {
+            return;
+        }
+        if (etDdLogFilter != null) {
+            etDdLogFilter.setText("");
+        }
+        ddLogFilterKeyword = "";
+        ddLogFilterMatchAll = false;
+        updateDdLogFilterModeView();
+        if (layoutDdLogFilter != null) {
+            layoutDdLogFilter.setVisibility(View.GONE);
+        }
+        if (tvDdLogFilterStatus != null) {
+            tvDdLogFilterStatus.setText("");
+        }
+        renderAllLogTails();
+        hideDdLogKeyboard();
+    }
+
+    private void renderAllLogTails() {
+        for (LogTail tail : logTails) {
+            renderLogTail(tail);
+        }
+        updateDdLogFilterStatus();
+    }
+
+    private LogTail currentLogTail() {
+        if (tabHost == null) {
+            return null;
+        }
+        String tag = tabHost.getCurrentTabTag();
+        for (LogTail tail : logTails) {
+            if (tail.tabTag.equals(tag)) {
+                return tail;
+            }
+        }
+        return null;
+    }
+
+    private void updateDdLogFilterStatus() {
+        if (tvDdLogFilterStatus == null) {
+            return;
+        }
+        String keyword = ddLogFilterKeyword == null ? "" : ddLogFilterKeyword.trim();
+        if (keyword.isEmpty()) {
+            tvDdLogFilterStatus.setText("");
+            return;
+        }
+        LogTail current = currentLogTail();
+        if (current == null) {
+            tvDdLogFilterStatus.setText("");
+            return;
+        }
+        tvDdLogFilterStatus.setText(getString(R.string.log_filter_count,
+                String.valueOf(current.matchedCount), String.valueOf(current.totalCount)));
+    }
+
+    private void renderLogTail(LogTail tail) {
+        if (tail == null || tail.body == null) {
+            return;
+        }
+        String raw = tail.raw.toString();
+        String keyword = ddLogFilterKeyword == null ? "" : ddLogFilterKeyword.trim();
+        String[] keywords = keyword.isEmpty()
+                ? new String[0] : keyword.toLowerCase(Locale.ROOT).split("\\s+");
+        String[] lines = raw.split("\n", -1);
+        int total = lines.length;
+        if (raw.isEmpty() || (total > 0 && lines[total - 1].isEmpty())) {
+            total = Math.max(0, total - 1);
+        }
+        tail.totalCount = total;
+        if (keywords.length == 0) {
+            tail.matchedCount = total;
+            tail.body.setText(raw);
+            return;
+        }
+        SpannableStringBuilder sb = new SpannableStringBuilder();
+        int matched = 0;
+        for (int i = 0; i < total; i++) {
+            String line = lines[i];
+            if (!matchesDdLogFilter(line, keywords)) {
+                continue;
+            }
+            if (matched > 0) {
+                sb.append('\n');
+            }
+            appendHighlightedLine(sb, line, keywords);
+            matched++;
+        }
+        tail.matchedCount = matched;
+        tail.body.setText(sb);
+    }
+
+    private boolean matchesDdLogFilter(String line, String[] keywords) {
+        String low = line.toLowerCase(Locale.ROOT);
+        if (ddLogFilterMatchAll) {
+            for (String keyword : keywords) {
+                if (!low.contains(keyword)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        for (String keyword : keywords) {
+            if (low.contains(keyword)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void appendHighlightedLine(SpannableStringBuilder sb, String line, String[] keywords) {
+        String lower = line.toLowerCase(Locale.ROOT);
+        int pos = 0;
+        int length = line.length();
+        while (pos < length) {
+            int best = -1;
+            int bestLen = 0;
+            for (String keyword : keywords) {
+                int idx = lower.indexOf(keyword, pos);
+                if (idx >= 0 && (best < 0 || idx < best
+                        || (idx == best && keyword.length() > bestLen))) {
+                    best = idx;
+                    bestLen = keyword.length();
+                }
+            }
+            if (best < 0) {
+                sb.append(line.substring(pos));
+                break;
+            }
+            if (best > pos) {
+                sb.append(line, pos, best);
+            }
+            int start = sb.length();
+            sb.append(line, best, best + bestLen);
+            int end = sb.length();
+            sb.setSpan(new BackgroundColorSpan(0xFFFFE58F), start, end,
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            sb.setSpan(new ForegroundColorSpan(0xFF1F2937), start, end,
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            pos = best + bestLen;
+        }
+    }
+
+    private int getDdLogTextSize() {
+        int value = DdConfigV2.INSTANCE.logTextSizeValue();
+        return Math.max(DD_LOG_TEXT_SIZE_MIN, Math.min(DD_LOG_TEXT_SIZE_MAX, value));
+    }
+
+    private void applyDdLogTextSize() {
+        float size = getDdLogTextSize();
+        for (LogTail tail : logTails) {
+            if (tail.body != null) {
+                tail.body.setTextSize(TypedValue.COMPLEX_UNIT_SP, size);
+            }
+        }
+    }
+
+    private void changeDdLogTextSize(int delta) {
+        int current = getDdLogTextSize();
+        int next = Math.max(DD_LOG_TEXT_SIZE_MIN, Math.min(DD_LOG_TEXT_SIZE_MAX, current + delta));
+        if (next == current) {
+            return;
+        }
+        ModelField<?> field = DdConfigV2.INSTANCE.get(DdConfigV2.F_LOG_TEXT_SIZE);
+        if (field != null) {
+            field.setObjectValue(next);
+        }
+        saveQuietly();
+        applyDdLogTextSize();
+    }
+
     /**
      * 记录类页面: 文字字体与主界面“浇水贴贴”一致, 追加刷新方式不变, 不提供刷新/清空按钮。
      */
@@ -5440,14 +5737,17 @@ public class DdSettingsActivity extends BaseActivity {
         path.setText(file.getAbsolutePath());
         layout.addView(path);
         TextView body = new TextView(this);
-        // 与主界面“浇水贴贴”一致: 常规字体 14sp, 不使用等宽字体
-        body.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        // 与主界面“浇水贴贴”一致: 常规字体默认 14sp, 不使用等宽字体
+        body.setTextSize(TypedValue.COMPLEX_UNIT_SP, getDdLogTextSize());
         body.setTextIsSelectable(true);
-        body.setText(readTail(file, 300));
+        String initial = readTail(file, 300);
+        body.setText(initial);
         layout.addView(body);
         LogTail tail = new LogTail(tabTag, file, body);
+        tail.raw.append(initial);
         tail.offset = file.exists() ? file.length() : 0;
         logTails.add(tail);
+        renderLogTail(tail);
         return layout;
     }
 
@@ -5463,8 +5763,11 @@ public class DdSettingsActivity extends BaseActivity {
         final String tabTag;
         final File file;
         final TextView body;
+        final StringBuilder raw = new StringBuilder();
         long offset;
         byte[] pending;
+        int matchedCount;
+        int totalCount;
 
         LogTail(String tabTag, File file, TextView body) {
             this.tabTag = tabTag;
@@ -5508,8 +5811,12 @@ public class DdSettingsActivity extends BaseActivity {
         long length = file.exists() ? file.length() : 0;
         if (length < tail.offset) {
             tail.pending = null;
-            tail.body.setText(readTail(file, 300));
+            String reset = readTail(file, 300);
+            tail.raw.setLength(0);
+            tail.raw.append(reset);
             tail.offset = length;
+            renderLogTail(tail);
+            updateDdLogFilterStatus();
             return;
         }
         if (length == tail.offset) {
@@ -5543,10 +5850,13 @@ public class DdSettingsActivity extends BaseActivity {
             return;
         }
         tail.pending = Arrays.copyOfRange(data, lastNewline + 1, data.length);
-        tail.body.append(new String(data, 0, lastNewline + 1, StandardCharsets.UTF_8));
-        if (tabHost != null && tail.tabTag.equals(tabHost.getCurrentTabTag())
-                && svContent != null) {
-            svContent.post(() -> svContent.fullScroll(View.FOCUS_DOWN));
+        tail.raw.append(new String(data, 0, lastNewline + 1, StandardCharsets.UTF_8));
+        renderLogTail(tail);
+        if (tabHost != null && tail.tabTag.equals(tabHost.getCurrentTabTag())) {
+            updateDdLogFilterStatus();
+            if (svContent != null) {
+                svContent.post(() -> svContent.fullScroll(View.FOCUS_DOWN));
+            }
         }
     }
 
@@ -5649,14 +5959,17 @@ public class DdSettingsActivity extends BaseActivity {
         DdConfigV2.INSTANCE.setSpecialWaterList(new LinkedHashMap<>(config.specialWaterList));
         DdConfigV2.INSTANCE.setRemindWaterGroups(new LinkedHashSet<>(config.remindWaterGroups));
 
-        // 记录保存时钉钉当前账号, 供钉钉进程执行前校验
-        JSONObject account = DdAccount.load();
-        long accountUid = account.optLong("uid", 0L);
-        String accountUserId = account.optString("userId", "");
-        if (accountUid > 0L || !accountUserId.isEmpty()) {
-            DdConfigV2.INSTANCE.setAccountUid(accountUid);
-            DdConfigV2.INSTANCE.setAccountUserId(accountUserId);
-            DdConfigV2.INSTANCE.setAccountCorpId(account.optString("corpId", ""));
+        // 账号信息只在编辑当前登录账号的账号配置时写入, 避免把当前账号写到其它账号的配置里(配置串号);
+        // "默认"配置会被新账号继承, 同样不写账号信息
+        if (userId != null && !userId.trim().isEmpty() && isCurrentAccountConfig()) {
+            JSONObject account = DdAccount.load();
+            long accountUid = account.optLong("uid", 0L);
+            String accountUserId = account.optString("userId", "");
+            if (accountUid > 0L || !accountUserId.isEmpty()) {
+                DdConfigV2.INSTANCE.setAccountUid(accountUid);
+                DdConfigV2.INSTANCE.setAccountUserId(accountUserId);
+                DdConfigV2.INSTANCE.setAccountCorpId(account.optString("corpId", ""));
+            }
         }
     }
 
@@ -5861,6 +6174,9 @@ public class DdSettingsActivity extends BaseActivity {
                     InputType.TYPE_CLASS_NUMBER, true, text -> {
                         intField.setConfigValue(text);
                         saveQuietly();
+                        if (DdConfigV2.F_LOG_TEXT_SIZE.equals(code)) {
+                            applyDdLogTextSize();
+                        }
                     });
         }
         if (field instanceof StringModelField) {
@@ -6568,15 +6884,39 @@ public class DdSettingsActivity extends BaseActivity {
 
     @Override
     public boolean onCreateOptionsMenu(Menu menu) {
+        MenuItem filterItem = menu.add(0, 9, 0, R.string.log_filter);
+        filterItem.setIcon(R.drawable.ic_menu_search);
+        filterItem.setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS);
         menu.add(0, 1, 1, "导出配置");
         menu.add(0, 2, 2, "导入配置");
         menu.add(0, 3, 3, "删除配置");
+        menu.add(0, 4, 4, getString(R.string.zoom_out_font));
+        menu.add(0, 5, 5, getString(R.string.zoom_in_font));
         return super.onCreateOptionsMenu(menu);
+    }
+
+    @Override
+    public boolean onPrepareOptionsMenu(Menu menu) {
+        MenuItem filterItem = menu.findItem(9);
+        if (filterItem != null) {
+            String tag = tabHost == null ? null : tabHost.getCurrentTabTag();
+            filterItem.setVisible(isLogTab(tag));
+        }
+        return super.onPrepareOptionsMenu(menu);
     }
 
     @Override
     public boolean onOptionsItemSelected(MenuItem item) {
         switch (item.getItemId()) {
+            case 4:
+                changeDdLogTextSize(-DD_LOG_TEXT_SIZE_STEP);
+                return true;
+            case 5:
+                changeDdLogTextSize(DD_LOG_TEXT_SIZE_STEP);
+                return true;
+            case 9:
+                toggleDdLogFilterBar();
+                return true;
             case 1:
                 Intent exportIntent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
                 exportIntent.addCategory(Intent.CATEGORY_OPENABLE);
@@ -6595,10 +6935,11 @@ public class DdSettingsActivity extends BaseActivity {
             case 3:
                 new AlertDialog.Builder(this).setTitle("警告").setMessage("确认删除该配置？")
                         .setPositiveButton(R.string.ok, (dialog, id) -> {
-                            // 只删配置文件, 保留同目录下的 status.json(当天贴贴状态)等运行记录
+                            // 与支付宝侧一致: 账号配置删除整个账号目录(含 status.json 等运行记录);
+                            // "默认"配置只删默认配置文件
                             File target = userId == null || userId.trim().isEmpty()
                                     ? DdConfigV2.getDefaultFile()
-                                    : DdConfigV2.getUserConfigFile(userId);
+                                    : DdConfigV2.getUserConfigDirectory(userId);
                             if (FileUtil.deleteFile(target)) {
                                 ToastUtil.show(this, "配置删除成功");
                             } else {

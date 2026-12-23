@@ -1,12 +1,15 @@
 package io.github.Dragon813.sesame.dingtalk;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 
 import java.io.File;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Date;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -30,9 +33,10 @@ import lombok.Data;
 /**
  * 钉钉侧独立配置(ConfigV2 风格)。
  *
- * <p>整份配置使用 Jackson 序列化为 {@code config_v2_<账号>.json}, 基础项以
+ * <p>整份配置使用 Jackson 序列化为 {@code config/&lt;钉钉uid&gt;/config_v2.json}, 基础项以
  * {@link ModelFields} 声明, 群/成员与合种水量列表作为附加段落一起持久化。
- * 与支付宝侧 ConfigV2 完全独立, 仅在设置页复用 ModelField 组件。</p>
+ * 账号归属由目录名(钉钉 uid)决定, 与支付宝侧 ConfigV2 一样一个账号只有一份配置,
+ * 不再扫描多份配置按版本号择新; 与支付宝侧完全独立, 仅在设置页复用 ModelField 组件。</p>
  */
 @Data
 public class DdConfigV2 {
@@ -57,15 +61,22 @@ public class DdConfigV2 {
     /** 损坏配置另存后缀, 保留现场避免被后续默认配置直接覆盖 */
     private static final String CORRUPT_SUFFIX = ".corrupt.";
 
+    /** 基础字段在 JSON 里的段落键, 跨进程合并时按字段粒度处理 */
+    private static final String MODEL_FIELD_KEY = "modelFieldsMap";
+
     @JsonIgnore
     public static final DdConfigV2 INSTANCE = new DdConfigV2();
 
     /**
-     * 当前内存配置所属账号(load/loadActive 时记录)。
+     * 当前内存配置所属账号(load 时记录)。
      * save 的目标账号与其不一致时拒绝写入, 防止切号竞态把上一账号的配置写进新账号文件。
      */
     @JsonIgnore
     private static String loadedUserId;
+
+    /** 上次加载/保存后的磁盘配置文本: 用于判断磁盘是否被另一个进程(模块页/钉钉进程)改过。 */
+    @JsonIgnore
+    private static String baselineJson;
 
     public static final String F_ENABLED = "enabled";
     public static final String F_INTERVAL = "intervalMinutes";
@@ -93,6 +104,7 @@ public class DdConfigV2 {
     public static final String F_RETRY = "retry";
     public static final String F_MESSAGE_KEEP_DAYS = "messageKeepDays";
     public static final String F_LOG_KEEP_DAYS = "logKeepDays";
+    public static final String F_LOG_TEXT_SIZE = "logTextSize";
     public static final String F_KEEP_ALIVE_ALIPAY = "keepAliveAlipayEnabled";
     public static final String F_KEEP_ALIVE_INTERVAL = "keepAliveIntervalMinutes";
     public static final String F_MESSAGE_INTERVAL = "messageSendIntervalSeconds";
@@ -125,7 +137,7 @@ public class DdConfigV2 {
             F_RECONCILE_MAX, F_RECONCILE_GAP, F_WATER_RANK_REFRESH, F_ONLY_CONFIGURED_GROUPS,
             F_WATER_MUTE_GROUP, F_WATER_CONTINUE_OVER200,
             F_GROUP_INTERVAL, F_RETRY,
-            F_MESSAGE_KEEP_DAYS, F_LOG_KEEP_DAYS,
+            F_MESSAGE_KEEP_DAYS, F_LOG_KEEP_DAYS, F_LOG_TEXT_SIZE,
             F_KEEP_ALIVE_ALIPAY, F_KEEP_ALIVE_INTERVAL,
             F_RUNTIME_LOG, F_CAPTURE
     };
@@ -174,7 +186,7 @@ public class DdConfigV2 {
     /** 核贴判断偏离间隔(毫秒): 钉钉贴贴时间与支付宝能量到账时间相差不超过该值时视为已确认。 */
     private int verifyDeviationMs = 800;
 
-    /** 配置保存版本号(毫秒), 多目录并存时以最新保存的那份为准。 */
+    /** 配置保存版本号(毫秒), 仅作排查参考; 账号归属由目录名决定, 不再用于多目录择新。 */
     private long revision;
 
     private String accountUserId = "";
@@ -226,6 +238,16 @@ public class DdConfigV2 {
         return bool(F_RUNTIME_LOG);
     }
 
+    /** 钉钉侧日志页字体大小(sp), 未配置时回退 14 */
+    @JsonIgnore
+    public int logTextSizeValue() {
+        int value = integer(F_LOG_TEXT_SIZE);
+        if (value <= 0) {
+            return 14;
+        }
+        return Math.max(10, Math.min(28, value));
+    }
+
     @JsonIgnore
     public boolean hasAccount() {
         return accountUid > 0L || (accountUserId != null && !accountUserId.isEmpty());
@@ -254,25 +276,56 @@ public class DdConfigV2 {
         return new File(DdConfig.getConfigDirectory(), DEFAULT_FILE_NAME);
     }
 
-    /** 账号配置目录: sesame/config/&lt;userId&gt; */
+    /** 账号配置目录: sesame/config/&lt;钉钉uid&gt; */
     public static File getUserConfigDirectory(String userId) {
         return new File(new File(DdConfig.getConfigDirectory(), USER_DIR_NAME),
                 safeUserId(userId));
     }
 
-    /** 账号配置文件: sesame/config/&lt;userId&gt;/config_v2.json */
+    /** 账号配置文件: sesame/config/&lt;钉钉uid&gt;/config_v2.json */
     public static File getUserConfigFile(String userId) {
         return new File(getUserConfigDirectory(userId), DEFAULT_FILE_NAME);
     }
 
     /**
-     * 读取指定用户的独立配置。
+     * 读取指定账号的独立配置(账号键只使用钉钉数字 uid, 不再退回会话 userId)。
      *
-     * <p>顺序: 用户配置(含临时文件/每日备份恢复) -&gt; 默认配置(仅全新账号继承) -&gt; 内置默认值。
-     * 账号文件存在但已损坏时不会用默认配置覆盖它(损坏内容会另存为 *.corrupt.*)。</p>
+     * <p>一个账号只有一份配置, 与支付宝侧一致直接读写账号目录下的 config_v2.json;
+     * 旧目录里的历史配置不做迁移和兼容。</p>
      */
     public static synchronized DdConfigV2 load(String userId) {
-        String safeId = userId == null ? "" : userId.trim();
+        return loadSingle(userId == null ? "" : userId.trim());
+    }
+
+    /**
+     * 按钉钉当前账号加载配置。
+     *
+     * <p>账号键只使用数字 uid(与设置页、记录目录一致), 不再退回会话 userId;
+     * 取不到 uid 时按支付宝侧逻辑回退默认配置, 不去用别的账号的配置。</p>
+     */
+    public static synchronized DdConfigV2 loadForAccount(long uid) {
+        String key = accountKey(uid);
+        // 与支付宝侧一致: 账号未知时使用默认配置, 避免读到/执行别的账号的配置
+        return loadSingle(key);
+    }
+
+    /**
+     * 账号键: 只使用钉钉数字 uid。
+     * 与支付宝侧一致, 一个账号只有一份配置, 不再按会话 userId / uid 各存一份。
+     */
+    public static String accountKey(long uid) {
+        return uid > 0L ? String.valueOf(uid) : "";
+    }
+
+    /**
+     * 单文件读取。
+     *
+     * <p>顺序: 账号配置(含临时文件/每日备份恢复) -&gt; 默认配置(仅全新账号继承) -&gt; 内置默认值。
+     * 账号文件存在但已损坏时不会用默认配置覆盖它(损坏内容会另存为 *.corrupt.*)。</p>
+     */
+    private static synchronized DdConfigV2 loadSingle(String safeId) {
+        // 换账号/重新加载时先清掉上一份配置的磁盘基线, 避免 save() 误判"无改动"而跳过初始化写入
+        baselineJson = null;
         File targetFile = safeId.isEmpty() ? getDefaultFile() : getUserConfigFile(safeId);
         boolean existed = targetFile.isFile();
         // 正式文件 -> 写入残留临时文件 -> 每日滚动备份
@@ -292,98 +345,34 @@ public class DdConfigV2 {
             INSTANCE.init = true;
             loadedUserId = safeId;
             if (!safeId.isEmpty() && fromDefault) {
-                // 新账号继承默认配置
+                // 新账号继承默认配置: 先清掉默认配置里可能残留的账号信息, 避免新账号带上别的账号标识
+                INSTANCE.setAccountUid(0L);
+                INSTANCE.setAccountUserId("");
+                INSTANCE.setAccountCorpId("");
                 INSTANCE.save(safeId);
             } else {
                 // 把当前版本新增的字段补进配置文件, 旧版本遗留/已删除的键原样保留
                 ensureFieldsOnDisk(targetFile, safeId);
             }
-            return INSTANCE;
-        }
-        INSTANCE.resetToDefaults();
-        INSTANCE.init = true;
-        loadedUserId = safeId;
-        if (safeId.isEmpty()) {
-            writeDefaultFile();
         } else {
-            INSTANCE.save(safeId);
-        }
-        return INSTANCE;
-    }
-
-    /**
-     * 钉钉进程读取与当前账号匹配的配置; 返回单例, 后续通过 {@link #toRuntimeConfig()} 使用。
-     */
-    public static synchronized DdConfigV2 loadActive(long uid, String userId, String corpId) {
-        DdConfigV2 newest = null;
-        File newestFile = null;
-        DdConfigV2 matched = null;
-        File matchedFile = null;
-        String currentId = userId == null ? "" : userId.trim();
-        if (currentId.isEmpty() && uid > 0L) {
-            currentId = String.valueOf(uid);
-        }
-        File configRoot = new File(DdConfig.getConfigDirectory(), USER_DIR_NAME);
-        File[] userDirs = configRoot.listFiles();
-        if (userDirs != null) {
-            for (File userDir : userDirs) {
-                if (userDir == null || !userDir.isDirectory()) {
-                    continue;
-                }
-                File file = new File(userDir, DEFAULT_FILE_NAME);
-                if (!file.isFile()) {
-                    continue;
-                }
-                DdConfigV2 candidate = readFile(file);
-                if (candidate == null) {
-                    // 当前账号的配置文件损坏时先尝试临时文件/每日备份恢复,
-                    // 否则会回退到别的账号配置或默认值, 表现为"掉配置"
-                    if (!currentId.isEmpty() && safeUserId(currentId).equals(userDir.getName())) {
-                        candidate = readWithRecovery(file, currentId);
-                        if (candidate != null) {
-                            DdRuntime.log("配置", "当前账号配置已从临时文件/备份恢复: "
-                                    + file.getAbsolutePath());
-                        }
-                    }
-                    if (candidate == null) {
-                        continue;
-                    }
-                }
-                if (newestFile == null || file.lastModified() > newestFile.lastModified()) {
-                    newest = candidate;
-                    newestFile = file;
-                }
-                if (candidate.hasAccount() && candidate.matchesAccount(uid, userId, corpId)
-                        && newerConfig(candidate, file, matched, matchedFile)) {
-                    matched = candidate;
-                    matchedFile = file;
-                }
-            }
-        }
-        if (matched != null) {
-            INSTANCE.applyParsed(matched);
-            DdRuntime.log("配置", "加载 " + matchedFile.getAbsolutePath()
-                    + " revision=" + matched.revision
-                    + " 提醒时间范围=" + matched.string(F_REMIND_UNSENT_RANGE));
-        } else if (newest != null) {
-            INSTANCE.applyParsed(newest);
-        } else {
-            DdConfigV2 def = readFile(getDefaultFile());
-            if (def != null) {
-                INSTANCE.applyParsed(def);
+            INSTANCE.resetToDefaults();
+            INSTANCE.init = true;
+            loadedUserId = safeId;
+            if (safeId.isEmpty()) {
+                writeDefaultFile();
             } else {
-                INSTANCE.resetToDefaults();
+                INSTANCE.save(safeId);
             }
         }
-        loadedUserId = currentId;
-        INSTANCE.init = true;
+        // 记录磁盘基线, 供 save() 判断磁盘是否被另一个进程改过
+        baselineJson = targetFile.isFile() ? FileUtil.readFromFile(targetFile) : null;
         return INSTANCE;
     }
 
     /**
-     * 列出已存在的钉钉账号配置: userId(目录名) -&gt; 配置。
+     * 列出已存在的钉钉账号配置: 目录名(钉钉 uid) -&gt; 配置。
      *
-     * <p>扫描 sesame/config/&lt;userId&gt;/config_v2.json, 供设置页展示钉钉账号列表。</p>
+     * <p>扫描 sesame/config/&lt;钉钉uid&gt;/config_v2.json, 供设置页展示钉钉账号列表。</p>
      */
     public static synchronized Map<String, DdConfigV2> listProfiles() {
         Map<String, File> newest = new LinkedHashMap<>();
@@ -432,30 +421,161 @@ public class DdConfigV2 {
                     + "]#拒绝写入[" + (target.isEmpty() ? "默认" : target) + "]");
             return false;
         }
+        File file = target.isEmpty() ? getDefaultFile() : getUserConfigFile(target);
+        // 无改动不写盘(与支付宝侧一致): 内存配置全部被磁盘基线包含时直接跳过,
+        // 不刷新 revision、不触发备份、不改文件时间; 磁盘被别的进程更新过则先重载
+        if (baselineJson != null && file.isFile()
+                && JsonUtil.isRewriteLossless(JsonUtil.toFormatJsonString(this), baselineJson)) {
+            reloadIfDiskChanged(file);
+            loadedUserId = target;
+            return true;
+        }
         this.revision = System.currentTimeMillis();
         String json = JsonUtil.toFormatJsonString(this);
-        File file = target.isEmpty() ? getDefaultFile() : getUserConfigFile(target);
         File parent = file.getParentFile();
         if (parent != null) {
             parent.mkdirs();
         }
         // 落盘时保留磁盘上旧版本遗留/已删除字段的键, 避免升级后保存把旧数据删掉
         if (file.isFile()) {
-            String merged = JsonUtil.mergeKeepingSourceKeys(FileUtil.readFromFile(file), json);
-            if (merged != null) {
-                json = merged;
+            String diskJson = FileUtil.readFromFile(file);
+            if (diskJson != null && !diskJson.trim().isEmpty()) {
+                if (baselineJson != null && !JsonUtil.isSameData(diskJson, baselineJson)) {
+                    // 磁盘在本次加载之后被另一个进程(模块页/钉钉进程)改过:
+                    // 只写回本进程改过的字段/段落, 其余采用磁盘值, 避免双方互相覆盖刚保存的改动
+                    String merged = mergeDiskKeepingLocal(json, diskJson, baselineJson);
+                    if (merged != null) {
+                        json = merged;
+                        applyMergedToMemory(json);
+                        DdRuntime.log("配置", "磁盘已被其他进程更新, 已合并本进程改动后保存");
+                    } else {
+                        // 合并异常时退回"保留磁盘旧键"的老路径, 保证仍能落盘
+                        String fallback = JsonUtil.mergeKeepingSourceKeys(diskJson, json);
+                        if (fallback != null) {
+                            json = fallback;
+                        }
+                    }
+                } else {
+                    String merged = JsonUtil.mergeKeepingSourceKeys(diskJson, json);
+                    if (merged != null) {
+                        json = merged;
+                    }
+                }
             }
         }
         boolean success = FileUtil.write2File(json, file);
         if (success) {
             loadedUserId = target;
-            // 每日滚动备份(全默认配置不备份, 避免把好的备份覆盖成默认值)
-            backupWithRolling(target);
+            baselineJson = json;
+            // 每日滚动备份: 与支付宝侧一致, 默认配置不做备份, 全默认配置也不备份
+            if (!target.isEmpty() && !isAllDefaultsValue()) {
+                backupWithRolling(target);
+            }
             DdRuntime.log("配置", "保存 " + (target.isEmpty() ? "默认" : target));
         } else {
             Log.error(TAG, "钉钉配置保存失败: " + file.getPath());
         }
         return success;
+    }
+
+    /**
+     * 无改动跳过写入时, 如果磁盘已被另一进程改过, 先把磁盘内容重载进内存, 避免界面继续用旧值。
+     */
+    private void reloadIfDiskChanged(File file) {
+        try {
+            String disk = FileUtil.readFromFile(file);
+            if (disk == null || disk.trim().isEmpty()
+                    || (baselineJson != null && JsonUtil.isSameData(disk, baselineJson))) {
+                return;
+            }
+            DdConfigV2 parsed = JsonUtil.copyMapper().readValue(disk, DdConfigV2.class);
+            applyParsed(parsed);
+            baselineJson = disk;
+            DdRuntime.log("配置", "磁盘已被其他进程更新, 本进程无改动, 已重载并跳过写入");
+        } catch (Throwable t) {
+            Log.printStackTrace(TAG, t);
+        }
+    }
+
+    /**
+     * 跨进程合并: 磁盘在本次加载之后被改过时, 只把本进程改过的字段/段落写回, 其余采用磁盘值。
+     *
+     * <p>与支付宝侧 ConfigV2 的 mergeDiskChanges 同原理: 基础字段按字段比对, 群/水量等段落按整段比对。</p>
+     */
+    private static String mergeDiskKeepingLocal(String memJson, String diskJson, String baseJson) {
+        try {
+            JsonNode mem = JsonUtil.copyMapper().readTree(memJson);
+            JsonNode disk = JsonUtil.copyMapper().readTree(diskJson);
+            JsonNode base = JsonUtil.copyMapper().readTree(baseJson);
+            if (mem == null || disk == null || !mem.isObject() || !disk.isObject()) {
+                return null;
+            }
+            ObjectNode merged = ((ObjectNode) disk).deepCopy();
+            Iterator<Map.Entry<String, JsonNode>> it = mem.fields();
+            while (it.hasNext()) {
+                Map.Entry<String, JsonNode> entry = it.next();
+                String key = entry.getKey();
+                JsonNode memValue = entry.getValue();
+                JsonNode diskValue = disk.get(key);
+                JsonNode baseValue = base == null ? null : base.get(key);
+                if (MODEL_FIELD_KEY.equals(key) && memValue != null && memValue.isObject()
+                        && diskValue != null && diskValue.isObject()
+                        && baseValue != null && baseValue.isObject()) {
+                    merged.set(key, mergeModelFields(memValue, diskValue, baseValue));
+                } else if (diskValue != null && baseValue != null && baseValue.equals(memValue)) {
+                    // 本进程没改这一段: 保留磁盘值(merged 里已经是磁盘值)
+                    continue;
+                } else if (memValue != null) {
+                    merged.set(key, memValue.deepCopy());
+                }
+            }
+            return JsonUtil.copyMapper().writerWithDefaultPrettyPrinter().writeValueAsString(merged);
+        } catch (Throwable t) {
+            Log.printStackTrace(TAG, t);
+            return null;
+        }
+    }
+
+    /** 基础字段按字段粒度合并: 本进程改过的字段用内存值, 未改的用磁盘值。 */
+    private static JsonNode mergeModelFields(JsonNode memModels, JsonNode diskModels, JsonNode baseModels) {
+        ObjectNode merged = ((ObjectNode) diskModels).deepCopy();
+        Iterator<Map.Entry<String, JsonNode>> models = memModels.fields();
+        while (models.hasNext()) {
+            Map.Entry<String, JsonNode> model = models.next();
+            JsonNode memFields = model.getValue();
+            JsonNode diskFields = diskModels.get(model.getKey());
+            JsonNode baseFields = baseModels.get(model.getKey());
+            if (memFields == null || !memFields.isObject() || diskFields == null || !diskFields.isObject()
+                    || baseFields == null || !baseFields.isObject()) {
+                if (memFields != null) {
+                    merged.set(model.getKey(), memFields.deepCopy());
+                }
+                continue;
+            }
+            ObjectNode out = ((ObjectNode) diskFields).deepCopy();
+            Iterator<Map.Entry<String, JsonNode>> fields = memFields.fields();
+            while (fields.hasNext()) {
+                Map.Entry<String, JsonNode> field = fields.next();
+                JsonNode baseField = baseFields.get(field.getKey());
+                if (baseField != null && baseField.equals(field.getValue())) {
+                    // 本进程未改动该字段: 保留磁盘值
+                    continue;
+                }
+                out.set(field.getKey(), field.getValue().deepCopy());
+            }
+            merged.set(model.getKey(), out);
+        }
+        return merged;
+    }
+
+    /** 合并后的内容回写到内存, 让后续保存沿用合并结果, 避免反复覆盖。 */
+    private void applyMergedToMemory(String mergedJson) {
+        try {
+            DdConfigV2 parsed = JsonUtil.copyMapper().readValue(mergedJson, DdConfigV2.class);
+            applyParsed(parsed);
+        } catch (Throwable t) {
+            Log.printStackTrace(TAG, t);
+        }
     }
 
     /**
@@ -479,7 +599,15 @@ public class DdConfigV2 {
             if (parent != null) {
                 parent.mkdirs();
             }
-            return FileUtil.write2File(json, file);
+            boolean success = FileUtil.write2File(json, file);
+            if (success) {
+                // 导入内容已覆盖当前账号配置: 同步磁盘基线, 避免本进程下次保存又写回旧值
+                String target = userId == null ? "" : userId.trim();
+                if (loadedUserId != null && loadedUserId.equals(target)) {
+                    baselineJson = json;
+                }
+            }
+            return success;
         } catch (Throwable t) {
             return false;
         }
@@ -589,18 +717,6 @@ public class DdConfigV2 {
             config.remindWaterGroups.addAll(remindWaterGroups);
         }
         return config;
-    }
-
-    /** 多目录配置选择: 先比保存版本号, 再比文件修改时间。 */
-    private static boolean newerConfig(DdConfigV2 candidate, File candidateFile,
-                                       DdConfigV2 current, File currentFile) {
-        if (current == null || currentFile == null) {
-            return true;
-        }
-        if (candidate.revision != current.revision) {
-            return candidate.revision > current.revision;
-        }
-        return candidateFile.lastModified() > currentFile.lastModified();
     }
 
     private void applyParsed(DdConfigV2 parsed) {
@@ -1017,6 +1133,7 @@ public class DdConfigV2 {
         f.addField(new IntegerModelField(F_RETRY, "LWP 重试次数", 1, 0, 5));
         f.addField(new IntegerModelField(F_MESSAGE_KEEP_DAYS, "消息保存天数", 5));
         f.addField(new IntegerModelField(F_LOG_KEEP_DAYS, "日志记录保存天数", 2));
+        f.addField(new IntegerModelField(F_LOG_TEXT_SIZE, "日志字体大小(sp)", 14, 10, 28));
         // 以下两项统一读写 sesame/config/config_common.json（不区分登录账号）
         f.addField(new DdCommonBooleanField(F_KEEP_ALIVE_ALIPAY, "保活Alipay", true,
                 DdCommonBooleanField.KIND_KEEP_ALIVE_ALIPAY));

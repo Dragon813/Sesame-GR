@@ -150,6 +150,11 @@ public class BaseModel extends Model {
      */
     @Getter
     private static IntegerModelField logAutoScrollSeconds;
+    /**
+     * 记录详情页字体缩放百分比，0=未设置（按页面类型使用默认字号）。
+     */
+    @Getter
+    private static IntegerModelField logViewerTextZoom;
 
     @Override
     public String getName() {
@@ -217,10 +222,11 @@ public class BaseModel extends Model {
         modelFields.addField(debugMode = new BooleanModelField("debugMode", "开启抓包(含小程序数据)", false));
         modelFields.addField(maxGameTaskSubmitPerDay = new IntegerModelField("maxGameTaskSubmitPerDay", "链接任务单个每日最大执行次数(0仅收集不执行)", 1, 0, 10));
         modelFields.addField(miniGameTaskDisallowList = new SelectModelField("miniGameTaskDisallowList", "跳转任务 | 不允许执行列表(游戏、第三方)", new LinkedHashSet<>(), MiniGameTaskListMap::getOptions));
-        modelFields.addField(rpcRequestList = new SelectAndCountModelField("rpcRequestList", "RPC请求列表及每日执行数(慎用)", new LinkedHashMap<>(), AlipayrpcRequest::getList, "请填写每日执行次数"));
-        modelFields.addField(rpcRequestTaskList = new SelectModelField("rpcRequestTaskList", "RPC可选任务列表(长按列表中的项仅移除用，内容需打开rpcResquest.json文件配置)", new LinkedHashSet<>(), AlipayrpcRequest::getList, "长按删除RPC列表项用"));
+        //modelFields.addField(rpcRequestList = new SelectAndCountModelField("rpcRequestList", "RPC请求列表及每日执行数(慎用)", new LinkedHashMap<>(), AlipayrpcRequest::getList, "请填写每日执行次数"));
+        //modelFields.addField(rpcRequestTaskList = new SelectModelField("rpcRequestTaskList", "RPC可选任务列表(长按列表中的项仅移除用，内容需打开rpcResquest.json文件配置)", new LinkedHashSet<>(), AlipayrpcRequest::getList, "长按删除RPC列表项用"));
         modelFields.addField(batteryPerm = new BooleanModelField("batteryPerm", "为支付宝申请后台运行权限", true));
         modelFields.addField(logAutoScrollSeconds = new IntegerModelField("logAutoScrollSeconds", "记录刷新滚动间隔(秒,0不滚动)", 5, 0, 86400));
+        modelFields.addField(logViewerTextZoom = new IntegerModelField("logViewerTextZoom", "记录页字体缩放(%)", 100, 0, 200));
         modelFields.addField(recordLog = new BooleanModelField("recordLog", "记录日志", true));
         modelFields.addField(recordRuntimeInfo = new BooleanModelField("recordRuntimeInfo", "记录运行日志", false));
         modelFields.addField(showToast = new BooleanModelField("showToast", "气泡提示", true));
@@ -303,6 +309,9 @@ public class BaseModel extends Model {
     public static void taskRpcRequest() {
 
         // 1. 获取Map集合，增加空判断避免NPE
+        if (rpcRequestList == null) {
+            return;
+        }
         Map<String, Integer> taskRpcList = rpcRequestList.getValue();
         if (taskRpcList == null || taskRpcList.isEmpty()) {
             // 集合为空时直接返回，避免无效遍历

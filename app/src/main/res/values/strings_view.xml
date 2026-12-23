@@ -6,6 +6,16 @@
     <string name="clear_file">Clear file</string>
     <string name="scroll_to_top">Scroll to top</string>
     <string name="scroll_to_bottom">Scroll to bottom</string>
+    <string name="zoom_out_font">Decrease font size</string>
+    <string name="zoom_in_font">Increase font size</string>
+    <string name="log_filter">Filter log</string>
+    <string name="log_filter_hint">Keywords (space separated, AND/OR)</string>
+    <string name="log_filter_confirm">Filter</string>
+    <string name="log_filter_clear">Clear</string>
+    <string name="log_filter_count">Showing %1$s / %2$s lines</string>
+    <string name="log_filter_multi_hint">Separate multiple keywords with spaces</string>
+    <string name="log_filter_mode_all">AND</string>
+    <string name="log_filter_mode_any">OR</string>
     <string name="copy_the_url">Copy the url</string>
     <string name="copy_success">Copy success</string>
 </resources>

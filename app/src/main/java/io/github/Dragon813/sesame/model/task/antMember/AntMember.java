@@ -10,7 +10,9 @@ import io.github.Dragon813.sesame.data.RuntimeInfo;
 
 import io.github.Dragon813.sesame.data.ModelGroup;
 import io.github.Dragon813.sesame.data.modelFieldExt.BooleanModelField;
+import io.github.Dragon813.sesame.data.modelFieldExt.ChoiceModelField;
 import io.github.Dragon813.sesame.data.modelFieldExt.IntegerModelField;
+import io.github.Dragon813.sesame.data.modelFieldExt.SelectAndCountModelField;
 import io.github.Dragon813.sesame.data.modelFieldExt.SelectModelField;
 import io.github.Dragon813.sesame.data.task.ModelTask;
 import io.github.Dragon813.sesame.hook.ApplicationHook;
@@ -79,6 +81,11 @@ public class AntMember extends ModelTask {
     private IntegerModelField sesameAlchemyBeanLimit;
     private IntegerModelField sesameAlchemyReserveZml;
     private BooleanModelField pointTreasureBox;
+
+    /** 芝麻粒乐游记(alisports sesamedog 活动) */
+    private final SesameLeYouJi sesameLeYouJi = new SesameLeYouJi();
+    /** 赚工分(职业权益中心 job-right-center) */
+    private final ZhuanGongFen zhuanGongFen = new ZhuanGongFen();
     
     @Override
     public ModelFields getFields() {
@@ -102,6 +109,8 @@ public class AntMember extends ModelTask {
         modelFields.addField(sesameAlchemyBeanLimit = new IntegerModelField("sesameAlchemyBeanLimit", "炼金金豆 | 当日兑换芝麻粒上限(0不限制)", 0, 0, null));
         modelFields.addField(sesameAlchemyReserveZml = new IntegerModelField("sesameAlchemyReserveZml", "炼金金豆 | 剩余芝麻粒下限(0不限制)", 0, 0, null));
         modelFields.addField(pointTreasureBox = new BooleanModelField("pointTreasureBox", "芝麻积分 | 宝箱", false));
+        sesameLeYouJi.addFields(modelFields);
+        zhuanGongFen.addFields(modelFields);
         modelFields.addField(promise = new BooleanModelField("promise", "生活记录 | 坚持做", false));
         modelFields.addField(promiseList = new SelectModelField("promiseList", "生活记录 | 坚持做列表", new LinkedHashSet<>(), PromiseSimpleTemplate::getList));
         modelFields.addField(enableGameCenter = new BooleanModelField("enableGameCenter", "游戏中心 | 得游戏金币", false));
@@ -116,6 +125,9 @@ public class AntMember extends ModelTask {
         modelFields.bindParent("AntMemberTask",
                 "AutoAntMemberTaskList", "AntMemberTaskList", "memberSign",
                 "memberPointExchangeBenefit", "memberPointExchangeBenefitList");
+        modelFields.bindParent("sesameLeYouJi", "sesameLeYouJiSwitchCity",
+                "sesameLeYouJiDoTask", "sesameLeYouJiMaxForward");
+        modelFields.bindParent("zhuanGongFen", "zhuanGongFenSignIn", "zhuanGongFenInterval");
 
         return modelFields;
     }
@@ -222,6 +234,14 @@ public class AntMember extends ModelTask {
                         sesameAlchemyGoldenBean.getValue(), goldenBeanList,
                         sesameAlchemyBeanExchange.getValue(), sesameAlchemyBeanLimit.getValue(), sesameAlchemyReserveZml.getValue(),
                         pointTreasureBox.getValue());
+            }
+            // 芝麻粒乐游记(放在最后执行, 避免长耗时任务拖住前面的会员功能)
+            if (sesameLeYouJi.getEnabledField().getValue()) {
+                sesameLeYouJi.run();
+            }
+            // 赚工分
+            if (zhuanGongFen.getEnabledField().getValue()) {
+                zhuanGongFen.run();
             }
         }
         catch (Throwable t) {
@@ -877,6 +897,22 @@ public class AntMember extends ModelTask {
                 
                 // 芭芭农场施肥
                 if ("babanongchang_7d".equals(behaviorId) && "wait_doing".equals(status)) {
+                    // 农场施肥总开关关闭（或主场景未启用）时不做任何施肥，避免总开关关闭后仍偷偷施肥
+                    if (!isOrchardSpreadManureEnabled() || !isOrchardMainSceneEnabled()) {
+                        if (!Status.hasFlagToday("memberOrchardSpread::skipOff")) {
+                            Status.flagToday("memberOrchardSpread::skipOff");
+                            Log.record("攒芝麻分🌱芭芭农场施肥[农场施肥未开启][跳过]");
+                        }
+                        continue;
+                    }
+                    // 当日进度不涨已触发停止施肥时不再额外施肥
+                    if (Status.hasFlagToday("spreadManureLimit:main")) {
+                        if (!Status.hasFlagToday("memberOrchardSpread::skipLimit")) {
+                            Status.flagToday("memberOrchardSpread::skipLimit");
+                            Log.record("攒芝麻分🌱芭芭农场施肥[今日已停止施肥][跳过]");
+                        }
+                        continue;
+                    }
                     
                     // 获取WUA
                     String wua = getWuaByReflection();
@@ -916,6 +952,42 @@ public class AntMember extends ModelTask {
         }
     }
     
+    /**
+     * 农场施肥总开关是否开启（读取 AntOrchard 配置）
+     */
+    private boolean isOrchardSpreadManureEnabled() {
+        try {
+            ModelFields orchardFields = ConfigV2.INSTANCE.getModelFieldsMap().get("AntOrchard");
+            if (orchardFields == null) {
+                return false;
+            }
+            BooleanModelField field = (BooleanModelField) orchardFields.get("orchardSpreadManure");
+            return field != null && Boolean.TRUE.equals(field.getValue());
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /**
+     * 农场施肥是否允许主场景：勾选了主场景，或常规施肥方式选择了固定档位（自动纳入主场景）
+     */
+    private boolean isOrchardMainSceneEnabled() {
+        try {
+            ModelFields orchardFields = ConfigV2.INSTANCE.getModelFieldsMap().get("AntOrchard");
+            if (orchardFields == null) {
+                return false;
+            }
+            ChoiceModelField spreadModeField = (ChoiceModelField) orchardFields.get("spreadMode");
+            if (spreadModeField != null && spreadModeField.getValue() != null && spreadModeField.getValue() != 0) {
+                return true;
+            }
+            SelectAndCountModelField sceneList = (SelectAndCountModelField) orchardFields.get("orchardSpreadManureSceneList");
+            return sceneList != null && sceneList.contains("main");
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     // 在antMember任意类中添加反射调用方法
     private String getWuaByReflection() {
         try {

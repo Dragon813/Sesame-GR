@@ -648,6 +648,9 @@ public class DdHostEntry {
 
     /**
      * 读取与当前钉钉账号匹配的配置。
+     *
+     * <p>账号键统一为钉钉 uid, 与设置页完全一致, 直接读账号目录下的 config_v2.json;
+     * 只在配置里没有账号信息时补写一次, 不会因为目录/账号键不一致重建一份默认配置。</p>
      */
     private static DdConfigV2 loadConfigForCurrentAccount() {
         try {
@@ -655,22 +658,22 @@ public class DdHostEntry {
             long uid = account.optLong("uid", 0L);
             String userId = account.optString("userId", "");
             String corpId = account.optString("corpId", "");
-            String configId = userId.isEmpty() ? (uid > 0L ? String.valueOf(uid) : "") : userId;
-            // 当前账号还没有配置文件时先初始化一份, 保证模块加载后即有配置可用
-            if (!configId.isEmpty() && !DdConfigV2.getUserConfigFile(configId).exists()) {
-                DdConfigV2 created = DdConfigV2.load(configId);
-                created.setAccountUid(uid);
-                created.setAccountUserId(userId);
-                created.setAccountCorpId(corpId);
-                created.save(configId);
-                DdRuntime.log("配置", "首次初始化当前账号配置 userId=" + configId + " uid=" + uid);
+            DdConfigV2 config = DdConfigV2.loadForAccount(uid);
+            // 账号键只使用数字 uid: 取不到 uid 时不写账号信息, 避免误写到"默认"配置
+            if (uid > 0L && !config.hasAccount()) {
+                String key = DdConfigV2.accountKey(uid);
+                config.setAccountUid(uid);
+                config.setAccountUserId(userId);
+                config.setAccountCorpId(corpId);
+                config.save(key);
+                DdRuntime.log("配置", "首次初始化当前账号配置 key=" + key + " uid=" + uid
+                        + " userId=" + userId);
                 DdRecord.record("初始配置", "配置[首次初始化]",
-                        "首次初始化钉钉配置 userId=" + configId + " uid=" + uid);
-                return created;
+                        "首次初始化钉钉配置 key=" + key + " uid=" + uid + " userId=" + userId);
             }
-            return DdConfigV2.loadActive(uid, userId, corpId);
+            return config;
         } catch (Throwable t) {
-            return DdConfigV2.loadActive(0L, "", "");
+            return DdConfigV2.loadForAccount(0L);
         }
     }
 

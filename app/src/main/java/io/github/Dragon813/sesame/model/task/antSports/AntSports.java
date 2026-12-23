@@ -97,6 +97,11 @@ public class AntSports extends ModelTask {
     private SelectModelField neverLandBenefitList;
     private ChoiceModelField energyStrategy;
 
+    /**
+     * 体育乐游记(alisports dog 活动)
+     */
+    private final SportsLeYouJi sportsLeYouJi = new SportsLeYouJi();
+
     @Override
     public String getName() {
         return "运动";
@@ -128,6 +133,7 @@ public class AntSports extends ModelTask {
         modelFields.addField(earliestSyncStepTime = new IntegerModelField("earliestSyncStepTime", "同步步数 | 最早同步时间(24小时制)", 7, 0, 23));
         modelFields.addField(latestExchangeTime = new IntegerModelField("latestExchangeTime", "行走捐 | 最晚捐步时间(24小时制)", 22));
         modelFields.addField(minExchangeCount = new IntegerModelField("minExchangeCount", "行走捐 | 最小捐步步数", 10));
+        sportsLeYouJi.addFields(modelFields);
         modelFields.addField(neverLand = new BooleanModelField("neverLand", "健康岛 | 开启", false));
         modelFields.addField(QUERY_SIGN = new BooleanModelField("QUERY_SIGN", "健康岛 | 每日签到", false));
         modelFields.addField(QUERY_TASK_CENTER = new BooleanModelField("QUERY_TASK_CENTER", "健康岛 | 做任务 加能量", false));
@@ -143,8 +149,8 @@ public class AntSports extends ModelTask {
         modelFields.bindParent("walk", "PathThemeMapList", "walkMinimumCompleteCount");
         modelFields.bindParent("sportsTasks", "AutoAntSportsTaskList", "AntSportsTaskList");
         modelFields.bindParent("club", "clubTrainItemType", "clubTradeMemberType", "clubTradeMemberList");
-        modelFields.bindParent("neverLand", "QUERY_SIGN", "QUERY_TASK_CENTER", "QUERY_BUBBLE_TASK", "QUERY_ITEM_LIST",
-                "WALK_GRID", "WALK_GRID_MAX", "WALK_GRID_LIMIT", "MapListSwitch", "awardspecialActivityReceive");
+        modelFields.bindParent("neverLand", "QUERY_SIGN", "QUERY_TASK_CENTER", "QUERY_BUBBLE_TASK", "QUERY_ITEM_LIST", "WALK_GRID", "WALK_GRID_MAX", "WALK_GRID_LIMIT", "MapListSwitch", "awardspecialActivityReceive");
+        modelFields.bindParent("sportsLeYouJi", "sportsLeYouJiGainPoints", "sportsLeYouJiDoTasks", "sportsLeYouJiSwitchRecord", "sportsLeYouJiMaxTask", "sportsLeYouJiMaxForward");
 
         return modelFields;
     }
@@ -228,7 +234,6 @@ public class AntSports extends ModelTask {
             }
 
 
-
             if (minExchangeCount.getValue() > 0) {
                 queryWalkStep();
             }
@@ -267,6 +272,11 @@ public class AntSports extends ModelTask {
             // 行走路线信息记录(仅开启"行走路线"时查询)
             if (walk.getValue()) {
                 routeInfo();
+            }
+
+            // 体育乐游记(放在运动任务最后执行, 避免长耗时任务拖住前面的运动功能)
+            if (sportsLeYouJi.getEnabledField().getValue()) {
+                sportsLeYouJi.run();
             }
 
         } catch (Throwable t) {
@@ -620,15 +630,7 @@ public class AntSports extends ModelTask {
                 }
                 //黑名单任务跳过（游戏/跳转第三方任务由 TaskAlternative 执行一次后跳过）
                 if (AntSportsTaskList.getValue().contains(taskName)) {
-                    if (TaskAlternative.handleGameTask(new TaskAlternative.GameTask("AntSportsTaskList",
-                            taskName, "", "",
-                            TaskStatus.WAIT_COMPLETE.name().equals(taskStatus) ? "TODO" : taskStatus)
-                            .bizKey(jo.optString("taskId"))
-                            .taskPlayType(jo.optString("taskPlayType", jo.optString("taskProdPlayType")))
-                            .taskMode(jo.optString("taskMode"))
-                            .taskSceneCode("ANTSPORTS")
-                            .scene("ANTSPORTS", "medical_health")
-                            .version(AntSportsRpcCall.VERSION))) {
+                    if (TaskAlternative.handleGameTask(new TaskAlternative.GameTask("AntSportsTaskList", taskName, "", "", TaskStatus.WAIT_COMPLETE.name().equals(taskStatus) ? "TODO" : taskStatus).bizKey(jo.optString("taskId")).taskPlayType(jo.optString("taskPlayType", jo.optString("taskProdPlayType"))).taskMode(jo.optString("taskMode")).taskSceneCode("ANTSPORTS").scene("ANTSPORTS", "medical_health").version(AntSportsRpcCall.VERSION))) {
                         delegatedKeys.add(jo.optString("taskId"));
                     }
                     continue;
@@ -659,22 +661,16 @@ public class AntSports extends ModelTask {
                 completeTask(taskAction, taskId, taskName);
             }
             //执行结束后按轮次回查：游戏/第三方跳转任务落账是异步的，已结算的立即补领
-            TaskAlternative.pollDelegatedRewards(this::querySportsTaskList,
-                    item -> item.optString("taskId"),
-                    item -> {
-                        String status = item.optString("taskStatus");
-                        if ("HAS_RECEIVED".equals(status) || "RECEIVED".equals(status)
-                                || "COMPLETED".equals(status)) {
-                            return true;
-                        }
-                        if ("WAIT_RECEIVE".equals(status) || "FINISHED".equals(status)
-                                || "TO_RECEIVE".equals(status)) {
-                            return receiveCoinAsset(item.optString("assetId"), item.optInt("prizeAmount"),
-                                    item.optString("taskName"));
-                        }
-                        return false;
-                    },
-                    delegatedKeys, 3, 1500);
+            TaskAlternative.pollDelegatedRewards(this::querySportsTaskList, item -> item.optString("taskId"), item -> {
+                String status = item.optString("taskStatus");
+                if ("HAS_RECEIVED".equals(status) || "RECEIVED".equals(status) || "COMPLETED".equals(status)) {
+                    return true;
+                }
+                if ("WAIT_RECEIVE".equals(status) || "FINISHED".equals(status) || "TO_RECEIVE".equals(status)) {
+                    return receiveCoinAsset(item.optString("assetId"), item.optInt("prizeAmount"), item.optString("taskName"));
+                }
+                return false;
+            }, delegatedKeys, 3, 1500);
         } catch (Throwable t) {
             Log.error(TAG, "sportsTasks err:");
             Log.printStackTrace(TAG, t);
@@ -1658,8 +1654,7 @@ public class AntSports extends ModelTask {
                         if (item == null) {
                             continue;
                         }
-                        top3.append("第").append(i + 1).append("[").append(UserIdMap.getShowName(item.optString("userId", "")))
-                                .append("]").append(item.optInt("steps")).append("步;");
+                        top3.append("第").append(i + 1).append("[").append(UserIdMap.getShowName(item.optString("userId", ""))).append("]").append(item.optInt("steps")).append("步;");
                     }
                 }
             }
@@ -1769,8 +1764,7 @@ public class AntSports extends ModelTask {
                     if (trainInfo != null) {
                         training = trainInfo.optBoolean("training", false);
                     }
-                    roomSlots.append("[").append(UserIdMap.getShowName(member.optString("originBossId", ""))).append("]")
-                            .append(training ? "训练中" : "").append("售价").append(Log.n(price)).append(";");
+                    roomSlots.append("[").append(UserIdMap.getShowName(member.optString("originBossId", ""))).append("]").append(training ? "训练中" : "").append("售价").append(Log.n(price)).append(";");
                 }
             }
             members.append("我的训练房间").append(Log.n(roomCount)).append("[").append(roomSlots).append("]");
@@ -1792,9 +1786,7 @@ public class AntSports extends ModelTask {
                         if (item == null) {
                             continue;
                         }
-                        priceTop3.append("第").append(i + 1).append("[")
-                                .append(UserIdMap.getShowName(item.optString("originBossId", "")))
-                                .append("]").append(item.optInt("price", 0)).append(";");
+                        priceTop3.append("第").append(i + 1).append("[").append(UserIdMap.getShowName(item.optString("originBossId", ""))).append("]").append(item.optInt("price", 0)).append(";");
                     }
                     if (priceTop3.length() > 0) {
                         priceTop3.insert(0, "身价榜");
@@ -2941,10 +2933,7 @@ public class AntSports extends ModelTask {
         } else if ("FINISH_NOT_REWARD".equals(mapStatus)) {
             statusText = "待领奖";
         }
-        Log.info("悦动健康🚑️[" + UserIdMap.getShowName(UserIdMap.getCurrentUid()) + "]能量" + Log.n(balance)
-                + ";岛屿[" + mapName + "]" + (newGame ? "活动岛" : "") + statusText + "进度" + Log.n(mapEnergyProcess) + "/" + Log.n(mapEnergyFinal)
-                + ";建筑第" + Log.n(buildingIndex) + "/" + Log.n(buildingCount) + "栋进度" + Log.n(buildingEnergyProcess) + "/" + Log.n(buildingEnergyFinal)
-                + ";全部岛屿" + Log.n(mapTotal) + "完成" + Log.n(mapFinishCount) + "待领奖" + Log.n(mapRewardCount) + ";");
+        Log.info("悦动健康🚑️[" + UserIdMap.getShowName(UserIdMap.getCurrentUid()) + "]能量" + Log.n(balance) + ";岛屿[" + mapName + "]" + (newGame ? "活动岛" : "") + statusText + "进度" + Log.n(mapEnergyProcess) + "/" + Log.n(mapEnergyFinal) + ";建筑第" + Log.n(buildingIndex) + "/" + Log.n(buildingCount) + "栋进度" + Log.n(buildingEnergyProcess) + "/" + Log.n(buildingEnergyFinal) + ";全部岛屿" + Log.n(mapTotal) + "完成" + Log.n(mapFinishCount) + "待领奖" + Log.n(mapRewardCount) + ";");
     }
 
     private void queryMapListSwitch() {
