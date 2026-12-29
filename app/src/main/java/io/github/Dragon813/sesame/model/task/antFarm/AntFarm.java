@@ -498,8 +498,8 @@ public class AntFarm extends ModelTask {
         Integer manurePotLimit = null;
         String rankInfo = "";
         try {
-            JSONObject jo = new JSONObject(AntFarmRpcCall.queryAnimalShowInfo(UserIdMap.getCurrentUid()));
-            if (MessageUtil.checkMemo(TAG, jo)) {
+            JSONObject jo = MessageUtil.newJSONObject(AntFarmRpcCall.queryAnimalShowInfo(UserIdMap.getCurrentUid()));
+            if (jo != null && MessageUtil.checkMemo(TAG, jo)) {
                 JSONObject ownAnimalShowInfo = jo.optJSONObject("ownAnimalShowInfo");
                 if (ownAnimalShowInfo != null) {
                     ownStatus = ownAnimalShowInfo.optString("status", "");
@@ -523,8 +523,8 @@ public class AntFarm extends ModelTask {
             Log.printStackTrace(TAG, th);
         }
         try {
-            JSONObject jo = new JSONObject(AntFarmRpcCall.rankingList(0));
-            if (MessageUtil.checkMemo(TAG, jo)) {
+            JSONObject jo = MessageUtil.newJSONObject(AntFarmRpcCall.rankingList(0));
+            if (jo != null && MessageUtil.checkMemo(TAG, jo)) {
                 JSONArray rankingList = jo.optJSONArray("rankingList");
                 if (rankingList != null) {
                     String currentUid = UserIdMap.getCurrentUid();

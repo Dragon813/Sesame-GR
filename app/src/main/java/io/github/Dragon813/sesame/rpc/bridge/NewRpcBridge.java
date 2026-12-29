@@ -33,13 +33,17 @@ public class NewRpcBridge implements RpcBridge {
 
     private Method newRpcCallMethod;
 
+    /** 卸载状态对任务线程可见，避免切号重载后继续使用已清空的反射字段。 */
+    private volatile boolean loaded;
+
     @Override
     public RpcVersion getVersion() {
         return RpcVersion.NEW;
     }
 
     @Override
-    public void load() throws Exception {
+    public synchronized void load() throws Exception {
+        loaded = false;
         loader = ApplicationHook.getClassLoader();
         try {
             Object service = XposedHelpers.callStaticMethod(XposedHelpers.findClass("com.alipay.mobile.nebulacore.Nebula", loader), "getService");
@@ -89,14 +93,17 @@ public class NewRpcBridge implements RpcBridge {
                     , bridgeCallbackClazz
             );
             Log.i(TAG, "get newRpcCallMethod successfully");
+            loaded = true;
         } catch (Exception e) {
+            loaded = false;
             Log.error(TAG, "get newRpcCallMethod err:");
             throw e;
         }
     }
 
     @Override
-    public void unload() {
+    public synchronized void unload() {
+        loaded = false;
         newRpcCallMethod = null;
         bridgeCallbackClazzArray = null;
         parseObjectMethod = null;
@@ -123,28 +130,33 @@ public class NewRpcBridge implements RpcBridge {
      */
     @Override
     public String requestRawEnvelope(String method, String envelopeJson) {
-        if (ApplicationHook.isOffline()) {
+        if (ApplicationHook.isOffline() || !loaded) {
             return null;
         }
         final String[] result = new String[1];
         try {
             RpcIntervalLimit.enterIntervalLimit(method);
-            newRpcCallMethod.invoke(newRpcInstance, method, false, false, "json",
-                    parseObjectMethod.invoke(null, envelopeJson),
-                    "", null, true, false, 0, false, "", null, null, null,
-                    Proxy.newProxyInstance(loader, bridgeCallbackClazzArray, new InvocationHandler() {
-                        @Override
-                        public Object invoke(Object proxy, Method innerMethod, Object[] args) {
-                            if (args != null && args.length == 1 && "sendJSONResponse".equals(innerMethod.getName())) {
-                                try {
-                                    result[0] = (String) XposedHelpers.callMethod(args[0], "toJSONString");
-                                } catch (Throwable ignored) {
+            synchronized (this) {
+                if (!loaded) {
+                    return null;
+                }
+                newRpcCallMethod.invoke(newRpcInstance, method, false, false, "json",
+                        parseObjectMethod.invoke(null, envelopeJson),
+                        "", null, true, false, 0, false, "", null, null, null,
+                        Proxy.newProxyInstance(loader, bridgeCallbackClazzArray, new InvocationHandler() {
+                            @Override
+                            public Object invoke(Object proxy, Method innerMethod, Object[] args) {
+                                if (args != null && args.length == 1 && "sendJSONResponse".equals(innerMethod.getName())) {
+                                    try {
+                                        result[0] = (String) XposedHelpers.callMethod(args[0], "toJSONString");
+                                    } catch (Throwable ignored) {
+                                    }
                                 }
+                                return null;
                             }
-                            return null;
-                        }
-                    })
-            );
+                        })
+                );
+            }
         } catch (Throwable t) {
             Log.error("raw envelope | method: " + method + " err:");
             Log.printStackTrace(t);
@@ -154,7 +166,7 @@ public class NewRpcBridge implements RpcBridge {
 
     @Override
     public RpcEntity requestObject(RpcEntity rpcEntity, int tryCount, int retryInterval) {
-        if (ApplicationHook.isOffline()) {
+        if (ApplicationHook.isOffline() || !loaded) {
             return null;
         }
         int id = rpcEntity.hashCode();
@@ -167,32 +179,37 @@ public class NewRpcBridge implements RpcBridge {
                 count++;
                 try {
                     RpcIntervalLimit.enterIntervalLimit(method);
-                    newRpcCallMethod.invoke(
-                            newRpcInstance, method, false, false, "json", parseObjectMethod.invoke(null, "{\"__apiCallStartTime\":" + System.currentTimeMillis() + ",\"apiCallLink\":\"XRiverNotFound\",\"execEngine\":\"XRiver\",\"operationType\":\"" + method + "\",\"requestData\":" + data + (relation == null ? "" : ",\"relationLocal\":" + relation) + "}"), "", null, true, false, 0, false, "", null, null, null, Proxy.newProxyInstance(loader, bridgeCallbackClazzArray, new InvocationHandler() {
-                                @Override
-                                public Object invoke(Object proxy, Method innerMethod, Object[] args) {
-                                    if (args.length == 1 && "sendJSONResponse".equals(innerMethod.getName())) {
-                                        try {
-                                            Object obj = args[0];
-                                            rpcEntity.setResponseObject(obj, (String) XposedHelpers.callMethod(obj, "toJSONString"));
-                                            if (!(Boolean) XposedHelpers.callMethod(obj, "containsKey", "success")
-                                                    && !(Boolean) XposedHelpers.callMethod(obj, "containsKey", "isSuccess")) {
-                                                rpcEntity.setError();
-                                                // 已知良性响应不记错误日志
-                                                if (!isSilencedRpcError(rpcEntity.getRequestMethod())) {
-                                                    Log.error("new rpc response | id: " + rpcEntity.hashCode() + " | method: " + rpcEntity.getRequestMethod() + " args: " + rpcEntity.getRequestData() + " | data: " + rpcEntity.getResponseString());
+                    synchronized (this) {
+                        if (!loaded) {
+                            return null;
+                        }
+                        newRpcCallMethod.invoke(
+                                newRpcInstance, method, false, false, "json", parseObjectMethod.invoke(null, "{\"__apiCallStartTime\":" + System.currentTimeMillis() + ",\"apiCallLink\":\"XRiverNotFound\",\"execEngine\":\"XRiver\",\"operationType\":\"" + method + "\",\"requestData\":" + data + (relation == null ? "" : ",\"relationLocal\":" + relation) + "}"), "", null, true, false, 0, false, "", null, null, null, Proxy.newProxyInstance(loader, bridgeCallbackClazzArray, new InvocationHandler() {
+                                    @Override
+                                    public Object invoke(Object proxy, Method innerMethod, Object[] args) {
+                                        if (args.length == 1 && "sendJSONResponse".equals(innerMethod.getName())) {
+                                            try {
+                                                Object obj = args[0];
+                                                rpcEntity.setResponseObject(obj, (String) XposedHelpers.callMethod(obj, "toJSONString"));
+                                                if (!(Boolean) XposedHelpers.callMethod(obj, "containsKey", "success")
+                                                        && !(Boolean) XposedHelpers.callMethod(obj, "containsKey", "isSuccess")) {
+                                                    rpcEntity.setError();
+                                                    // 已知良性响应不记错误日志
+                                                    if (!isSilencedRpcError(rpcEntity.getRequestMethod())) {
+                                                        Log.error("new rpc response | id: " + rpcEntity.hashCode() + " | method: " + rpcEntity.getRequestMethod() + " args: " + rpcEntity.getRequestData() + " | data: " + rpcEntity.getResponseString());
+                                                    }
                                                 }
+                                            } catch (Exception e) {
+                                                rpcEntity.setError();
+                                                Log.error("new rpc response | id: " + id + " | method: " + method + " err:");
+                                                Log.printStackTrace(e);
                                             }
-                                        } catch (Exception e) {
-                                            rpcEntity.setError();
-                                            Log.error("new rpc response | id: " + id + " | method: " + method + " err:");
-                                            Log.printStackTrace(e);
                                         }
+                                        return null;
                                     }
-                                    return null;
-                                }
-                            })
-                    );
+                                })
+                        );
+                    }
                     if (!rpcEntity.getHasResult()) {
                         return null;
                     }
@@ -255,7 +272,7 @@ public class NewRpcBridge implements RpcBridge {
     }
 
     public RpcEntity newAsyncRequest(RpcEntity rpcEntity, int tryCount, int retryInterval) {
-        if (ApplicationHook.isOffline()) {
+        if (ApplicationHook.isOffline() || !loaded) {
             return null;
         }
         int id = rpcEntity.hashCode();
@@ -267,45 +284,50 @@ public class NewRpcBridge implements RpcBridge {
                 count++;
                 try {
                     synchronized (rpcEntity) {
-                        newRpcCallMethod.invoke(
-                                newRpcInstance, method, false, false, "json", parseObjectMethod.invoke(null, "{\"__apiCallStartTime\":" + System.currentTimeMillis() + ",\"apiCallLink\":\"XRiverNotFound\",\"execEngine\":\"XRiver\",\"operationType\":\"" + method + "\",\"requestData\":" + args + "}"), "", null, true, false, 0, false, "", null, null, null, Proxy.newProxyInstance(loader, bridgeCallbackClazzArray, new InvocationHandler() {
-                                    @Override
-                                    public Object invoke(Object proxy, Method innerMethod, Object[] innerArgs) {
-                                        if (innerArgs.length == 1 && "sendJSONResponse".equals(innerMethod.getName())) {
-                                            try {
-                                                synchronized (rpcEntity) {
-                                                    Object obj = innerArgs[0];
-                                                    String result = (String) XposedHelpers.callMethod(obj, "toJSONString");
-                                                    rpcEntity.setResponseObject(obj, result);
-                                                    if (!(Boolean) XposedHelpers.callMethod(obj, "containsKey", "success")
-                                                            && !(Boolean) XposedHelpers.callMethod(obj, "containsKey", "isSuccess")) {
-                                                        rpcEntity.setError();
-                                                        // 已知良性响应不记错误日志
-                                                        if (!isSilencedRpcError(rpcEntity.getRequestMethod())) {
-                                                            Log.error("new rpc response | id: " + rpcEntity.hashCode() + " | method: " + rpcEntity.getRequestMethod() + " args: " + rpcEntity.getRequestData() + " | data: " + rpcEntity.getResponseString());
+                        synchronized (this) {
+                            if (!loaded) {
+                                return null;
+                            }
+                            newRpcCallMethod.invoke(
+                                    newRpcInstance, method, false, false, "json", parseObjectMethod.invoke(null, "{\"__apiCallStartTime\":" + System.currentTimeMillis() + ",\"apiCallLink\":\"XRiverNotFound\",\"execEngine\":\"XRiver\",\"operationType\":\"" + method + "\",\"requestData\":" + args + "}"), "", null, true, false, 0, false, "", null, null, null, Proxy.newProxyInstance(loader, bridgeCallbackClazzArray, new InvocationHandler() {
+                                        @Override
+                                        public Object invoke(Object proxy, Method innerMethod, Object[] innerArgs) {
+                                            if (innerArgs.length == 1 && "sendJSONResponse".equals(innerMethod.getName())) {
+                                                try {
+                                                    synchronized (rpcEntity) {
+                                                        Object obj = innerArgs[0];
+                                                        String result = (String) XposedHelpers.callMethod(obj, "toJSONString");
+                                                        rpcEntity.setResponseObject(obj, result);
+                                                        if (!(Boolean) XposedHelpers.callMethod(obj, "containsKey", "success")
+                                                                && !(Boolean) XposedHelpers.callMethod(obj, "containsKey", "isSuccess")) {
+                                                            rpcEntity.setError();
+                                                            // 已知良性响应不记错误日志
+                                                            if (!isSilencedRpcError(rpcEntity.getRequestMethod())) {
+                                                                Log.error("new rpc response | id: " + rpcEntity.hashCode() + " | method: " + rpcEntity.getRequestMethod() + " args: " + rpcEntity.getRequestData() + " | data: " + rpcEntity.getResponseString());
+                                                            }
+                                                        }
+                                                        Thread thread = rpcEntity.getRequestThread();
+                                                        if (thread != null) {
+                                                            rpcEntity.notifyAll();
                                                         }
                                                     }
-                                                    Thread thread = rpcEntity.getRequestThread();
-                                                    if (thread != null) {
-                                                        rpcEntity.notifyAll();
-                                                    }
-                                                }
-                                            } catch (Exception e) {
-                                                rpcEntity.setError();
-                                                Log.error("new rpc response | id: " + id + " | method: " + method + " err:");
-                                                Log.printStackTrace(e);
-                                                synchronized (rpcEntity) {
-                                                    Thread thread = rpcEntity.getRequestThread();
-                                                    if (thread != null) {
-                                                        rpcEntity.notifyAll();
+                                                } catch (Exception e) {
+                                                    rpcEntity.setError();
+                                                    Log.error("new rpc response | id: " + id + " | method: " + method + " err:");
+                                                    Log.printStackTrace(e);
+                                                    synchronized (rpcEntity) {
+                                                        Thread thread = rpcEntity.getRequestThread();
+                                                        if (thread != null) {
+                                                            rpcEntity.notifyAll();
+                                                        }
                                                     }
                                                 }
                                             }
+                                            return null;
                                         }
-                                        return null;
-                                    }
-                                })
-                        );
+                                    })
+                            );
+                        }
                         rpcEntity.wait(30_000);
                     }
                     if (!rpcEntity.getHasResult()) {

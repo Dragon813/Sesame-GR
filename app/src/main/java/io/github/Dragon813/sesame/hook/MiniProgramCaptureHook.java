@@ -29,6 +29,7 @@ import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedDeque;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -37,6 +38,7 @@ import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedBridge;
 import de.robv.android.xposed.XposedHelpers;
 import io.github.Dragon813.sesame.model.task.antGame.MiniGameVendorReporter;
+import io.github.Dragon813.sesame.model.task.antMember.JingTanBlessingRpcCall;
 import io.github.Dragon813.sesame.util.ClassUtil;
 import io.github.Dragon813.sesame.util.Log;
 
@@ -69,6 +71,10 @@ public final class MiniProgramCaptureHook {
 
     /** 防重入标记：避免反射/日志触发递归 hook */
     private static final ThreadLocal<Boolean> IN_HOOK = new ThreadLocal<>();
+
+    /** 鲸探 antfans 请求调用栈诊断限频：每进程最多打印 N 次，定位 jsonUa/sign 生成器 */
+    private static final int ANTFANS_STACK_DUMP_MAX = 6;
+    private static final AtomicInteger antfansStackDumps = new AtomicInteger(0);
 
     /** 已 hook 去重表 */
     private static final Set<String> hookedKeys = Collections.synchronizedSet(new HashSet<String>());
@@ -134,6 +140,7 @@ public final class MiniProgramCaptureHook {
     private static final String CLS_ANDROID_HUC_IMPL = "com.android.okhttp.internal.huc.HttpURLConnectionImpl";
     private static final String CLS_ANDROID_WEBVIEW = "android.webkit.WebView";
     private static final String CLS_UC_WEBVIEW = "com.uc.webview.export.WebView";
+    private static final String CLS_MY_WEBVIEW = "com.alipay.mywebview.sdk.WebView";
 
     private static final Set<String> TARGET_CLASSES = new HashSet<>(Arrays.asList(
             CLS_OKHTTP3_CALL,
@@ -165,13 +172,19 @@ public final class MiniProgramCaptureHook {
             CLS_ALIPAY_REQUEST,
             CLS_ANDROID_HUC_IMPL,
             CLS_ANDROID_WEBVIEW,
-            CLS_UC_WEBVIEW
+            CLS_UC_WEBVIEW,
+            CLS_MY_WEBVIEW
     ));
 
     private static final String[] HOST_BLACKLIST = {
             "hybrid.alipay-eco.com", "xxl-log", "mmstat", "amdc.", "arms",
             "alicdn.com", "tbcdn.cn", "alipayobjects.com", "gtimg.cn",
             "mdap.", "loggw", "mgs-gw", "alog.", "umeng.com", "amap.com"
+    };
+
+    /** 业务域名白名单：命中即跳过黑名单/静态后缀过滤（鲸探接口路径 /mgw.htm 会被 STATIC_SUFFIX 的 .htm 误杀） */
+    private static final String[] HOST_WHITELIST = {
+            "antfans.com"
     };
 
     private static final String[] STATIC_SUFFIX = {
@@ -330,6 +343,8 @@ public final class MiniProgramCaptureHook {
                 hookHttpUrlConnectionImpl(clazz);
             } else if (CLS_ANDROID_WEBVIEW.equals(name) || CLS_UC_WEBVIEW.equals(name)) {
                 hookWebViewClass(clazz, name);
+            } else if (CLS_MY_WEBVIEW.equals(name)) {
+                hookMyWebViewTracking(clazz, name);
             }
         } catch (Throwable t) {
             hookedKeys.remove("CLS:" + name);
@@ -735,7 +750,7 @@ public final class MiniProgramCaptureHook {
             count = XposedBridge.hookAllMethods(clazz, "handleRequest", new XC_MethodHook() {
                 @Override
                 protected void beforeHookedMethod(MethodHookParam p) {
-                    if (Boolean.TRUE.equals(IN_HOOK.get()) || !isDebugOn() || p.args == null) {
+                    if (Boolean.TRUE.equals(IN_HOOK.get()) || p.args == null) {
                         return;
                     }
                     IN_HOOK.set(Boolean.TRUE);
@@ -753,13 +768,29 @@ public final class MiniProgramCaptureHook {
                         if (reqJson == null) {
                             return;
                         }
-                        String paramsStr = clip(deepPrettyJson(String.valueOf(reqJson)));
-                        String url = extractJsonUrlField(reqJson, paramsStr);
+                        String paramsStr = null;
+                        String url = extractJsonUrlField(reqJson, "");
                         if (url.isEmpty()) {
+                            paramsStr = clip(deepPrettyJson(String.valueOf(reqJson)));
                             url = findGameUrl(paramsStr);
                         }
                         if (url.isEmpty() || !isGameAnyUrl(url)) {
                             return;
+                        }
+                        if (url.contains("antfans.com")) {
+                            // 缓存 H5 写请求里的 jsonUa，供模块直连写操作复用（H5 UA SDK 生成，纯 Java 无法离线生成）；
+                            // 不依赖抓包开关，关闭抓包时也要缓存
+                            cacheAntfansJsonUa(reqJson);
+                        }
+                        if (!isDebugOn()) {
+                            return;
+                        }
+                        if (paramsStr == null) {
+                            paramsStr = clip(deepPrettyJson(String.valueOf(reqJson)));
+                        }
+                        if (url.contains("antfans.com")) {
+                            // 诊断：定位 jsonUa/sign 的生成来源（reqJson 类名 + 调用栈），限频防刷屏
+                            dumpAntfansReqOrigin(reqJson, url);
                         }
                         if (url.contains("shryou.com")) {
                             MiniGameVendorReporter.observeTraffic(url, paramsStr);
@@ -776,6 +807,140 @@ public final class MiniProgramCaptureHook {
         }
         if (isDebugOn() && count > 0) {
             Log.debug("增强抓包hook已安装: CRVRequestProxy.handleRequest(" + count + ") 进程=" + hostProcessName);
+        }
+    }
+
+    /** 从 H5 antfans 请求 reqJson 提取 jsonUa 与真实 x-user-agent，缓存给 JingTanBlessingRpcCall 直连写操作使用。 */
+    private static void cacheAntfansJsonUa(Object reqJson) {
+        try {
+            if (reqJson instanceof Map) {
+                Object data = ((Map<?, ?>) reqJson).get("data");
+                if (data instanceof List && !((List<?>) data).isEmpty()) {
+                    Object d0 = ((List<?>) data).get(0);
+                    if (d0 instanceof Map) {
+                        Object ju = ((Map<?, ?>) d0).get("jsonUa");
+                        if (ju instanceof String && !((String) ju).isEmpty()) {
+                            JingTanBlessingRpcCall.cacheCapturedJsonUa((String) ju);
+                        }
+                    }
+                }
+                Object headers = ((Map<?, ?>) reqJson).get("headers");
+                String ua = extractHeaderValue(headers, "x-user-agent");
+                if (ua == null || ua.isEmpty()) {
+                    ua = extractHeaderValue(headers, "user-agent");
+                }
+                if (ua != null && !ua.isEmpty()) {
+                    JingTanBlessingRpcCall.cacheCapturedUa(ua);
+                }
+                // 缓存 H5 的 Did/x-device-utdid（32 位 hex）与 x-device-ap-token，直连写操作对齐 H5 请求头
+                String did = extractHeaderValue(headers, "Did");
+                if (did == null || did.isEmpty()) {
+                    did = extractHeaderValue(headers, "x-device-utdid");
+                }
+                if (did != null && !did.isEmpty()) {
+                    JingTanBlessingRpcCall.cacheCapturedDid(did);
+                }
+                String apToken = extractHeaderValue(headers, "x-device-ap-token");
+                if (apToken != null && !apToken.isEmpty()) {
+                    JingTanBlessingRpcCall.setCachedApToken(apToken);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static String extractHeaderValue(Object headers, String key) {
+        if (headers == null) {
+            return "";
+        }
+        if (headers instanceof Map) {
+            for (Map.Entry<?, ?> e : ((Map<?, ?>) headers).entrySet()) {
+                if (e.getKey() != null && key.equalsIgnoreCase(String.valueOf(e.getKey()))
+                        && e.getValue() instanceof String) {
+                    return (String) e.getValue();
+                }
+            }
+        } else if (headers instanceof List) {
+            for (Object item : (List<?>) headers) {
+                if (item instanceof Map) {
+                    String v = extractHeaderValue(item, key);
+                    if (v != null && !v.isEmpty()) {
+                        return v;
+                    }
+                }
+            }
+        }
+        return "";
+    }
+
+    /**
+     * 鲸探 antfans 请求来源诊断：打印 reqJson 的真实类名、data[0] 的类名及当前调用栈，
+     * 用于定位 jsonUa / jtMixUnique / sign 是 native 侧生成还是 JS 透传。限频每进程 N 次。
+     */
+    private static void dumpAntfansReqOrigin(Object reqJson, String url) {
+        // 只关心写操作（data[0] 含 jsonUa 的请求）：查询类无 jsonUa，打了也定位不了生成器，
+        // 反而会占满限频（重抓时 6 次全被查询类吃掉，没抓到写操作调用栈）。先判定再计数。
+        boolean hasJsonUa = false;
+        try {
+            if (reqJson instanceof Map) {
+                Object data = ((Map<?, ?>) reqJson).get("data");
+                if (data instanceof List && !((List<?>) data).isEmpty()) {
+                    Object d0 = ((List<?>) data).get(0);
+                    if (d0 instanceof Map) {
+                        hasJsonUa = ((Map<?, ?>) d0).containsKey("jsonUa");
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        if (!hasJsonUa) {
+            return;
+        }
+        if (antfansStackDumps.get() >= ANTFANS_STACK_DUMP_MAX) {
+            return;
+        }
+        if (antfansStackDumps.getAndIncrement() >= ANTFANS_STACK_DUMP_MAX) {
+            return;
+        }
+        try {
+            StringBuilder sb = new StringBuilder();
+            sb.append("=== ANTFANS调用栈诊断 #").append(antfansStackDumps.get())
+                    .append(" 进程=").append(hostProcessName)
+                    .append(" url=").append(url).append(" ===\n");
+            sb.append("reqJson.class=").append(reqJson.getClass().getName()).append("\n");
+            // 反射看 data[0]（业务参数/含 jsonUa 的对象）的真实类名
+            try {
+                Object data = null;
+                if (reqJson instanceof Map) {
+                    data = ((Map<?, ?>) reqJson).get("data");
+                }
+                if (data instanceof List && !((List<?>) data).isEmpty()) {
+                    Object d0 = ((List<?>) data).get(0);
+                    sb.append("data[0].class=").append(d0.getClass().getName());
+                    if (d0 instanceof Map) {
+                        sb.append(" keys=").append(((Map<?, ?>) d0).keySet());
+                    }
+                    sb.append("\n");
+                }
+            } catch (Throwable t) {
+                sb.append("data[0]反射失败: ").append(t).append("\n");
+            }
+            sb.append("调用栈(过滤Xposed/本类):\n");
+            StackTraceElement[] st = new Throwable().getStackTrace();
+            int printed = 0;
+            for (StackTraceElement e : st) {
+                String cn = e.getClassName();
+                if (cn.contains("MiniProgramCaptureHook") || cn.contains("XC_MethodHook")
+                        || cn.contains("XposedBridge") || cn.startsWith("de.robv")) {
+                    continue;
+                }
+                sb.append("    at ").append(e).append("\n");
+                if (++printed >= 28) {
+                    break;
+                }
+            }
+            Log.debug(sb.toString());
+        } catch (Throwable ignored) {
         }
     }
 
@@ -1551,6 +1716,31 @@ public final class MiniProgramCaptureHook {
         }
     }
 
+    /** 追踪支付宝 MyWebView 实例（真实鲸探 H5 页面用），供模块借真实页面上下文发写请求。 */
+    private static void hookMyWebViewTracking(final Class<?> webViewClass, final String className) {
+        if (!hookedKeys.add("WV_TRACK:" + className)) {
+            return;
+        }
+        try {
+            XC_MethodHook trackHook = new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam p) {
+                    try {
+                        JingTanBlessingRpcCall.trackMyWebViewInstance(p.thisObject);
+                    } catch (Throwable ignored) {
+                    }
+                }
+            };
+            XposedBridge.hookAllConstructors(webViewClass, trackHook);
+            XposedBridge.hookAllMethods(webViewClass, "loadUrl", trackHook);
+            XposedBridge.hookAllMethods(webViewClass, "loadDataWithBaseURL", trackHook);
+            if (isDebugOn()) {
+                Log.debug("增强抓包hook已安装: MyWebView追踪(" + className + ")");
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
     private static void hookWebViewClass(final Class<?> webViewClass, final String className) {
         int vcCount = XposedBridge.hookAllMethods(webViewClass, "setWebViewClient", new XC_MethodHook() {
             @Override
@@ -1805,6 +1995,11 @@ public final class MiniProgramCaptureHook {
     }
 
     private static boolean isBlacklistedOrStatic(String lower) {
+        for (String host : HOST_WHITELIST) {
+            if (lower.contains(host)) {
+                return false;
+            }
+        }
         for (String host : HOST_BLACKLIST) {
             if (lower.contains(host)) {
                 return true;

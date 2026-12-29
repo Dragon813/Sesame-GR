@@ -21,6 +21,7 @@ import io.github.Dragon813.sesame.util.StringUtil;
  * accountSwitchEnabled                    是否开启自动切换登录账号
  * accountSwitchIntervalMinutes            切号间隔(分钟，0=任务完成立即切)
  * accountSwitchRoundIntervalMinutes       切号轮次间隔(分钟)
+ * accountSwitchOvertimeLimitMinutes       到点延迟上限(分钟，默认5，0=到点立即强制切号；同时作用于单账号切号与轮次切换)
  * accountSwitchAccounts                   账号列表，顺序即切号顺序；未勾选(switchEnabled=false)的账号不参与切换
  * accountSwitchFinalAccountUid            切号最终保持账号（一轮结束后切换到该账号等待轮次间隔）
  * accountSwitchScheduleTimes              切换账号定时执行时间点，如 ["0800","2000"]
@@ -201,6 +202,16 @@ public final class AccountSwitchConfig {
         return write(snapshot);
     }
 
+    public static int getAccountSwitchOvertimeLimitMinutes() {
+        return read().getAccountSwitchOvertimeLimitMinutes();
+    }
+
+    public static synchronized boolean setAccountSwitchOvertimeLimitMinutes(int minutes) {
+        Snapshot snapshot = readFresh();
+        snapshot.setAccountSwitchOvertimeLimitMinutes(clampMinutes(minutes));
+        return write(snapshot);
+    }
+
     public static synchronized boolean setAutoSlideCaptchaEnabled(boolean enabled) {
         Snapshot snapshot = readFresh();
         snapshot.setAutoSlideCaptchaEnabled(enabled);
@@ -373,6 +384,8 @@ public final class AccountSwitchConfig {
                     clampMinutes(json.optInt("accountSwitchIntervalMinutes", 0)));
             snapshot.setAccountSwitchRoundIntervalMinutes(
                     clampMinutes(json.optInt("accountSwitchRoundIntervalMinutes", 0)));
+            snapshot.setAccountSwitchOvertimeLimitMinutes(
+                    clampMinutes(json.optInt("accountSwitchOvertimeLimitMinutes", 5)));
             snapshot.setAutoSlideCaptchaEnabled(json.optBoolean("autoSlideCaptchaEnabled", true));
             snapshot.setUnlockAccountLimitEnabled(json.optBoolean("unlockAccountLimitEnabled", true));
             snapshot.setKeepAliveRimetEnabled(json.optBoolean("keepAliveRimetEnabled",
@@ -426,6 +439,8 @@ public final class AccountSwitchConfig {
                     clampMinutes(snapshot.getAccountSwitchIntervalMinutes()));
             json.put("accountSwitchRoundIntervalMinutes",
                     clampMinutes(snapshot.getAccountSwitchRoundIntervalMinutes()));
+            json.put("accountSwitchOvertimeLimitMinutes",
+                    clampMinutes(snapshot.getAccountSwitchOvertimeLimitMinutes()));
             json.put("autoSlideCaptchaEnabled", snapshot.isAutoSlideCaptchaEnabled());
             json.put("unlockAccountLimitEnabled", snapshot.isUnlockAccountLimitEnabled());
             json.put("keepAliveRimetEnabled", snapshot.isKeepAliveRimetEnabled());
@@ -639,6 +654,7 @@ public final class AccountSwitchConfig {
         private boolean accountSwitchEnabled;
         private int accountSwitchIntervalMinutes;
         private int accountSwitchRoundIntervalMinutes;
+        private int accountSwitchOvertimeLimitMinutes = 5;
         private boolean autoSlideCaptchaEnabled = true;
         private boolean unlockAccountLimitEnabled = true;
         private boolean keepAliveRimetEnabled = true;
@@ -670,6 +686,14 @@ public final class AccountSwitchConfig {
         public void setAccountSwitchRoundIntervalMinutes(int accountSwitchRoundIntervalMinutes) {
             this.accountSwitchRoundIntervalMinutes =
                     clampMinutes(accountSwitchRoundIntervalMinutes);
+        }
+
+        public int getAccountSwitchOvertimeLimitMinutes() {
+            return accountSwitchOvertimeLimitMinutes;
+        }
+
+        public void setAccountSwitchOvertimeLimitMinutes(int accountSwitchOvertimeLimitMinutes) {
+            this.accountSwitchOvertimeLimitMinutes = clampMinutes(accountSwitchOvertimeLimitMinutes);
         }
 
         public boolean isAutoSlideCaptchaEnabled() {
@@ -747,6 +771,7 @@ public final class AccountSwitchConfig {
             copy.accountSwitchEnabled = accountSwitchEnabled;
             copy.accountSwitchIntervalMinutes = accountSwitchIntervalMinutes;
             copy.accountSwitchRoundIntervalMinutes = accountSwitchRoundIntervalMinutes;
+            copy.accountSwitchOvertimeLimitMinutes = accountSwitchOvertimeLimitMinutes;
             copy.autoSlideCaptchaEnabled = autoSlideCaptchaEnabled;
             copy.unlockAccountLimitEnabled = unlockAccountLimitEnabled;
             copy.keepAliveRimetEnabled = keepAliveRimetEnabled;

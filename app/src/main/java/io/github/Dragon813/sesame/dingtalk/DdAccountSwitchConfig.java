@@ -184,6 +184,10 @@ public final class DdAccountSwitchConfig {
         return read().getAccountSwitchRoundIntervalMinutes();
     }
 
+    public static int getAccountSwitchOvertimeLimitMinutes() {
+        return read().getAccountSwitchOvertimeLimitMinutes();
+    }
+
     public static String getAccountSwitchFinalAccountUid() {
         try {
             return read().getAccountSwitchFinalAccountUid();
@@ -210,6 +214,7 @@ public final class DdAccountSwitchConfig {
         }
         snapshot.setAccountSwitchIntervalMinutes(clampMinutes(snapshot.getAccountSwitchIntervalMinutes()));
         snapshot.setAccountSwitchRoundIntervalMinutes(clampMinutes(snapshot.getAccountSwitchRoundIntervalMinutes()));
+        snapshot.setAccountSwitchOvertimeLimitMinutes(clampMinutes(snapshot.getAccountSwitchOvertimeLimitMinutes()));
         snapshot.setAccountSwitchScheduleTimes(normalizeScheduleTimes(snapshot.getAccountSwitchScheduleTimes()));
         snapshot.setAccountSwitchAccounts(normalize(snapshot.getAccountSwitchAccounts()));
         return write(snapshot);
@@ -301,6 +306,8 @@ public final class DdAccountSwitchConfig {
                     clampMinutes(json.optInt("accountSwitchIntervalMinutes", 0)));
             snapshot.setAccountSwitchRoundIntervalMinutes(
                     clampMinutes(json.optInt("accountSwitchRoundIntervalMinutes", 0)));
+            snapshot.setAccountSwitchOvertimeLimitMinutes(
+                    clampMinutes(json.optInt("accountSwitchOvertimeLimitMinutes", 5)));
             snapshot.setAccountSwitchFinalAccountUid(
                     json.optString("accountSwitchFinalAccountUid", ""));
             List<String> scheduleTimes = new ArrayList<>();
@@ -364,6 +371,8 @@ public final class DdAccountSwitchConfig {
                     clampMinutes(snapshot.getAccountSwitchIntervalMinutes()));
             json.put("accountSwitchRoundIntervalMinutes",
                     clampMinutes(snapshot.getAccountSwitchRoundIntervalMinutes()));
+            json.put("accountSwitchOvertimeLimitMinutes",
+                    clampMinutes(snapshot.getAccountSwitchOvertimeLimitMinutes()));
             json.put("accountSwitchFinalAccountUid",
                     snapshot.getAccountSwitchFinalAccountUid());
             JSONArray scheduleArray = new JSONArray();
@@ -572,6 +581,7 @@ public final class DdAccountSwitchConfig {
         private int keepAliveIntervalMinutes = 15;
         private int accountSwitchIntervalMinutes;
         private int accountSwitchRoundIntervalMinutes;
+        private int accountSwitchOvertimeLimitMinutes = 5;
         private String accountSwitchFinalAccountUid = "";
         private List<String> accountSwitchScheduleTimes = new ArrayList<>();
         private List<Account> accountSwitchAccounts = new ArrayList<>();
@@ -624,6 +634,14 @@ public final class DdAccountSwitchConfig {
 
         public void setAccountSwitchRoundIntervalMinutes(int accountSwitchRoundIntervalMinutes) {
             this.accountSwitchRoundIntervalMinutes = clampMinutes(accountSwitchRoundIntervalMinutes);
+        }
+
+        public int getAccountSwitchOvertimeLimitMinutes() {
+            return accountSwitchOvertimeLimitMinutes;
+        }
+
+        public void setAccountSwitchOvertimeLimitMinutes(int accountSwitchOvertimeLimitMinutes) {
+            this.accountSwitchOvertimeLimitMinutes = clampMinutes(accountSwitchOvertimeLimitMinutes);
         }
 
         public String getAccountSwitchFinalAccountUid() {
@@ -680,6 +698,7 @@ public final class DdAccountSwitchConfig {
             copy.keepAliveIntervalMinutes = keepAliveIntervalMinutes;
             copy.accountSwitchIntervalMinutes = accountSwitchIntervalMinutes;
             copy.accountSwitchRoundIntervalMinutes = accountSwitchRoundIntervalMinutes;
+            copy.accountSwitchOvertimeLimitMinutes = accountSwitchOvertimeLimitMinutes;
             copy.accountSwitchFinalAccountUid = accountSwitchFinalAccountUid;
             copy.accountSwitchScheduleTimes = new ArrayList<>(accountSwitchScheduleTimes);
             List<Account> list = new ArrayList<>();

@@ -1,5 +1,6 @@
 package io.github.Dragon813.sesame.dingtalk;
 
+import android.app.Activity;
 import android.app.AlarmManager;
 import android.app.AndroidAppHelper;
 import android.app.Application;
@@ -25,6 +26,7 @@ import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedHelpers;
 import de.robv.android.xposed.callbacks.XC_LoadPackage;
 import io.github.Dragon813.sesame.util.Log;
+import io.github.Dragon813.sesame.util.PermissionUtil;
 
 /**
  * 钉钉进程入口: 版本识别、配置加载、广播指令与定时调度。
@@ -53,6 +55,16 @@ public class DdHostEntry {
 
     public static final String ACTION_WATER_RANK_UPDATED = PACKAGE_NAME + ".sesame.dd.water.rank.updated";
 
+    /** 设置页请求按页查询公益林浇水时间明细 */
+    public static final String ACTION_QUERY_WATER_FEED = PACKAGE_NAME + ".sesame.dd.query.water.feed";
+
+    public static final String ACTION_WATER_FEED_UPDATED = PACKAGE_NAME + ".sesame.dd.water.feed.updated";
+
+    /** 应贴页补充最新消息，或刷新指定消息的全部贴手与服务端时间。 */
+    public static final String ACTION_QUERY_EMOTION_MESSAGES = PACKAGE_NAME + ".sesame.dd.query.emotion.messages";
+
+    public static final String ACTION_EMOTION_MESSAGES_UPDATED = PACKAGE_NAME + ".sesame.dd.emotion.messages.updated";
+
     /** 设置页请求同步钉钉切号账号列表 */
     public static final String ACTION_QUERY_SWITCH_ACCOUNTS = PACKAGE_NAME + ".sesame.dd.query.switch.accounts";
 
@@ -72,6 +84,10 @@ public class DdHostEntry {
 
     public static final String EXTRA_CID = "cid";
 
+    public static final String EXTRA_EMOTION_MESSAGE_ID = "emotion_message_id";
+
+    public static final String EXTRA_EMOTION_QUERY_SUCCESS = "emotion_query_success";
+
     /** 待退群的会话 ID 列表 */
     public static final String EXTRA_CIDS = "cids";
 
@@ -83,7 +99,37 @@ public class DdHostEntry {
     /** 排行查询类型: true=累计总榜, false=日榜 */
     public static final String EXTRA_RANK_TOTAL = "rank_total";
 
+    /** 浇水明细分页请求与响应标识 */
+    public static final String EXTRA_WATER_FEED_PAGE = "water_feed_page";
+
+    public static final String EXTRA_WATER_FEED_PAGE_SIZE = "water_feed_page_size";
+
+    public static final String EXTRA_WATER_FEED_REQUEST_ID = "water_feed_request_id";
+
+    public static final String EXTRA_WATER_FEED_LIST = "water_feed_list";
+
+    public static final String EXTRA_WATER_FEED_HAS_MORE = "water_feed_has_more";
+
+    public static final String EXTRA_WATER_FEED_SUCCESS = "water_feed_success";
+
+    public static final String EXTRA_WATER_FEED_ERROR = "water_feed_error";
+
+    /** true=明细已写入按月JSONL, 设置页应重新读取本地仓库。 */
+    public static final String EXTRA_WATER_FEED_STORE = "water_feed_store";
+
+    public static final String EXTRA_WATER_FEED_ADDED = "water_feed_added";
+
+    public static final String EXTRA_WATER_FEED_TOTAL = "water_feed_total";
+
+    /** 本次同步从服务器各页实际收到的记录总数。 */
+    public static final String EXTRA_WATER_FEED_SERVER_COUNT = "water_feed_server_count";
+
+    public static final String EXTRA_WATER_FEED_INITIAL = "water_feed_initial";
+
     private static boolean installed;
+
+    /** 每个钉钉主进程只申请一次，避免 onResume 反复弹窗。 */
+    private static volatile boolean batteryPermissionRequested;
 
     private static Context appContext;
 
@@ -152,11 +198,49 @@ public class DdHostEntry {
                     }
                 }
             });
-            DdRuntime.log("启动", "已 hook Application.attach, 等待钉钉初始化");
+            XposedHelpers.findAndHookMethod(Activity.class, "onResume", new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    onMainActivityForeground((Activity) param.thisObject);
+                }
+            });
+            DdRuntime.log("启动", "已 hook Application.attach/Activity.onResume, 等待钉钉初始化");
         } catch (Throwable t) {
             Log.printStackTrace(t);
             DdRuntime.logThrowable("启动", t);
         }
+    }
+
+    /** 用户打开钉钉主界面后申请，开机广播和保活后台拉起不申请。 */
+    private static void onMainActivityForeground(Activity activity) {
+        if (appContext == null || profile == null || !profile.supported
+                || activity == null || batteryPermissionRequested || !isMainActivity(activity)) {
+            return;
+        }
+        try {
+            DdConfig config = loadConfigForCurrentAccount().toRuntimeConfig();
+            if (!config.enabled || !config.batteryPerm) {
+                return;
+            }
+            if (PermissionUtil.checkBatteryPermissions(activity, PACKAGE_NAME)) {
+                batteryPermissionRequested = true;
+                return;
+            }
+            batteryPermissionRequested = true;
+            DdRuntime.log("启动", "主Activity首次进入前台，申请钉钉忽略电池优化白名单: "
+                    + activity.getClass().getName());
+            if (!PermissionUtil.checkOrRequestBatteryPermissions(activity, PACKAGE_NAME)) {
+                showToast("请允许钉钉忽略电池优化");
+            }
+        } catch (Throwable t) {
+            DdRuntime.logThrowable("后台权限", t);
+        }
+    }
+
+    private static boolean isMainActivity(Activity activity) {
+        String name = activity.getClass().getName();
+        return "com.alibaba.android.rimet.biz.LaunchHomeActivity".equals(name)
+                || "com.alibaba.android.rimet.biz.home.activity.HomeActivity".equals(name);
     }
 
     /** 保活 Alipay（com.eg.android.AlipayGphone）：按 config_common.json 的开关与间隔检查并尝试拉起。 */
@@ -530,6 +614,51 @@ public class DdHostEntry {
                             });
                         }
                         break;
+                    case ACTION_QUERY_WATER_FEED:
+                        if (!profile.supported) {
+                            break;
+                        }
+                        String feedCid = intent.getStringExtra(EXTRA_CID);
+                        int feedPage = Math.max(1, intent.getIntExtra(EXTRA_WATER_FEED_PAGE, 1));
+                        long feedRequestId = intent.getLongExtra(EXTRA_WATER_FEED_REQUEST_ID, 0L);
+                        if (feedCid != null && !feedCid.isEmpty()) {
+                            runQueryAsync(() -> queryWaterFeedPage(feedCid, feedPage, feedRequestId));
+                        }
+                        break;
+                    case ACTION_QUERY_EMOTION_MESSAGES:
+                        if (!profile.supported) {
+                            break;
+                        }
+                        String emotionCid = intent.getStringExtra(EXTRA_CID);
+                        long emotionMessageId = intent.getLongExtra(EXTRA_EMOTION_MESSAGE_ID, 0L);
+                        if (emotionCid != null && !emotionCid.isEmpty()) {
+                            runQueryAsync(() -> {
+                                boolean success;
+                                if (emotionMessageId > 0L) {
+                                    DdRuntime.log("消息贴贴明细", "刷新指定消息 cid=" + emotionCid
+                                            + " messageId=" + emotionMessageId);
+                                    success = DdEmotionJournal.reconcileStoredMessage(
+                                            emotionCid, emotionMessageId, lwpClient);
+                                } else {
+                                    DdConfig latestConfig = loadConfigForCurrentAccount().toRuntimeConfig();
+                                    int limit = Math.min(200, Math.max(1, latestConfig.maxMessagesScan));
+                                    int pages = Math.max(1, Math.min(2, latestConfig.messageHistoryPages));
+                                    java.util.List<?> messages = adapter.loadMessages(emotionCid, limit, pages);
+                                    DdEmotionObserver.noteMessages(emotionCid, messages);
+                                    DdEmotionJournal.noteMessages(emotionCid, messages, adapter);
+                                    DdRuntime.log("消息贴贴明细", "补充最新消息 cid=" + emotionCid
+                                            + " 查询=" + messages.size() + " 条");
+                                    success = true;
+                                }
+                                Intent updated = new Intent(ACTION_EMOTION_MESSAGES_UPDATED);
+                                updated.setPackage(MODULE_PACKAGE);
+                                updated.putExtra(EXTRA_CID, emotionCid);
+                                updated.putExtra(EXTRA_EMOTION_MESSAGE_ID, emotionMessageId);
+                                updated.putExtra(EXTRA_EMOTION_QUERY_SUCCESS, success);
+                                appContext.sendBroadcast(updated);
+                            });
+                        }
+                        break;
                     case ACTION_QUERY_SWITCH_ACCOUNTS:
                         if (!profile.supported) {
                             break;
@@ -571,6 +700,8 @@ public class DdHostEntry {
             filter.addAction(ACTION_QUERY_GROUPS);
             filter.addAction(ACTION_QUERY_MEMBERS);
             filter.addAction(ACTION_QUERY_WATER_RANK);
+            filter.addAction(ACTION_QUERY_WATER_FEED);
+            filter.addAction(ACTION_QUERY_EMOTION_MESSAGES);
             filter.addAction(ACTION_QUERY_SWITCH_ACCOUNTS);
             filter.addAction(ACTION_BE_REMIND_NOW);
             filter.addAction(ACTION_QUIT_GROUPS);
@@ -584,6 +715,58 @@ public class DdHostEntry {
             Log.printStackTrace(t);
             DdRuntime.log("启动", "广播注册失败: " + t);
         }
+    }
+
+    /** 点群后同步本地仓库; 首次拉31×24小时, 之后按200条增量追到已有记录。 */
+    private static void queryWaterFeedPage(String cid, int page, long requestId) {
+        DdRuntime.log("浇水明细", "收到同步指令 cid=" + cid
+                + " requestId=" + requestId);
+        try {
+            org.json.JSONObject detail = lwpClient.getCooperateDetail(cid);
+            long cooperateId = lwpClient.getCooperateId(detail);
+            String bizType = lwpClient.getCooperateBizType(detail);
+            if (cooperateId <= 0L) {
+                DdWaterFeedSync.Result result = new DdWaterFeedSync.Result();
+                result.error = "未获取到公益树详情";
+                notifyWaterFeedUpdated(cid, requestId, result);
+            } else {
+                syncWaterFeed(cid, cooperateId, bizType, lwpClient, requestId);
+            }
+        } catch (Throwable t) {
+            Log.printStackTrace(t);
+            DdRuntime.logThrowable("浇水明细", t);
+            DdWaterFeedSync.Result result = new DdWaterFeedSync.Result();
+            result.error = String.valueOf(t.getMessage());
+            notifyWaterFeedUpdated(cid, requestId, result);
+        }
+    }
+
+    /** 自动榜单检测和设置页共用; requestId=0 表示后台同步通知。 */
+    static DdWaterFeedSync.Result syncWaterFeed(String cid, long cooperateId, String bizType,
+                                                DdLwpClient client, long requestId) {
+        DdWaterFeedSync.Result result = DdWaterFeedSync.sync(cid, cooperateId, bizType, client);
+        notifyWaterFeedUpdated(cid, requestId, result);
+        return result;
+    }
+
+    private static void notifyWaterFeedUpdated(String cid, long requestId,
+                                               DdWaterFeedSync.Result result) {
+        Intent updated = new Intent(ACTION_WATER_FEED_UPDATED);
+        updated.setPackage(MODULE_PACKAGE);
+        updated.putExtra(EXTRA_CID, cid);
+        updated.putExtra(EXTRA_WATER_FEED_PAGE, result.pages);
+        updated.putExtra(EXTRA_WATER_FEED_REQUEST_ID, requestId);
+        updated.putExtra(EXTRA_WATER_FEED_PAGE_SIZE, result.pageSize);
+        updated.putExtra(EXTRA_WATER_FEED_SUCCESS, result.success);
+        updated.putExtra(EXTRA_WATER_FEED_HAS_MORE, false);
+        updated.putExtra(EXTRA_WATER_FEED_LIST, "[]");
+        updated.putExtra(EXTRA_WATER_FEED_ERROR, result.error);
+        updated.putExtra(EXTRA_WATER_FEED_STORE, true);
+        updated.putExtra(EXTRA_WATER_FEED_ADDED, result.added);
+        updated.putExtra(EXTRA_WATER_FEED_TOTAL, result.total);
+        updated.putExtra(EXTRA_WATER_FEED_SERVER_COUNT, result.serverCount);
+        updated.putExtra(EXTRA_WATER_FEED_INITIAL, result.initial);
+        appContext.sendBroadcast(updated);
     }
 
     private static String shorten(String text) {

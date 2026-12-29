@@ -7,6 +7,7 @@ import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.drawable.Drawable;
 import android.net.Uri;
@@ -104,6 +105,7 @@ import io.github.Dragon813.sesame.dingtalk.DdRecord;
 import io.github.Dragon813.sesame.dingtalk.DdRuntime;
 import io.github.Dragon813.sesame.dingtalk.DdVerifyStats;
 import io.github.Dragon813.sesame.dingtalk.DdWater;
+import io.github.Dragon813.sesame.dingtalk.DdWaterFeedStore;
 import io.github.Dragon813.sesame.entity.CooperateUser;
 import io.github.Dragon813.sesame.model.normal.base.BaseModel;
 import io.github.Dragon813.sesame.util.FileUtil;
@@ -195,6 +197,9 @@ public class DdSettingsActivity extends BaseActivity {
 
     private DdConfig config;
 
+    /** 基础选项卡“贴历史消息天数”输入框, 盲贴选“昨”时自动回填 */
+    private EditText emotionHistoryDaysInput;
+
     /** 浇水列表字段: 编辑的是字段内部副本, 保存时必须从这里取值 */
     private SelectAndCountModelField waterListField;
 
@@ -208,6 +213,9 @@ public class DdSettingsActivity extends BaseActivity {
 
     /** 上次保存后的配置快照, 用于判断是否真的有改动 */
     private String savedConfigJson;
+
+    /** 自上次返回提示以来是否有配置成功落盘, 用于补偿静默保存时未显示的提示。 */
+    private boolean configSavedSinceLastBack;
 
     private LinearLayout groupListContainer;
 
@@ -229,10 +237,42 @@ public class DdSettingsActivity extends BaseActivity {
 
     private DdConfig.Group openWaterGroup;
 
+    private ListView openWaterListView;
+
+    /** 模式切换后，首个异步回包到达时再次置顶。 */
+    private boolean openWaterModeSwitchPending;
+
     private TextView openWaterStatus;
 
-    /** 浇水排行当前展示: false=日榜, true=总榜 */
-    private boolean openWaterTotalMode;
+    private static final int WATER_MODE_DETAIL = 0;
+
+    private static final int WATER_MODE_DAILY = 1;
+
+    private static final int WATER_MODE_TOTAL = 2;
+
+    /** 当前弹窗三选一: 明细 / 日榜 / 总榜 */
+    private int openWaterMode = WATER_MODE_DAILY;
+
+    /** 当前查询批次的浇水时间明细, 分页结果统一按时间倒序排列 */
+    private final List<MemberItem> openWaterFeedItems = new ArrayList<>();
+
+    private final Set<String> openWaterFeedKeys = new HashSet<>();
+
+    private int openWaterFeedNextPage = 1;
+
+    private int openWaterFeedPageSize;
+
+    private long openWaterFeedRequestId;
+
+    private long openWaterFeedLoadedAt;
+
+    private boolean openWaterFeedLoading;
+
+    private boolean openWaterFeedHasMore = true;
+
+    private String openWaterFeedError = "";
+
+    private int openWaterFeedServerAdded;
 
     /** “TA贴”选项卡的群列表容器 */
     private LinearLayout taGroupListContainer;
@@ -253,6 +293,15 @@ public class DdSettingsActivity extends BaseActivity {
 
     /** 应贴差异树第四层(单条贴贴记录)展开状态, 键为 cid|give|uid|otherUid */
     private final Set<String> beDiffGiftExpanded = new HashSet<>();
+
+    /** 应贴按消息查询: cid 展开消息列表, cid|messageId 展开单条贴贴明细。 */
+    private final Set<String> beMessageExpanded = new HashSet<>();
+
+    private final Set<String> beMessageGiftExpanded = new HashSet<>();
+
+    private final Map<String, LinearLayout> beMessageListContainers = new LinkedHashMap<>();
+
+    private final Map<String, LinearLayout> beMessageGiftContainers = new LinkedHashMap<>();
 
     private final Map<String, DdEmotionJournal.Interact> beInteractCache = new LinkedHashMap<>();
 
@@ -1098,14 +1147,16 @@ public class DdSettingsActivity extends BaseActivity {
         // 否则进页面 1.5 秒后的自动刷新会把刚展开的树收起来
         beInteractCache.clear();
         beDiffCollapsers.clear();
+        beMessageListContainers.clear();
+        beMessageGiftContainers.clear();
         buildGroupListInto(beGroupListContainer, this::openBeMemberList, beGroupFilter, true, false);
     }
 
-    /** “盲贴”选项卡: 按时间段 + 正则匹配群内消息, 勾选的群按指定能量贴贴。 */
+    /** “盲贴”选项卡: 每群今/昨 + 时间段 + 正则匹配，独立于全局贴历史消息天数配置。 */
     private View buildBlindEmotionTab() {
         LinearLayout layout = newContent();
         TextView accountView = new TextView(this);
-        accountView.setText("根据指定时间给指定格式的消息贴贴指定的能量，时间格式：开始时间-结束时间，例如08:00-10:00；消息正则样式：^\\d+$ 匹配纯数字消息，我的第\\d+条消息 匹配「我的第12条消息」，^帮我贴.*$ 匹配以「帮我贴」开头的消息，第(1|2|3)条 匹配「第1条/第2条/第3条」");
+        accountView.setText("今/昨按钮选择消息日期，再按指定时间给指定格式的消息贴贴指定的能量；日期不受“贴历史消息天数”限制。时间格式：开始时间-结束时间，例如08:00-10:00；消息正则样式：^\\d+$ 匹配纯数字消息，我的第\\d+条消息 匹配「我的第12条消息」，^帮我贴.*$ 匹配以「帮我贴」开头的消息，第(1|2|3)条 匹配「第1条/第2条/第3条」");
         accountView.setTextSize(13f);
         accountView.setPadding(0, 0, 0, 8);
         // 支持选择和复制, 方便把示例正则复制到输入框
@@ -1262,7 +1313,7 @@ public class DdSettingsActivity extends BaseActivity {
         }
     }
 
-    /** 盲贴群块: 勾选框 + 群头像/名称, 下方三个等宽输入框和一条浅灰分隔线。 */
+    /** 盲贴群块: 勾选框 + 群头像/名称, 今/昨按钮 + 时间/能量/正则输入和分隔线。 */
     private View createBlindGroupBlock(DdConfig.Group group) {
         LinearLayout block = new LinearLayout(this);
         block.setOrientation(LinearLayout.VERTICAL);
@@ -1303,13 +1354,17 @@ public class DdSettingsActivity extends BaseActivity {
         if (group.blindTimeRange == null || group.blindTimeRange.trim().isEmpty()) {
             group.blindTimeRange = "0:00-23:00";
         }
+        TextView todayButton = addBlindDayButton(inputRow, "今", group.blindTodayEnabled,
+                group.blindEmotionEnabled);
+        TextView yesterdayButton = addBlindDayButton(inputRow, "昨", group.blindYesterdayEnabled,
+                group.blindEmotionEnabled);
         EditText timeInput = addBlindInput(inputRow, group.blindTimeRange,
                 "时间开始-时间结束", InputType.TYPE_CLASS_TEXT, 3f);
         EditText energyInput = addBlindInput(inputRow,
                 group.blindEnergy > 0 ? String.valueOf(group.blindEnergy) : "",
-                "能量", InputType.TYPE_CLASS_NUMBER, 1f);
+                "能量", InputType.TYPE_CLASS_NUMBER, 1.2f);
         EditText regexInput = addBlindInput(inputRow, group.blindRegex,
-                "消息正则", InputType.TYPE_CLASS_TEXT, 4f);
+                "消息正则", InputType.TYPE_CLASS_TEXT, 3.8f);
         bindBlindInput(timeInput, value -> group.blindTimeRange = value);
         bindBlindInput(energyInput, value -> {
             try {
@@ -1319,6 +1374,18 @@ public class DdSettingsActivity extends BaseActivity {
             }
         });
         bindBlindInput(regexInput, value -> group.blindRegex = value);
+        todayButton.setOnClickListener(v -> {
+            group.blindTodayEnabled = !group.blindTodayEnabled;
+            styleBlindDayButton(todayButton, group.blindTodayEnabled, group.blindEmotionEnabled);
+        });
+        yesterdayButton.setOnClickListener(v -> {
+            group.blindYesterdayEnabled = !group.blindYesterdayEnabled;
+            if (group.blindYesterdayEnabled) {
+                // 盲贴选“昨”时, 贴历史消息天数至少要1天才成立; 取消选“昨”不改动该值
+                ensureEmotionHistoryDaysAtLeastOne();
+            }
+            styleBlindDayButton(yesterdayButton, group.blindYesterdayEnabled, group.blindEmotionEnabled);
+        });
         block.addView(inputRow);
 
         View divider = new View(this);
@@ -1332,8 +1399,33 @@ public class DdSettingsActivity extends BaseActivity {
         check.setOnCheckedChangeListener((buttonView, isChecked) -> {
             group.blindEmotionEnabled = isChecked;
             setBlindInputsEnabled(isChecked, timeInput, energyInput, regexInput);
+            styleBlindDayButton(todayButton, group.blindTodayEnabled, isChecked);
+            styleBlindDayButton(yesterdayButton, group.blindYesterdayEnabled, isChecked);
         });
         return block;
+    }
+
+    private TextView addBlindDayButton(LinearLayout row, String text, boolean selected,
+                                       boolean enabled) {
+        TextView button = new TextView(this);
+        button.setText(text);
+        button.setTextSize(14f);
+        button.setGravity(Gravity.CENTER);
+        button.setPadding(0, 0, 0, 0);
+        styleBlindDayButton(button, selected, enabled);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(dp(20), dp(20));
+        if (row.getChildCount() == 0) {
+            params.setMargins(dp(4), 0, 0, 0);
+        }
+        row.addView(button, params);
+        return button;
+    }
+
+    private void styleBlindDayButton(TextView button, boolean selected, boolean enabled) {
+        button.setEnabled(enabled);
+        button.setBackgroundColor(selected ? 0xFF1976D2 : 0xFFBDBDBD);
+        button.setTextColor(selected ? 0xFFFFFFFF : 0xFF424242);
+        button.setAlpha(enabled ? 1f : 0.5f);
     }
 
     private void setBlindInputsEnabled(boolean enabled, EditText... inputs) {
@@ -1410,13 +1502,13 @@ public class DdSettingsActivity extends BaseActivity {
         wateringSettings.setVisibility(wateringOn ? View.VISIBLE : View.GONE);
         waterListField = new SelectAndCountModelField("cooperateWaterList", "浇水 | 日浇水量列表",
                 config.cooperateWaterList, this::cooperateGroupList, 500);
-        wateringSettings.addView(waterListField.getView(this));
+        wateringSettings.addView(compactWateringSettingRow(waterListField.getView(this)));
         waterTotalListField = new SelectAndCountModelField("cooperateWaterTotalLimitList",
                 "浇水 | 总浇水量列表", config.cooperateWaterTotalLimitList, this::cooperateGroupList);
-        wateringSettings.addView(waterTotalListField.getView(this));
+        wateringSettings.addView(compactWateringSettingRow(waterTotalListField.getView(this)));
         specialWaterListField = new SelectAndCountModelField("specialWaterList",
                 "浇水 | 专列浇水起始车和上限", config.specialWaterList, this::cooperateGroupList);
-        wateringSettings.addView(specialWaterListField.getView(this));
+        wateringSettings.addView(compactWateringSettingRow(specialWaterListField.getView(this)));
         layout.addView(wateringSettings);
         layout.addView(buildFieldView(DdConfigV2.F_SPECIAL_MAX_DEPTH));
         layout.addView(buildFieldView(DdConfigV2.F_SPECIAL_MAX_JOIN));
@@ -1424,6 +1516,31 @@ public class DdSettingsActivity extends BaseActivity {
         layout.addView(createModelEntryRow("浇水 | 设置计划浇水情况", v -> showPlanGroupDialog()));
         layout.addView(createModelEntryRow("浇水 | 批量退群设置", v -> showBatchQuitDialog()));
         return layout;
+    }
+
+    /** 仅公益林三个子项：行高和间距对齐“查询浇水情况/设置计划浇水情况”。 */
+    private View compactWateringSettingRow(View row) {
+        row.setMinimumHeight(dp(48));
+        ViewGroup.LayoutParams params = row.getLayoutParams();
+        if (params instanceof LinearLayout.LayoutParams) {
+            ((LinearLayout.LayoutParams) params).bottomMargin = dp(6);
+            row.setLayoutParams(params);
+        }
+        return styleSimilarFieldRow(row);
+    }
+
+    /** 选择列表/单选/功能入口：字号对齐开关行，左侧与行内输入项对齐，不额外缩进。 */
+    private View styleSimilarFieldRow(View row) {
+        row.setPaddingRelative(0, row.getPaddingTop(), 0, row.getPaddingBottom());
+        if (row instanceof Button) {
+            ((Button) row).setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16f);
+        } else if (row instanceof ViewGroup && ((ViewGroup) row).getChildCount() > 0) {
+            View first = ((ViewGroup) row).getChildAt(0);
+            if (first instanceof TextView) {
+                ((TextView) first).setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16f);
+            }
+        }
+        return row;
     }
 
     /** 与 SelectAndCountModelField 完全一致的行样式, 只是不带“已设置数”。 */
@@ -1436,7 +1553,7 @@ public class DdSettingsActivity extends BaseActivity {
         row.setLayoutParams(rowParams);
         // 不加外框背景, 与同页“浇水 | 日浇水量列表”等设置项保持一致
         row.setMinimumHeight(dp(48));
-        row.setPaddingRelative(dp(14), 0, dp(14), 0);
+        row.setPaddingRelative(0, 0, 0, 0);
         row.setGravity(Gravity.CENTER_VERTICAL);
         TextView title = new TextView(this);
         title.setText(titleText);
@@ -1446,7 +1563,7 @@ public class DdSettingsActivity extends BaseActivity {
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         row.addView(title);
         row.setOnClickListener(listener);
-        return row;
+        return styleSimilarFieldRow(row);
     }
 
     private List<CooperateUser> cooperateGroupList() {
@@ -1816,8 +1933,19 @@ public class DdSettingsActivity extends BaseActivity {
     private void showWaterRankDialog(DdConfig.Group group) {
         requestGroupMembersIfNeeded(group.cid);
         DdAvatarLoader.refreshUrls();
-        openWaterTotalMode = false;
-        MemberAdapter adapter = new MemberAdapter(group, buildWaterItems(group), true, false);
+        openWaterMode = WATER_MODE_DETAIL;
+        openWaterFeedItems.clear();
+        openWaterFeedKeys.clear();
+        openWaterFeedNextPage = 1;
+        openWaterFeedPageSize = 0;
+        openWaterFeedRequestId++;
+        openWaterFeedLoadedAt = 0L;
+        openWaterFeedLoading = false;
+        openWaterFeedHasMore = true;
+        openWaterFeedError = "";
+        openWaterFeedServerAdded = 0;
+        MemberAdapter adapter = new MemberAdapter(group, new ArrayList<>(), true, false);
+        adapter.setWaterFeedMode(true);
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
         LinearLayout header = new LinearLayout(this);
@@ -1851,55 +1979,282 @@ public class DdSettingsActivity extends BaseActivity {
                 ViewGroup.LayoutParams.MATCH_PARENT, listMaxHeight()));
         // 昵称筛选行, 位于对话框“关闭”按钮上方
         content.addView(buildFilterRow(adapter, listView));
+        Button refreshRank = buildWaterDialogButton("刷新");
+        Button detailRank = buildWaterDialogButton("明细");
+        Button dailyRank = buildWaterDialogButton("日榜");
+        Button totalRank = buildWaterDialogButton("总榜");
+        Button closeRank = buildWaterDialogButton("关闭");
+        LinearLayout footer = new LinearLayout(this);
+        footer.setOrientation(LinearLayout.HORIZONTAL);
+        footer.setGravity(Gravity.CENTER_VERTICAL);
+        footer.setPadding(dp(4), dp(2), dp(4), dp(6));
+        footer.setBackgroundColor(Color.WHITE);
+        for (Button button : new Button[]{refreshRank, detailRank, dailyRank, totalRank, closeRank}) {
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, dp(36), 1f);
+            params.setMargins(dp(2), 0, dp(2), 0);
+            footer.addView(button, params);
+        }
+        content.addView(footer, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         openWaterCid = group.cid;
         openWaterGroup = group;
         openWaterAdapter = adapter;
+        openWaterListView = listView;
+        openWaterModeSwitchPending = false;
         openWaterStatus = status;
         AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle("浇水 | 浇水日榜排行")
+                .setTitle("浇水 | 浇水时间明细")
                 .setView(content)
-                .setPositiveButton(R.string.close, null)
-                .setNegativeButton("去看总榜", null)
-                .setNeutralButton("刷新", null)
                 .create();
         dialog.setOnDismissListener(d -> {
             openWaterCid = null;
             openWaterGroup = null;
             openWaterAdapter = null;
+            openWaterListView = null;
+            openWaterModeSwitchPending = false;
             openWaterStatus = null;
-            openWaterTotalMode = false;
+            openWaterMode = WATER_MODE_DAILY;
+            openWaterFeedRequestId++;
+            openWaterFeedItems.clear();
+            openWaterFeedKeys.clear();
+            openWaterFeedLoading = false;
+            openWaterFeedError = "";
             // 关闭排行榜后退回“查询浇水情况”群列表, 而不是直接回到设置页
             if (!isFinishing() && !isDestroyed()) {
                 uiHandler.post(this::showWaterGroupDialog);
             }
         });
         dialog.show();
-        // “去看总榜/日榜”与“刷新”并排, 点击后不关闭窗口
-        Button switchRank = dialog.getButton(DialogInterface.BUTTON_NEGATIVE);
-        switchRank.setOnClickListener(v -> {
-            openWaterTotalMode = !openWaterTotalMode;
-            switchRank.setText(openWaterTotalMode ? "去看日榜" : "去看总榜");
-            dialog.setTitle(openWaterTotalMode ? "浇水 | 浇水总榜排行" : "浇水 | 浇水日榜排行");
-            adapter.replace(buildWaterItems(group));
-            refreshWaterStatus();
-            status.setText("正在查询...");
-            notifyDingTalk(DdHostEntry.ACTION_QUERY_WATER_RANK, group.cid, openWaterTotalMode);
-        });
-        Button refreshRank = dialog.getButton(DialogInterface.BUTTON_NEUTRAL);
+        updateWaterModeButtons(detailRank, dailyRank, totalRank);
+        detailRank.setOnClickListener(v -> setOpenWaterMode(WATER_MODE_DETAIL,
+                dialog, listView, detailRank, dailyRank, totalRank));
+        dailyRank.setOnClickListener(v -> setOpenWaterMode(WATER_MODE_DAILY,
+                dialog, listView, detailRank, dailyRank, totalRank));
+        totalRank.setOnClickListener(v -> setOpenWaterMode(WATER_MODE_TOTAL,
+                dialog, listView, detailRank, dailyRank, totalRank));
         refreshRank.setOnClickListener(v -> {
-            status.setText("正在查询...");
-            notifyDingTalk(DdHostEntry.ACTION_QUERY_WATER_RANK, group.cid, openWaterTotalMode);
+            if (openWaterMode == WATER_MODE_DETAIL) {
+                startWaterFeedQuery(true);
+                scrollOpenWaterListToTop();
+            } else {
+                status.setText("正在查询...");
+                notifyDingTalk(DdHostEntry.ACTION_QUERY_WATER_RANK, group.cid,
+                        openWaterMode == WATER_MODE_TOTAL);
+            }
         });
+        closeRank.setOnClickListener(v -> dialog.dismiss());
+        openWaterModeSwitchPending = true;
+        startWaterFeedQuery(true);
+    }
+
+    private Button buildWaterDialogButton(String text) {
+        Button button = new Button(this);
+        button.setText(text);
+        styleAsLinkButton(button);
+        button.setTextSize(12f);
+        button.setSingleLine(true);
+        button.setPadding(dp(2), dp(2), dp(2), dp(2));
+        return button;
+    }
+
+    private void updateWaterModeButtons(Button detail, Button daily, Button total) {
+        styleWaterModeButton(detail, openWaterMode == WATER_MODE_DETAIL);
+        styleWaterModeButton(daily, openWaterMode == WATER_MODE_DAILY);
+        styleWaterModeButton(total, openWaterMode == WATER_MODE_TOTAL);
+    }
+
+    private void styleWaterModeButton(Button button, boolean selected) {
+        button.setBackgroundResource(selected
+                ? R.drawable.bg_user_guide_button_primary : R.drawable.bg_user_guide_button);
+        button.setTextColor(selected ? Color.WHITE : ContextCompat.getColor(this, R.color.colorPrimary));
+    }
+
+    private void setOpenWaterMode(int mode, AlertDialog dialog, ListView listView,
+                                  Button detail, Button daily, Button total) {
+        if (openWaterGroup == null || openWaterAdapter == null) {
+            return;
+        }
+        openWaterMode = mode;
+        openWaterModeSwitchPending = true;
+        updateWaterModeButtons(detail, daily, total);
+        dialog.setTitle(mode == WATER_MODE_DETAIL ? "浇水 | 浇水时间明细"
+                : mode == WATER_MODE_TOTAL ? "浇水 | 浇水总榜排行" : "浇水 | 浇水日榜排行");
+        openWaterAdapter.setWaterFeedMode(mode == WATER_MODE_DETAIL);
+        if (mode == WATER_MODE_DETAIL) {
+            startWaterFeedQuery(true);
+            scrollOpenWaterListToTop();
+            return;
+        }
+        openWaterAdapter.replace(buildWaterItems(openWaterGroup));
+        scrollOpenWaterListToTop();
         refreshWaterStatus();
-        notifyDingTalk(DdHostEntry.ACTION_QUERY_WATER_RANK, group.cid, openWaterTotalMode);
+        openWaterStatus.setText("正在查询...");
+        notifyDingTalk(DdHostEntry.ACTION_QUERY_WATER_RANK, openWaterGroup.cid,
+                mode == WATER_MODE_TOTAL);
+    }
+
+    /** 先展示本地JSONL，再在后台同步；服务器分页由宿主同步器负责。 */
+    private void startWaterFeedQuery(boolean reset) {
+        if (openWaterGroup == null || openWaterAdapter == null
+                || openWaterMode != WATER_MODE_DETAIL) {
+            return;
+        }
+        if (reset) {
+            openWaterFeedRequestId++;
+            openWaterFeedNextPage = 1;
+            openWaterFeedPageSize = 0;
+            openWaterFeedLoadedAt = 0L;
+            openWaterFeedHasMore = false;
+            openWaterFeedLoading = false;
+            openWaterFeedError = "";
+            openWaterFeedServerAdded = 0;
+            reloadWaterFeedFromStore();
+            openWaterFeedLoadedAt = DdWaterFeedStore.loadMeta(openWaterGroup.cid).lastSyncAt;
+        }
+        if (openWaterFeedLoading) {
+            return;
+        }
+        openWaterFeedLoading = true;
+        openWaterFeedError = "";
+        refreshWaterFeedStatus();
+        notifyDingTalkWaterFeed(openWaterGroup.cid, openWaterFeedRequestId,
+                openWaterFeedNextPage);
+    }
+
+    private void onWaterFeedUpdated(Intent intent) {
+        String cid = intent.getStringExtra(DdHostEntry.EXTRA_CID);
+        long requestId = intent.getLongExtra(DdHostEntry.EXTRA_WATER_FEED_REQUEST_ID, 0L);
+        if (openWaterMode != WATER_MODE_DETAIL || openWaterGroup == null
+                || !openWaterGroup.cid.equals(cid)
+                || (requestId != 0L && requestId != openWaterFeedRequestId)) {
+            return;
+        }
+        // 后台榜单链路完成时只刷新本地内容，不抢先结束当前页面自己的同步状态。
+        if (requestId == 0L && openWaterFeedLoading) {
+            if (intent.getBooleanExtra(DdHostEntry.EXTRA_WATER_FEED_SUCCESS, false)) {
+                reloadWaterFeedFromStore();
+                refreshWaterFeedStatus();
+            }
+            return;
+        }
+        openWaterFeedLoading = false;
+        openWaterFeedPageSize = intent.getIntExtra(DdHostEntry.EXTRA_WATER_FEED_PAGE_SIZE, 0);
+        openWaterFeedServerAdded = intent.getIntExtra(DdHostEntry.EXTRA_WATER_FEED_ADDED, 0);
+        if (!intent.getBooleanExtra(DdHostEntry.EXTRA_WATER_FEED_SUCCESS, false)) {
+            openWaterFeedError = intent.getStringExtra(DdHostEntry.EXTRA_WATER_FEED_ERROR);
+            if (openWaterFeedError == null || openWaterFeedError.isEmpty()) {
+                openWaterFeedError = "服务器查询失败";
+            }
+            refreshWaterFeedStatus();
+            return;
+        }
+        reloadWaterFeedFromStore();
+        openWaterFeedHasMore = false;
+        openWaterFeedLoadedAt = System.currentTimeMillis();
+        openWaterFeedError = "";
+        if (openWaterModeSwitchPending) {
+            openWaterModeSwitchPending = false;
+            scrollOpenWaterListToTop();
+        }
+        refreshWaterFeedStatus();
+    }
+
+    private void scrollOpenWaterListToTop() {
+        ListView listView = openWaterListView;
+        if (listView == null || listView.getCount() == 0) {
+            return;
+        }
+        listView.setSelection(0);
+        listView.post(() -> {
+            if (openWaterListView != null && openWaterListView.getCount() > 0) {
+                openWaterListView.setSelection(0);
+            }
+        });
+    }
+
+    /** 明细唯一数据源：当前群的按月JSONL仓库。 */
+    private void reloadWaterFeedFromStore() {
+        if (openWaterGroup == null || openWaterAdapter == null) {
+            return;
+        }
+        Map<Long, String> cachedNames = DdGroupCache.loadMembers(openWaterGroup.cid);
+        Map<Long, String> cachedAvatars = DdGroupCache.loadAvatars(openWaterGroup.cid);
+        openWaterFeedItems.clear();
+        openWaterFeedKeys.clear();
+        for (JSONObject entry : DdWaterFeedStore.load(openWaterGroup.cid)) {
+            long uid = longValue(entry, "userId", "uid");
+            if (uid <= 0L) {
+                continue;
+            }
+            long time = entry.optLong("gmtCreate", 0L);
+            if (!openWaterFeedKeys.add(DdWaterFeedStore.keyOf(entry))) {
+                continue;
+            }
+            String name = entry.optString("displayName", "");
+            if (name.isEmpty()) {
+                name = cachedNames.get(uid);
+            }
+            if (name == null || name.isEmpty()) {
+                name = "用户" + uid;
+            }
+            String avatar = entry.optString("avatar", "");
+            if (avatar.isEmpty()) {
+                avatar = cachedAvatars.get(uid);
+            }
+            MemberItem item = new MemberItem(uid, name, avatar, 0);
+            item.feedType = entry.optString("bizType", "WATER");
+            item.water = entry.optInt("energy", -1);
+            item.waterTime = time;
+            openWaterFeedItems.add(item);
+        }
+        openWaterAdapter.replace(new ArrayList<>(openWaterFeedItems));
+    }
+
+    private void refreshWaterFeedStatus() {
+        if (openWaterStatus == null || openWaterMode != WATER_MODE_DETAIL) {
+            return;
+        }
+        if (!openWaterFeedError.isEmpty()) {
+            openWaterStatus.setText("明细同步失败：" + openWaterFeedError + "，已显示本地 "
+                    + openWaterFeedItems.size() + " 条，可刷新重试");
+            return;
+        }
+        if (openWaterFeedLoading) {
+            openWaterStatus.setText("正在查询明细...");
+            return;
+        }
+        String when = openWaterFeedLoadedAt <= 0L ? "" : "，查询于 "
+                + new SimpleDateFormat("HH:mm:ss", Locale.getDefault())
+                .format(new Date(openWaterFeedLoadedAt));
+        openWaterStatus.setText("本地 " + openWaterFeedItems.size() + " 条，服务器查询新增 "
+                + openWaterFeedServerAdded + " 条" + when);
+    }
+
+    private void updateWaterFeedAvatars() {
+        if (openWaterGroup == null) {
+            return;
+        }
+        Map<Long, String> avatars = DdGroupCache.loadAvatars(openWaterGroup.cid);
+        for (MemberItem item : openWaterFeedItems) {
+            if (item.mediaId.isEmpty()) {
+                String avatar = avatars.get(item.uid);
+                if (avatar != null) {
+                    item.mediaId = avatar;
+                }
+            }
+        }
     }
 
     private void refreshWaterStatus() {
         if (openWaterStatus == null || openWaterGroup == null) {
             return;
         }
-        String label = openWaterTotalMode ? "总榜" : "日榜";
-        JSONObject cached = openWaterTotalMode
+        if (openWaterMode == WATER_MODE_DETAIL) {
+            refreshWaterFeedStatus();
+            return;
+        }
+        String label = openWaterMode == WATER_MODE_TOTAL ? "总榜" : "日榜";
+        JSONObject cached = openWaterMode == WATER_MODE_TOTAL
                 ? DdGroupCache.loadWaterTotalRank(openWaterGroup.cid)
                 : DdGroupCache.loadWaterRank(openWaterGroup.cid);
         long time = cached.optLong("time", 0L);
@@ -1928,7 +2283,7 @@ public class DdSettingsActivity extends BaseActivity {
         }
         List<MemberItem> ordered = new ArrayList<>();
         Set<Long> used = new HashSet<>();
-        JSONArray rank = (openWaterTotalMode
+        JSONArray rank = (openWaterMode == WATER_MODE_TOTAL
                 ? DdGroupCache.loadWaterTotalRank(group.cid)
                 : DdGroupCache.loadWaterRank(group.cid)).optJSONArray("list");
         if (rank != null) {
@@ -1998,7 +2353,16 @@ public class DdSettingsActivity extends BaseActivity {
 
     private void refreshOpenWaterRank() {
         if (openWaterAdapter != null && openWaterGroup != null) {
+            if (openWaterMode == WATER_MODE_DETAIL) {
+                updateWaterFeedAvatars();
+                openWaterAdapter.replace(new ArrayList<>(openWaterFeedItems));
+                return;
+            }
             openWaterAdapter.replace(buildWaterItems(openWaterGroup));
+            if (openWaterModeSwitchPending) {
+                openWaterModeSwitchPending = false;
+                scrollOpenWaterListToTop();
+            }
             refreshWaterStatus();
         }
     }
@@ -2161,7 +2525,7 @@ public class DdSettingsActivity extends BaseActivity {
     }
 
     /**
-     * 应贴页的群块: 群标题行 + 提醒行 + “根据应贴数查询贴送差异明细” + “根据应贴数查询贴收差异明细”,
+     * 应贴页的群块: 群标题行 + 提醒行 + “按消息查询贴贴详细情况” + 贴送/贴收差异查询,
      * 组与组之间沿用盲贴页的分割线样式。
      */
     private View createBeGroupBlock(DdConfig.Group group, int configured,
@@ -2170,6 +2534,7 @@ public class DdSettingsActivity extends BaseActivity {
         block.setOrientation(LinearLayout.VERTICAL);
         block.addView(createGroupRow(group, configured, false, listener));
         block.addView(createBeReminderRow(group));
+        block.addView(createBeMessageSection(group));
         block.addView(createBeDiffSection(group, "give"));
         block.addView(createBeDiffSection(group, "recv"));
         View divider = new View(this);
@@ -2731,6 +3096,198 @@ public class DdSettingsActivity extends BaseActivity {
         return true;
     }
 
+    /** 应贴群块的消息明细入口，位于贴送/贴收差异查询之前。 */
+    private View createBeMessageSection(DdConfig.Group group) {
+        LinearLayout section = new LinearLayout(this);
+        section.setOrientation(LinearLayout.VERTICAL);
+        TextView link = new TextView(this);
+        link.setText("按消息查询贴贴详细情况");
+        link.setTextSize(13f);
+        link.setTextColor(0xFF1565C0);
+        link.setPadding(dp(58), dp(8), dp(12), dp(8));
+        link.setBackground(selectableBackground());
+        final LinearLayout children = new LinearLayout(this);
+        children.setOrientation(LinearLayout.VERTICAL);
+        beMessageListContainers.put(group.cid, children);
+        boolean expanded = beMessageExpanded.contains(group.cid);
+        children.setVisibility(expanded ? View.VISIBLE : View.GONE);
+        if (expanded) {
+            fillBeMessageChildren(group.cid, children);
+        }
+        link.setOnClickListener(v -> {
+            clearSearchFocus();
+            collapseOtherBeGroups(group.cid);
+            boolean open = children.getVisibility() == View.VISIBLE;
+            if (!open) {
+                fillBeMessageChildren(group.cid, children);
+            }
+            children.setVisibility(open ? View.GONE : View.VISIBLE);
+            if (open) {
+                beMessageExpanded.remove(group.cid);
+            } else {
+                beMessageExpanded.add(group.cid);
+                notifyDingTalkEmotionMessage(group.cid, 0L);
+            }
+        });
+        section.addView(link);
+        section.addView(children);
+        registerBeCollapsible(group.cid, children);
+        return section;
+    }
+
+    /** 全部保留日期的普通/贴贴消息，最新在前。 */
+    private void fillBeMessageChildren(String cid, LinearLayout container) {
+        container.removeAllViews();
+        JSONArray messages = DdEmotionJournal.loadStoredMessages(cid);
+        if (messages.length() == 0) {
+            container.addView(beDiffEmptyRow("暂无本地消息，正在补充最新记录"));
+            return;
+        }
+        for (int i = 0; i < messages.length(); i++) {
+            JSONObject message = messages.optJSONObject(i);
+            if (message != null) {
+                container.addView(createBeMessageRow(cid, message));
+            }
+        }
+    }
+
+    private View createBeMessageRow(String cid, JSONObject message) {
+        final long messageId = message.optLong("messageId", 0L);
+        final String key = cid + "|" + messageId;
+        LinearLayout block = new LinearLayout(this);
+        block.setOrientation(LinearLayout.VERTICAL);
+        JSONArray givers = message.optJSONArray("givers");
+        int giftCount = 0;
+        int giftTotal = 0;
+        if (givers != null) {
+            for (int i = 0; i < givers.length(); i++) {
+                JSONObject giver = givers.optJSONObject(i);
+                if (giver == null) {
+                    continue;
+                }
+                giftCount++;
+                giftTotal += giver.has("energy")
+                        ? giver.optInt("energy", 0) : giver.optInt("totalEnergy", 0);
+            }
+        }
+        final boolean expandable = giftCount > 0;
+        long senderUid = message.optLong("senderUid", 0L);
+        String senderName = message.optString("senderName", "");
+        if (senderName.isEmpty() && senderUid > 0L) {
+            senderName = DdGroupCache.memberName(cid, senderUid);
+        }
+        if (senderName.isEmpty()) {
+            senderName = senderUid > 0L ? String.valueOf(senderUid) : "未知用户";
+        }
+        TextView line = new TextView(this);
+        line.setText(formatMessageTime(message.optLong("createdAt", 0L))
+                + "[" + senderName + "]发送[" + message.optString("messageText", "") + "]"
+                + "被贴" + giftCount + "次共" + giftTotal + "g");
+        line.setTextSize(12f);
+        line.setTextColor(expandable ? 0xFF2E7D32 : 0xFF616161);
+        line.setPadding(dp(72), dp(5), dp(12), dp(5));
+        block.addView(line);
+        if (!expandable || messageId <= 0L) {
+            return block;
+        }
+        line.setBackground(selectableBackground());
+        final LinearLayout details = new LinearLayout(this);
+        details.setOrientation(LinearLayout.VERTICAL);
+        beMessageGiftContainers.put(key, details);
+        boolean expanded = beMessageGiftExpanded.contains(key);
+        details.setVisibility(expanded ? View.VISIBLE : View.GONE);
+        if (expanded) {
+            fillBeMessageGiftRecords(cid, messageId, details);
+        }
+        line.setOnClickListener(v -> {
+            clearSearchFocus();
+            collapseOtherBeGroups(cid);
+            boolean open = details.getVisibility() == View.VISIBLE;
+            if (!open) {
+                fillBeMessageGiftRecords(cid, messageId, details);
+            }
+            details.setVisibility(open ? View.GONE : View.VISIBLE);
+            if (open) {
+                beMessageGiftExpanded.remove(key);
+            } else {
+                beMessageGiftExpanded.add(key);
+                notifyDingTalkEmotionMessage(cid, messageId);
+            }
+        });
+        block.addView(details);
+        registerBeCollapsible(cid, details);
+        return block;
+    }
+
+    /** 单条消息的贴贴事件：本地与服务器合并后按时间升序，非首次有效贴标为待核实。 */
+    private void fillBeMessageGiftRecords(String cid, long messageId, LinearLayout container) {
+        container.removeAllViews();
+        JSONObject message = DdEmotionJournal.loadStoredMessage(cid, messageId);
+        JSONArray givers = message == null ? null : message.optJSONArray("givers");
+        if (givers == null || givers.length() == 0) {
+            container.addView(beDiffEmptyRow("暂无贴贴明细"));
+            return;
+        }
+        List<JSONObject> events = new ArrayList<>();
+        for (int i = 0; i < givers.length(); i++) {
+            JSONObject event = givers.optJSONObject(i);
+            if (event != null) {
+                events.add(event);
+            }
+        }
+        Collections.sort(events, (left, right) -> {
+            int byTime = Long.compare(DdEmotionJournal.giverTime(left),
+                    DdEmotionJournal.giverTime(right));
+            if (byTime != 0) {
+                return byTime;
+            }
+            return Long.compare(left.optLong("uid", 0L), right.optLong("uid", 0L));
+        });
+        for (JSONObject event : events) {
+            long uid = event.optLong("uid", 0L);
+            String name = DdGroupCache.memberName(cid, uid);
+            if (name == null || name.isEmpty()) {
+                name = String.valueOf(uid);
+            }
+            boolean pending = !event.optBoolean("first", false);
+            TextView line = new TextView(this);
+            line.setText(formatMessageTime(DdEmotionJournal.giverTime(event))
+                    + "[" + name + "]贴" + event.optInt("energy", 0) + "g"
+                    + (pending ? " 待核实" : ""));
+            line.setTextSize(12f);
+            line.setTextColor(pending ? 0xFFEF6C00 : 0xFF616161);
+            line.setPadding(dp(88), dp(3), dp(12), dp(3));
+            container.addView(line);
+        }
+    }
+
+    private String formatMessageTime(long time) {
+        if (time <= 0L) {
+            return "未知时间";
+        }
+        return new SimpleDateFormat("dd日HH:mm:ss.SSS", Locale.getDefault())
+                .format(new Date(time));
+    }
+
+    private void onEmotionMessagesUpdated(Intent intent) {
+        String cid = intent.getStringExtra(DdHostEntry.EXTRA_CID);
+        long messageId = intent.getLongExtra(DdHostEntry.EXTRA_EMOTION_MESSAGE_ID, 0L);
+        if (cid == null) {
+            return;
+        }
+        if (messageId > 0L) {
+            LinearLayout container = beMessageGiftContainers.get(cid + "|" + messageId);
+            if (container != null && container.getVisibility() == View.VISIBLE) {
+                fillBeMessageGiftRecords(cid, messageId, container);
+            }
+        } else {
+            LinearLayout container = beMessageListContainers.get(cid);
+            if (container != null && container.getVisibility() == View.VISIBLE) {
+                fillBeMessageChildren(cid, container);
+            }
+        }
+    }
+
     /** 差异树的一行: 标题带差异人数, 点击展开/收起。 */
     private View createBeDiffSection(DdConfig.Group group, String mode) {
         LinearLayout section = new LinearLayout(this);
@@ -2800,6 +3357,18 @@ public class DdSettingsActivity extends BaseActivity {
             }
         }
         iterator = beDiffMemberExpanded.iterator();
+        while (iterator.hasNext()) {
+            if (!iterator.next().startsWith(prefix)) {
+                iterator.remove();
+            }
+        }
+        iterator = beMessageExpanded.iterator();
+        while (iterator.hasNext()) {
+            if (!cid.equals(iterator.next())) {
+                iterator.remove();
+            }
+        }
+        iterator = beMessageGiftExpanded.iterator();
         while (iterator.hasNext()) {
             if (!iterator.next().startsWith(prefix)) {
                 iterator.remove();
@@ -4148,6 +4717,10 @@ public class DdSettingsActivity extends BaseActivity {
         String mediaId;
         int energy;
         int water;
+        /** 浇水时间明细: 单条动态的 gmtCreate 毫秒时间戳 */
+        long waterTime;
+        /** 动态类型: WATER 显示克数, PLANT 显示“种树”。 */
+        String feedType = "";
         /** 互贴详情模式: pivot(选中成员) 给该成员的能量 */
         int pairGiven;
         /** 互贴详情模式: 该成员给 pivot(选中成员) 的能量 */
@@ -4176,6 +4749,8 @@ public class DdSettingsActivity extends BaseActivity {
         private final DdConfig.Group group;
         private final boolean waterMode;
         private final boolean pairMode;
+        /** 浇水时间明细: 保持服务器分页数据的时间倒序，右侧第二行显示时间。 */
+        private boolean waterFeedMode;
         /** TA贴成员列表: 右侧显示该成员贴出/被贴总量, 而非默认的“我给TA贴/TA给我贴”。 */
         private boolean taTotalsMode;
         /** 被贴成员列表: 右侧显示“应被贴/已被贴”。 */
@@ -4201,6 +4776,12 @@ public class DdSettingsActivity extends BaseActivity {
             this.waterMode = waterMode;
             this.pairMode = pairMode;
             sortItems();
+        }
+
+        void setWaterFeedMode(boolean v) {
+            waterFeedMode = v;
+            sortItems();
+            notifyDataSetChanged();
         }
 
         void setTaTotalsMode(boolean v) {
@@ -4300,7 +4881,7 @@ public class DdSettingsActivity extends BaseActivity {
          * 应贴: TA应贴别人总数 / 别人应贴TA总数; 互贴详情: TA给这个人贴 / 这个人给TA贴。
          */
         private void sortItems() {
-            if (items == null || items.size() < 2) {
+            if (waterFeedMode || items == null || items.size() < 2) {
                 return;
             }
             Collections.sort(items, (a, b) -> {
@@ -4420,7 +5001,9 @@ public class DdSettingsActivity extends BaseActivity {
                 line2.setGravity(Gravity.END);
                 values.addView(line2);
                 row.addView(values);
-                row.setTag(new Object[]{avatar, name, id, line1, line2});
+                row.setTag(new Object[]{avatar, name, id, line1, line2,
+                        name.getTextColors(), id.getTextColors(),
+                        line1.getTextColors(), line2.getTextColors()});
             } else {
                 row = (LinearLayout) convertView;
                 Object[] views = (Object[]) row.getTag();
@@ -4430,9 +5013,29 @@ public class DdSettingsActivity extends BaseActivity {
                 line1 = (TextView) views[3];
                 line2 = (TextView) views[4];
             }
+            Object[] rowViews = (Object[]) row.getTag();
+            name.setTextColor((ColorStateList) rowViews[5]);
+            id.setTextColor((ColorStateList) rowViews[6]);
+            line1.setTextColor((ColorStateList) rowViews[7]);
+            line2.setTextColor((ColorStateList) rowViews[8]);
             name.setText(item.name);
             id.setText("ID：" + item.uid);
-            if (waterMode) {
+            if (waterFeedMode) {
+                boolean plant = "PLANT".equals(item.feedType);
+                if (plant) {
+                    int green = Color.rgb(46, 125, 50);
+                    name.setTextColor(green);
+                    id.setTextColor(green);
+                    line1.setTextColor(green);
+                    line2.setTextColor(green);
+                }
+                line1.setText(plant ? "种树"
+                        : item.water >= 0 ? item.water + "g" : "水量未知");
+                line2.setVisibility(View.VISIBLE);
+                line2.setText(item.waterTime > 0L
+                        ? new SimpleDateFormat("MM-dd HH:mm:ss", Locale.getDefault())
+                        .format(new Date(item.waterTime)) : "时间未知");
+            } else if (waterMode) {
                 line1.setText(item.water + "g");
                 line2.setVisibility(View.GONE);
             } else if (pairMode) {
@@ -5187,7 +5790,7 @@ public class DdSettingsActivity extends BaseActivity {
         }
         remindWaterGroupField = new SelectModelField("remindWaterGroups", "浇水 | 提醒群列表",
                 config.remindWaterGroups, this::cooperateGroupList);
-        layout.addView(remindWaterGroupField.getView(this));
+        layout.addView(styleSimilarFieldRow(remindWaterGroupField.getView(this)));
         // 所有设置最后、说明文字之前: 分群配置每日群发消息
         layout.addView(buildDailyMessageSection());
         TextView hint = new TextView(this);
@@ -5851,13 +6454,29 @@ public class DdSettingsActivity extends BaseActivity {
         }
         tail.pending = Arrays.copyOfRange(data, lastNewline + 1, data.length);
         tail.raw.append(new String(data, 0, lastNewline + 1, StandardCharsets.UTF_8));
+        // 追加前判断页面是否停留在最后一行, 只有用户正看最新记录时才滚到底部
+        boolean atBottom = isContentAtBottom();
         renderLogTail(tail);
         if (tabHost != null && tail.tabTag.equals(tabHost.getCurrentTabTag())) {
             updateDdLogFilterStatus();
-            if (svContent != null) {
+            if (atBottom && svContent != null) {
                 svContent.post(() -> svContent.fullScroll(View.FOCUS_DOWN));
             }
         }
+    }
+
+    /** 当前滚动内容是否已显示到最后一行(允许少量像素误差)。 */
+    private boolean isContentAtBottom() {
+        if (svContent == null) {
+            return false;
+        }
+        View child = svContent.getChildAt(0);
+        if (child == null) {
+            return true;
+        }
+        int contentBottom = child.getHeight() + svContent.getPaddingTop() + svContent.getPaddingBottom();
+        int visibleBottom = svContent.getScrollY() + svContent.getHeight();
+        return contentBottom - visibleBottom <= 8;
     }
 
     /** 读取“记录刷新滚动间隔(秒)”配置, 未加载配置时按当前账号加载一次。 */
@@ -5902,6 +6521,17 @@ public class DdSettingsActivity extends BaseActivity {
         pruneLeftGroups();
         // 设置页编辑的是字段内部副本, 保存前先回填到运行时配置
         if (waterListField != null) {
+            // 已勾选但未填数值(0)的合种, 进入保存逻辑时默认填入 500
+            List<String> unsetIds = new ArrayList<>();
+            for (Map.Entry<String, Integer> entry : waterListField.getValue().entrySet()) {
+                Integer grams = entry.getValue();
+                if (grams == null || grams <= 0) {
+                    unsetIds.add(entry.getKey());
+                }
+            }
+            for (String id : unsetIds) {
+                waterListField.add(id, 500);
+            }
             config.cooperateWaterList.clear();
             config.cooperateWaterList.putAll(waterListField.getValue());
         }
@@ -5993,6 +6623,7 @@ public class DdSettingsActivity extends BaseActivity {
             String current = JsonUtil.toFormatJsonString(DdConfigV2.INSTANCE);
             if (DdConfigV2.INSTANCE.save(userId)) {
                 savedConfigJson = current;
+                configSavedSinceLastBack = true;
                 notifyDingTalk(ACTION_RELOAD);
                 if (run) {
                     notifyDingTalk(ACTION_RUN);
@@ -6007,11 +6638,16 @@ public class DdSettingsActivity extends BaseActivity {
     private boolean save() {
         try {
             if (!isModified()) {
+                if (configSavedSinceLastBack) {
+                    configSavedSinceLastBack = false;
+                    ToastUtil.show(this, "保存成功！");
+                }
                 return false;
             }
             String current = JsonUtil.toFormatJsonString(DdConfigV2.INSTANCE);
             if (DdConfigV2.INSTANCE.save(userId)) {
                 savedConfigJson = current;
+                configSavedSinceLastBack = false;
                 ToastUtil.show(this, "保存成功！");
                 notifyDingTalk(ACTION_RELOAD);
                 notifyDingTalk(ACTION_RUN);
@@ -6050,6 +6686,31 @@ public class DdSettingsActivity extends BaseActivity {
                 intent.putExtra(DdHostEntry.EXTRA_CID, cid);
             }
             intent.putExtra(DdHostEntry.EXTRA_RANK_TOTAL, totalRank);
+            sendBroadcast(intent);
+        } catch (Throwable t) {
+            Log.printStackTrace(t);
+        }
+    }
+
+    private void notifyDingTalkWaterFeed(String cid, long requestId, int page) {
+        try {
+            Intent intent = new Intent(DdHostEntry.ACTION_QUERY_WATER_FEED);
+            intent.setPackage(DINGTALK_PACKAGE);
+            intent.putExtra(DdHostEntry.EXTRA_CID, cid);
+            intent.putExtra(DdHostEntry.EXTRA_WATER_FEED_REQUEST_ID, requestId);
+            intent.putExtra(DdHostEntry.EXTRA_WATER_FEED_PAGE, page);
+            sendBroadcast(intent);
+        } catch (Throwable t) {
+            Log.printStackTrace(t);
+        }
+    }
+
+    private void notifyDingTalkEmotionMessage(String cid, long messageId) {
+        try {
+            Intent intent = new Intent(DdHostEntry.ACTION_QUERY_EMOTION_MESSAGES);
+            intent.setPackage(DINGTALK_PACKAGE);
+            intent.putExtra(DdHostEntry.EXTRA_CID, cid);
+            intent.putExtra(DdHostEntry.EXTRA_EMOTION_MESSAGE_ID, messageId);
             sendBroadcast(intent);
         } catch (Throwable t) {
             Log.printStackTrace(t);
@@ -6095,9 +6756,19 @@ public class DdSettingsActivity extends BaseActivity {
                     handleAlipayEnergyDynamicResult(intent);
                     return;
                 }
+                if (DdHostEntry.ACTION_EMOTION_MESSAGES_UPDATED.equals(intent.getAction())) {
+                    onEmotionMessagesUpdated(intent);
+                    return;
+                }
+                if (DdHostEntry.ACTION_WATER_FEED_UPDATED.equals(intent.getAction())) {
+                    onWaterFeedUpdated(intent);
+                    return;
+                }
                 if (DdHostEntry.ACTION_WATER_RANK_UPDATED.equals(intent.getAction())) {
                     boolean total = intent.getBooleanExtra(DdHostEntry.EXTRA_RANK_TOTAL, false);
-                    if ((cid == null || cid.equals(openWaterCid)) && total == openWaterTotalMode) {
+                    if ((cid == null || cid.equals(openWaterCid))
+                            && openWaterMode != WATER_MODE_DETAIL
+                            && total == (openWaterMode == WATER_MODE_TOTAL)) {
                         refreshOpenWaterRank();
                     }
                     // 计划浇水页的“当天已浇/缺水”依赖日榜
@@ -6148,6 +6819,8 @@ public class DdSettingsActivity extends BaseActivity {
         };
         IntentFilter filter = new IntentFilter(DdHostEntry.ACTION_MEMBERS_UPDATED);
         filter.addAction(DdHostEntry.ACTION_WATER_RANK_UPDATED);
+        filter.addAction(DdHostEntry.ACTION_WATER_FEED_UPDATED);
+        filter.addAction(DdHostEntry.ACTION_EMOTION_MESSAGES_UPDATED);
         filter.addAction(DdHostEntry.ACTION_SWITCH_ACCOUNTS_UPDATED);
         filter.addAction(DdHostEntry.ACTION_QUIT_GROUPS_DONE);
         filter.addAction(ACTION_ALIPAY_ENERGY_DYNAMIC_RESULT);
@@ -6162,6 +6835,45 @@ public class DdSettingsActivity extends BaseActivity {
         void accept(String value);
     }
 
+    /** 盲贴打开“昨”时确保贴历史消息天数至少为1天; 取消“昨”不处理。 */
+    private void ensureEmotionHistoryDaysAtLeastOne() {
+        ModelField<?> field = DdConfigV2.INSTANCE.get(DdConfigV2.F_EMOTION_HISTORY_DAYS);
+        if (!(field instanceof IntegerModelField)) {
+            return;
+        }
+        if (DdConfigV2.INSTANCE.emotionHistoryDaysValue() >= 1) {
+            return;
+        }
+        ((IntegerModelField) field).setConfigValue("1");
+        if (config != null) {
+            config.emotionHistoryDays = 1;
+        }
+        if (emotionHistoryDaysInput != null) {
+            String current = emotionHistoryDaysInput.getText() == null
+                    ? "" : emotionHistoryDaysInput.getText().toString().trim();
+            if (!"1".equals(current)) {
+                emotionHistoryDaysInput.setText("1");
+            }
+        }
+        saveQuietly();
+    }
+
+    private static EditText findFirstEditText(View view) {
+        if (view instanceof EditText) {
+            return (EditText) view;
+        }
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                EditText found = findFirstEditText(group.getChildAt(i));
+                if (found != null) {
+                    return found;
+                }
+            }
+        }
+        return null;
+    }
+
     /** 配置字段视图: 数字/单行文本改为行内输入, 其余(开关、选择、多行等)沿用字段自带视图。 */
     private View buildFieldView(String code) {
         ModelField<?> field = DdConfigV2.INSTANCE.get(code);
@@ -6170,7 +6882,7 @@ public class DdSettingsActivity extends BaseActivity {
         }
         if (field instanceof IntegerModelField) {
             IntegerModelField intField = (IntegerModelField) field;
-            return buildInlineInputRow(field.getName(), field.getConfigValue(),
+            View row = buildInlineInputRow(field.getName(), field.getConfigValue(),
                     InputType.TYPE_CLASS_NUMBER, true, text -> {
                         intField.setConfigValue(text);
                         saveQuietly();
@@ -6178,6 +6890,10 @@ public class DdSettingsActivity extends BaseActivity {
                             applyDdLogTextSize();
                         }
                     });
+            if (DdConfigV2.F_EMOTION_HISTORY_DAYS.equals(code)) {
+                emotionHistoryDaysInput = findFirstEditText(row);
+            }
+            return row;
         }
         if (field instanceof StringModelField) {
             StringModelField stringField = (StringModelField) field;
@@ -6200,7 +6916,7 @@ public class DdSettingsActivity extends BaseActivity {
                         saveQuietly();
                     });
         }
-        return field.getView(this);
+        return styleSimilarFieldRow(field.getView(this));
     }
 
     /** 统一开关行: 左侧标题, 右侧与支付宝新UI(Vant)一致的开关。 */
@@ -6371,6 +7087,20 @@ public class DdSettingsActivity extends BaseActivity {
                     }
                     DdAccountSwitchConfig.Snapshot latest = DdAccountSwitchConfig.readFresh();
                     latest.setAccountSwitchRoundIntervalMinutes(val);
+                    DdAccountSwitchConfig.saveSnapshot(latest);
+                }));
+
+        switchSectionContainer.addView(buildInlineInputRow(
+                "到点延迟上限(分钟, 0立即强切)",
+                String.valueOf(DdAccountSwitchConfig.readFresh().getAccountSwitchOvertimeLimitMinutes()),
+                InputType.TYPE_CLASS_NUMBER, true, text -> {
+                    int val = 5;
+                    try {
+                        val = Integer.parseInt(text);
+                    } catch (Throwable ignored) {
+                    }
+                    DdAccountSwitchConfig.Snapshot latest = DdAccountSwitchConfig.readFresh();
+                    latest.setAccountSwitchOvertimeLimitMinutes(val);
                     DdAccountSwitchConfig.saveSnapshot(latest);
                 }));
 
@@ -6654,7 +7384,8 @@ public class DdSettingsActivity extends BaseActivity {
         btn.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
         btn.setMinHeight(150);
         btn.setMaxHeight(180);
-        btn.setPaddingRelative(dp(14), 0, dp(14), 0);
+        btn.setPaddingRelative(0, 0, 0, 0);
+        btn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16f);
         btn.setAllCaps(false);
     }
 

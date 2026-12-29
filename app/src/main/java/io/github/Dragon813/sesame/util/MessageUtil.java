@@ -41,6 +41,9 @@ public class MessageUtil {
     }
 
     public static JSONObject newJSONObject(String str) {
+        if (str == null || str.trim().isEmpty()) {
+            return null;
+        }
         try {
             return new JSONObject(str);
         } catch (Throwable t) {

@@ -44,6 +44,19 @@ public final class DdEmotionObserver {
     /** cid -> (messageId -> senderId) */
     private static final Map<String, Map<Long, Long>> senders = new ConcurrentHashMap<>();
 
+    /** cid|messageId -> 原消息文本与创建时间, 回调参数偶发不是原消息时靠它取到正文与日期 */
+    private static final Map<String, MsgMeta> metas = new ConcurrentHashMap<>();
+
+    private static final class MsgMeta {
+        final String text;
+        final long createdAt;
+
+        MsgMeta(String text, long createdAt) {
+            this.text = text == null ? "" : text;
+            this.createdAt = Math.max(0L, createdAt);
+        }
+    }
+
     private static final Set<String> resolving = ConcurrentHashMap.newKeySet();
 
     private static final ExecutorService worker = Executors.newSingleThreadExecutor();
@@ -155,8 +168,11 @@ public final class DdEmotionObserver {
                 if (id > 0L && sender > 0L) {
                     map.put(id, sender);
                 }
-                // 状态文件只统计当天消息: 非当天消息只建映射, 不做任何补记
                 long createdAt = adapter.createdTime(message);
+                if (id > 0L) {
+                    cacheMeta(cid, id, adapter.messageText(message), createdAt);
+                }
+                // 状态文件只统计当天消息: 非当天消息只建映射, 不做任何补记
                 if (createdAt > 0L && !DdEmotionJournal.isToday(createdAt)) {
                     continue;
                 }
@@ -236,10 +252,10 @@ public final class DdEmotionObserver {
         }
         long sourceSender = sourceSender(message, cid, sourceMsgId);
         if (sourceSender > 0L) {
+            MsgMeta meta = resolveMeta(cid, sourceMsgId, message);
             DdEmotionJournal.recordInteraction(cid, sourceMsgId, sourceSender, "", interaction,
-                    message == null ? "" : adapter.messageText(message));
-            record(cid, sourceSender, sourceMsgId, samples,
-                    message == null ? "" : adapter.messageText(message));
+                    meta.text, meta.createdAt);
+            record(cid, sourceSender, sourceMsgId, samples, meta.text);
             return;
         }
         String key = cid + "|" + sourceMsgId;
@@ -252,8 +268,10 @@ public final class DdEmotionObserver {
             try {
                 long sender = lookupSender(targetCid, targetMsgId);
                 if (sender > 0L) {
-                    DdEmotionJournal.recordInteraction(targetCid, targetMsgId, sender, "", interaction);
-                    record(targetCid, sender, targetMsgId, samples, "");
+                    MsgMeta meta = resolveMeta(targetCid, targetMsgId, null);
+                    DdEmotionJournal.recordInteraction(targetCid, targetMsgId, sender, "", interaction,
+                            meta.text, meta.createdAt);
+                    record(targetCid, sender, targetMsgId, samples, meta.text);
                 } else {
                     DdRuntime.log(TAG, "无法确定原消息发送者 cid=" + targetCid
                             + " msgId=" + targetMsgId);
@@ -262,6 +280,73 @@ public final class DdEmotionObserver {
                 resolving.remove(key);
             }
         });
+    }
+
+    /**
+     * 解析原消息的正文与创建时间: 回调参数里的 Message 经常不是原消息,
+     * 依次用扫描缓存、ID 匹配的回调消息、本地归档记录兜底。
+     */
+    private static MsgMeta resolveMeta(String cid, long msgId, Object message) {
+        String cacheKey = cid + "|" + msgId;
+        MsgMeta cached = metas.get(cacheKey);
+        String text = cached == null ? "" : cached.text;
+        long createdAt = cached == null ? 0L : cached.createdAt;
+        boolean known = cached != null;
+        if (message != null && adapter.messageId(message) == msgId) {
+            if (text.isEmpty()) {
+                String value = adapter.messageText(message);
+                if (value != null && !value.isEmpty()) {
+                    text = value;
+                    known = true;
+                }
+            }
+            if (createdAt <= 0L) {
+                long value = adapter.createdTime(message);
+                if (value > 0L) {
+                    createdAt = value;
+                    known = true;
+                }
+            }
+        }
+        if (!known && msgId > 0L && (text.isEmpty() || createdAt <= 0L)) {
+            JSONObject stored = DdEmotionJournal.findStoredMessage(cid, msgId);
+            if (stored != null) {
+                if (text.isEmpty()) {
+                    text = stored.optString("messageText", "");
+                }
+                if (createdAt <= 0L) {
+                    createdAt = stored.optLong("createdAt", 0L);
+                }
+                if (!text.isEmpty() || createdAt > 0L) {
+                    known = true;
+                }
+            }
+        }
+        if (!known || !text.isEmpty() || createdAt > 0L) {
+            cacheMeta(cid, msgId, text, createdAt);
+        }
+        return new MsgMeta(text, createdAt);
+    }
+
+    private static void cacheMeta(String cid, long msgId, String text, long createdAt) {
+        if (cid == null || cid.isEmpty() || msgId <= 0L) {
+            return;
+        }
+        String key = cid + "|" + msgId;
+        String value = text == null ? "" : text;
+        MsgMeta old = metas.get(key);
+        if (old != null) {
+            if (value.isEmpty() && !old.text.isEmpty()) {
+                value = old.text;
+            }
+            if (createdAt <= 0L && old.createdAt > 0L) {
+                createdAt = old.createdAt;
+            }
+        }
+        if (metas.size() > 4000 && !metas.containsKey(key)) {
+            metas.clear();
+        }
+        metas.put(key, new MsgMeta(value, createdAt));
     }
 
     private static long sourceSender(Object message, String cid, long msgId) {

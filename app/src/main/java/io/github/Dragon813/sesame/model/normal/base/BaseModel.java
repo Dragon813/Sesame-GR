@@ -89,6 +89,7 @@ public class BaseModel extends Model {
      */
     @Getter
     private static AccountSwitchIntervalModelField accountSwitchRoundIntervalMinutes;
+    private static AccountSwitchIntervalModelField accountSwitchOvertimeLimitMinutes;
     /**
      * 切号账号列表，顺序即切号顺序。
      */
@@ -212,7 +213,8 @@ public class BaseModel extends Model {
         modelFields.addField(unlockAccountLimitEnabled = new AccountSwitchBooleanModelField("unlockAccountLimitEnabled", "解除登录账号数限制", true, AccountSwitchBooleanModelField.KIND_UNLOCK_ACCOUNT_LIMIT));
         modelFields.addField(accountSwitchEnabled = new AccountSwitchBooleanModelField("accountSwitchEnabled", "自动切换登录账号", false, AccountSwitchBooleanModelField.KIND_AUTO_SWITCH));
         modelFields.addField(accountSwitchIntervalMinutes = new AccountSwitchIntervalModelField("accountSwitchIntervalMinutes", "切号间隔(分钟,0任务完成立即切)", AccountSwitchIntervalModelField.KIND_SWITCH));
-        modelFields.addField(accountSwitchRoundIntervalMinutes = new AccountSwitchIntervalModelField("accountSwitchRoundIntervalMinutes", "切号轮次间隔(分钟,0不等待)", AccountSwitchIntervalModelField.KIND_ROUND));
+        modelFields.addField(accountSwitchOvertimeLimitMinutes = new AccountSwitchIntervalModelField("accountSwitchOvertimeLimitMinutes", "切号、轮次到点延迟上限(分钟,0立即强切)", AccountSwitchIntervalModelField.KIND_OVERTIME));
+        modelFields.addField(accountSwitchRoundIntervalMinutes = new AccountSwitchIntervalModelField("accountSwitchRoundIntervalMinutes", "轮次间隔(分钟,0不等待)", AccountSwitchIntervalModelField.KIND_ROUND));
         modelFields.addField(accountSwitchAccounts = new AccountSwitchListModelField("accountSwitchAccounts", "账号顺序配置列表", new ArrayList<>()));
         modelFields.addField(accountSwitchFinalAccountUid = new AccountSwitchFinalAccountModelField("accountSwitchFinalAccountUid", "常态保持账号(轮完切入)"));
         modelFields.addField(accountSwitchScheduleTimes = new AccountSwitchTimesModelField("accountSwitchScheduleTimes", "切换账号定时执行(如0800,2000)", new ArrayList<>()));
@@ -235,8 +237,8 @@ public class BaseModel extends Model {
 
         // 设置页分组：父开关开启时展开子项，关闭时收起
         modelFields.bindParent("accountSwitchEnabled",
-                "accountSwitchIntervalMinutes", "accountSwitchRoundIntervalMinutes", "accountSwitchAccounts",
-                "accountSwitchFinalAccountUid", "accountSwitchScheduleTimes");
+                "accountSwitchIntervalMinutes", "accountSwitchRoundIntervalMinutes", "accountSwitchOvertimeLimitMinutes",
+                "accountSwitchAccounts", "accountSwitchFinalAccountUid", "accountSwitchScheduleTimes");
         modelFields.bindParent("keepAliveRimetEnabled", "keepAliveIntervalMinutes");
 
         return modelFields;

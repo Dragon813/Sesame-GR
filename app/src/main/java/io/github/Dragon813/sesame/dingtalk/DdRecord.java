@@ -7,8 +7,12 @@ import java.io.File;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 import io.github.Dragon813.sesame.util.FileUtil;
 import io.github.Dragon813.sesame.util.Log;
@@ -46,6 +50,15 @@ public class DdRecord {
 
     /** 今天已成功贴过的接收人UID(去重), 用于每日可贴人数限制 */
     private static JSONArray stateEmotionUserIds = new JSONArray();
+
+    /** 今天成功贴出的全部操作(含当天/非当天消息), 作为限额判断和统计的底账 */
+    private static JSONArray stateEmotionOperations = new JSONArray();
+
+    /** 今天各接收人已被哪些好友贴过: receiverUid -> giverUid 列表, 用于好友人数上限判断 */
+    private static JSONObject stateReceiverGivers = new JSONObject();
+
+    /** 今天是否已完成从 emotion_messages 回溯补写 status */
+    private static boolean stateEmotionBackfilled = false;
 
     /** 状态文件最后修改时间, 用于跨进程序列刷新(钉钉进程写入, 模块界面读取) */
     private static long stateModified;
@@ -234,6 +247,9 @@ public class DdRecord {
         stateNonTodayEmotions = new JSONArray();
         stateEmotionMessageIds = new JSONArray();
         stateEmotionUserIds = new JSONArray();
+        stateEmotionOperations = new JSONArray();
+        stateReceiverGivers = new JSONObject();
+        stateEmotionBackfilled = false;
         stateModified = 0L;
         try {
             if (stateFile.exists()) {
@@ -265,6 +281,15 @@ public class DdRecord {
                         if (userIds != null) {
                             stateEmotionUserIds = userIds;
                         }
+                        JSONArray operations = json.optJSONArray("emotionOperations");
+                        if (operations != null) {
+                            stateEmotionOperations = operations;
+                        }
+                        JSONObject receiverGivers = json.optJSONObject("receiverGivers");
+                        if (receiverGivers != null) {
+                            stateReceiverGivers = receiverGivers;
+                        }
+                        stateEmotionBackfilled = json.optBoolean("emotionBackfilled", false);
                     }
                 }
                 stateModified = stateFile.lastModified();
@@ -299,6 +324,9 @@ public class DdRecord {
             json.put("nonTodayEmotions", stateNonTodayEmotions);
             json.put("emotionMessageIds", stateEmotionMessageIds);
             json.put("emotionUserIds", stateEmotionUserIds);
+            json.put("emotionOperations", stateEmotionOperations);
+            json.put("receiverGivers", stateReceiverGivers);
+            json.put("emotionBackfilled", stateEmotionBackfilled);
             json.put("emotionMessageCount", stateEmotionMessageIds.length());
             json.put("emotionUserCount", stateEmotionUserIds.length());
             FileUtil.write2File(json.toString(), stateFile);
@@ -349,6 +377,29 @@ public class DdRecord {
         }
     }
 
+    /** 当天是否已对这条非当天消息记录过该贴贴操作(发送确认时写入 status)。 */
+    public static synchronized boolean hasNonTodayEmotion(String cid, long messageId,
+                                                          long giverUid, long receiverUid,
+                                                          String emotionId) {
+        ensureLoaded();
+        refreshIfChanged();
+        if (cid == null || cid.isEmpty() || messageId <= 0L || giverUid <= 0L
+                || receiverUid <= 0L || emotionId == null || emotionId.isEmpty()) {
+            return false;
+        }
+        for (int i = 0; i < stateNonTodayEmotions.length(); i++) {
+            JSONObject item = stateNonTodayEmotions.optJSONObject(i);
+            if (item != null && cid.equals(item.optString("cid", ""))
+                    && item.optLong("messageId", 0L) == messageId
+                    && item.optLong("giverUid", 0L) == giverUid
+                    && item.optLong("receiverUid", 0L) == receiverUid
+                    && emotionId.equals(item.optString("emotionId", ""))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** 返回当天非当天消息贴贴事件的副本, 供各统计入口统一按 UID 合并。 */
     public static synchronized JSONArray loadNonTodayEmotions() {
         ensureLoaded();
@@ -358,6 +409,249 @@ public class DdRecord {
         } catch (Throwable ignored) {
             return new JSONArray();
         }
+    }
+
+    /**
+     * 记录今天一次成功贴出的贴贴操作(当天消息与非当天消息都记入),
+     * 同一消息、同一贴出人、同一接收人、同一档位只记一次;
+     * 同时更新每日可贴消息数和可贴人数计数, 供贴前限额判断直接使用。
+     */
+    public static synchronized boolean recordEmotionOperation(String cid, long messageId,
+                                                              long messageCreatedAt,
+                                                              long giverUid, long receiverUid,
+                                                              String emotionId, int energy,
+                                                              long operatedAt) {
+        ensureLoaded();
+        if (cid == null || cid.isEmpty() || messageId <= 0L || giverUid <= 0L
+                || receiverUid <= 0L || emotionId == null || emotionId.isEmpty() || energy <= 0) {
+            return false;
+        }
+        for (int i = 0; i < stateEmotionOperations.length(); i++) {
+            JSONObject item = stateEmotionOperations.optJSONObject(i);
+            if (item != null && cid.equals(item.optString("cid", ""))
+                    && item.optLong("messageId", 0L) == messageId
+                    && item.optLong("giverUid", 0L) == giverUid
+                    && item.optLong("receiverUid", 0L) == receiverUid
+                    && emotionId.equals(item.optString("emotionId", ""))) {
+                return false;
+            }
+        }
+        try {
+            JSONObject item = new JSONObject();
+            item.put("cid", cid);
+            item.put("messageId", messageId);
+            item.put("messageCreatedAt", Math.max(0L, messageCreatedAt));
+            item.put("giverUid", giverUid);
+            item.put("receiverUid", receiverUid);
+            item.put("emotionId", emotionId);
+            item.put("energy", energy);
+            item.put("operatedAt", operatedAt > 0L ? operatedAt : System.currentTimeMillis());
+            stateEmotionOperations.put(item);
+            if (!containsLong(stateEmotionMessageIds, messageId)) {
+                stateEmotionMessageIds.put(messageId);
+            }
+            if (receiverUid > 0L && !containsLong(stateEmotionUserIds, receiverUid)) {
+                stateEmotionUserIds.put(receiverUid);
+            }
+            persist();
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /**
+     * 返回今天全部贴贴操作的副本: 优先使用新的统一记录, 并合并旧版 nonTodayEmotions,
+     * 按 群|消息|贴出人|接收人|档位 去重, 兼容升级前已写入的 status。
+     */
+    public static synchronized JSONArray loadEmotionOperations() {
+        ensureLoaded();
+        refreshIfChanged();
+        JSONArray result = new JSONArray();
+        Set<String> keys = new LinkedHashSet<>();
+        appendOperations(result, keys, stateEmotionOperations);
+        appendOperations(result, keys, stateNonTodayEmotions);
+        return result;
+    }
+
+    private static void appendOperations(JSONArray target, Set<String> keys, JSONArray source) {
+        if (source == null) {
+            return;
+        }
+        for (int i = 0; i < source.length(); i++) {
+            JSONObject item = source.optJSONObject(i);
+            if (item == null) {
+                continue;
+            }
+            String key = item.optString("cid", "") + "|" + item.optLong("messageId", 0L)
+                    + "|" + item.optLong("giverUid", 0L) + "|"
+                    + item.optLong("receiverUid", 0L) + "|" + item.optString("emotionId", "");
+            if (!keys.add(key)) {
+                continue;
+            }
+            try {
+                target.put(new JSONObject(item.toString()));
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    /** 记录今天某个接收人已被该好友贴过, 用于接收人好友人数上限判断。 */
+    public static synchronized void noteReceiverGiver(long receiverUid, long giverUid) {
+        ensureLoaded();
+        if (receiverUid <= 0L || giverUid <= 0L || receiverUid == giverUid) {
+            return;
+        }
+        String key = String.valueOf(receiverUid);
+        JSONArray givers = stateReceiverGivers.optJSONArray(key);
+        if (givers == null) {
+            givers = new JSONArray();
+            try {
+                stateReceiverGivers.put(key, givers);
+            } catch (Throwable ignored) {
+                return;
+            }
+        }
+        if (containsLong(givers, giverUid)) {
+            return;
+        }
+        try {
+            givers.put(giverUid);
+            persist();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 返回今天各接收人已被哪些好友贴过: receiverUid -> giverUid 集合。 */
+    public static synchronized Map<Long, Set<Long>> loadReceiverGivers() {
+        ensureLoaded();
+        refreshIfChanged();
+        Map<Long, Set<Long>> result = new LinkedHashMap<>();
+        try {
+            Iterator<String> keys = stateReceiverGivers.keys();
+            while (keys.hasNext()) {
+                String key = keys.next();
+                long receiver = 0L;
+                try {
+                    receiver = Long.parseLong(key);
+                } catch (Throwable ignored) {
+                }
+                JSONArray array = stateReceiverGivers.optJSONArray(key);
+                if (receiver <= 0L || array == null) {
+                    continue;
+                }
+                Set<Long> givers = new LinkedHashSet<>();
+                for (int i = 0; i < array.length(); i++) {
+                    long uid = array.optLong(i, 0L);
+                    if (uid > 0L) {
+                        givers.add(uid);
+                    }
+                }
+                if (!givers.isEmpty()) {
+                    result.put(receiver, givers);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return result;
+    }
+
+    /** 今天 status 是否已从 emotion_messages 完成首次回溯补写。 */
+    public static synchronized boolean isEmotionBackfilled() {
+        ensureLoaded();
+        refreshIfChanged();
+        return stateEmotionBackfilled;
+    }
+
+    /** 标记今天已完成 status 回溯补写。 */
+    public static synchronized void markEmotionBackfilled() {
+        ensureLoaded();
+        if (stateEmotionBackfilled) {
+            return;
+        }
+        stateEmotionBackfilled = true;
+        persist();
+    }
+
+    /**
+     * 批量合并 emotion_messages 回溯结果到 status 并一次性落盘:
+     * operations 为当天有效操作, receiverGivers 为接收人 -> 好友列表。
+     */
+    public static synchronized void applyEmotionBackfill(JSONArray operations,
+                                                         Map<Long, Set<Long>> receiverGivers) {
+        ensureLoaded();
+        Set<String> existing = new LinkedHashSet<>();
+        for (int i = 0; i < stateEmotionOperations.length(); i++) {
+            JSONObject item = stateEmotionOperations.optJSONObject(i);
+            if (item != null) {
+                existing.add(operationKey(item.optString("cid", ""),
+                        item.optLong("messageId", 0L), item.optLong("giverUid", 0L),
+                        item.optLong("receiverUid", 0L), item.optString("emotionId", "")));
+            }
+        }
+        if (operations != null) {
+            for (int i = 0; i < operations.length(); i++) {
+                JSONObject item = operations.optJSONObject(i);
+                if (item == null) {
+                    continue;
+                }
+                long messageId = item.optLong("messageId", 0L);
+                long giverUid = item.optLong("giverUid", 0L);
+                long receiverUid = item.optLong("receiverUid", 0L);
+                String emotionId = item.optString("emotionId", "");
+                if (messageId <= 0L || giverUid <= 0L || receiverUid <= 0L
+                        || emotionId.isEmpty() || item.optInt("energy", 0) <= 0) {
+                    continue;
+                }
+                String key = operationKey(item.optString("cid", ""), messageId,
+                        giverUid, receiverUid, emotionId);
+                if (!existing.add(key)) {
+                    continue;
+                }
+                try {
+                    stateEmotionOperations.put(new JSONObject(item.toString()));
+                    if (!containsLong(stateEmotionMessageIds, messageId)) {
+                        stateEmotionMessageIds.put(messageId);
+                    }
+                    if (!containsLong(stateEmotionUserIds, receiverUid)) {
+                        stateEmotionUserIds.put(receiverUid);
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        if (receiverGivers != null) {
+            for (Map.Entry<Long, Set<Long>> entry : receiverGivers.entrySet()) {
+                Long receiver = entry.getKey();
+                Set<Long> givers = entry.getValue();
+                if (receiver == null || receiver <= 0L || givers == null || givers.isEmpty()) {
+                    continue;
+                }
+                String key = String.valueOf(receiver);
+                JSONArray array = stateReceiverGivers.optJSONArray(key);
+                if (array == null) {
+                    array = new JSONArray();
+                    try {
+                        stateReceiverGivers.put(key, array);
+                    } catch (Throwable ignored) {
+                        continue;
+                    }
+                }
+                for (Long giver : givers) {
+                    if (giver != null && giver > 0L && giver.longValue() != receiver.longValue()
+                            && !containsLong(array, giver)) {
+                        array.put(giver.longValue());
+                    }
+                }
+            }
+        }
+        stateEmotionBackfilled = true;
+        persist();
+    }
+
+    private static String operationKey(String cid, long messageId, long giverUid,
+                                       long receiverUid, String emotionId) {
+        return cid + "|" + messageId + "|" + giverUid + "|" + receiverUid + "|" + emotionId;
     }
 
     /**

@@ -78,7 +78,8 @@ public class JsonUtil {
      * 合并磁盘 JSON 与内存序列化结果：以内存版本为准（含新增字段），
      * 磁盘中当前版本已删除/不认识的模型、字段原样保留，避免旧配置丢失。
      * 注意：只保留「模型 → 字段」两层的旧键，字段内部（value 等）整份取内存值，
-     * 否则 Map 型配置（如好友浇水列表）里被取消的键会被磁盘旧值回填。
+     * 根层的 Map/列表段落（如钉钉侧 cooperateWaterList、groups）也整份取内存值，
+     * 否则被取消的条目（填0取消设置/取消勾选）会被磁盘旧值回填。
      * 返回格式化后的 JSON 文本；失败返回 null。
      */
     public static String mergeKeepingSourceKeys(String sourceJson, String rewrittenJson) {
@@ -88,7 +89,7 @@ public class JsonUtil {
             if (rewritten == null) {
                 return sourceJson;
             }
-            JsonNode merged = mergeNode(source, rewritten, 0);
+            JsonNode merged = mergeRootNode(source, rewritten);
             return MAPPER.writerWithDefaultPrettyPrinter().writeValueAsString(merged);
         } catch (Throwable t) {
             Log.printStackTrace(t);
@@ -96,30 +97,65 @@ public class JsonUtil {
         }
     }
 
+    /** 基础字段集合在配置 JSON 根层的键名 */
+    private static final String MODEL_FIELDS_KEY = "modelFieldsMap";
+
     /**
-     * 对象逐键合并：内存没有的键取磁盘原值，其余以内存值为准。
-     * 只向下合并到「模型 → 字段」一层（depth 0=根、1=modelFieldsMap、2=模型、3=字段），
-     * 字段内部（value 等）直接整份使用内存值，避免列表里被删除的项从磁盘回填。
+     * 根层合并：内存没有的旧根键取磁盘原值；除 modelFieldsMap 外，已存在的根键整份用内存值，
+     * 避免根层 Map/列表段落里被删除的条目从磁盘回填。
      */
-    private static JsonNode mergeNode(JsonNode source, JsonNode rewritten, int depth) {
-        if (depth >= 3) {
+    private static JsonNode mergeRootNode(JsonNode source, JsonNode rewritten) {
+        if (source == null || !source.isObject() || !rewritten.isObject()) {
             return rewritten;
         }
-        if (source != null && source.isObject() && rewritten.isObject()) {
-            ObjectNode merged = ((ObjectNode) rewritten).deepCopy();
-            Iterator<Map.Entry<String, JsonNode>> it = source.fields();
-            while (it.hasNext()) {
-                Map.Entry<String, JsonNode> entry = it.next();
-                JsonNode rewrittenValue = merged.get(entry.getKey());
-                if (rewrittenValue == null) {
-                    merged.set(entry.getKey(), entry.getValue().deepCopy());
-                } else {
-                    merged.set(entry.getKey(), mergeNode(entry.getValue(), rewrittenValue, depth + 1));
-                }
+        ObjectNode merged = ((ObjectNode) rewritten).deepCopy();
+        Iterator<Map.Entry<String, JsonNode>> it = source.fields();
+        while (it.hasNext()) {
+            Map.Entry<String, JsonNode> entry = it.next();
+            String key = entry.getKey();
+            JsonNode rewrittenValue = merged.get(key);
+            if (rewrittenValue == null) {
+                merged.set(key, entry.getValue().deepCopy());
+            } else if (MODEL_FIELDS_KEY.equals(key)) {
+                merged.set(key, mergeModelNode(entry.getValue(), rewrittenValue));
             }
-            return merged;
         }
-        return rewritten;
+        return merged;
+    }
+
+    /** modelFieldsMap 层合并：内存没有的旧模型/旧字段取磁盘原值，字段内部整份用内存值 */
+    private static JsonNode mergeModelNode(JsonNode source, JsonNode rewritten) {
+        if (source == null || !source.isObject() || !rewritten.isObject()) {
+            return rewritten;
+        }
+        ObjectNode merged = ((ObjectNode) rewritten).deepCopy();
+        Iterator<Map.Entry<String, JsonNode>> it = source.fields();
+        while (it.hasNext()) {
+            Map.Entry<String, JsonNode> entry = it.next();
+            JsonNode rewrittenValue = merged.get(entry.getKey());
+            if (rewrittenValue == null) {
+                merged.set(entry.getKey(), entry.getValue().deepCopy());
+            } else {
+                merged.set(entry.getKey(), mergeFieldNode(entry.getValue(), rewrittenValue));
+            }
+        }
+        return merged;
+    }
+
+    /** 模型层合并：内存没有的旧字段取磁盘原值，已存在的字段整份用内存值 */
+    private static JsonNode mergeFieldNode(JsonNode source, JsonNode rewritten) {
+        if (source == null || !source.isObject() || !rewritten.isObject()) {
+            return rewritten;
+        }
+        ObjectNode merged = ((ObjectNode) rewritten).deepCopy();
+        Iterator<Map.Entry<String, JsonNode>> it = source.fields();
+        while (it.hasNext()) {
+            Map.Entry<String, JsonNode> entry = it.next();
+            if (!merged.has(entry.getKey())) {
+                merged.set(entry.getKey(), entry.getValue().deepCopy());
+            }
+        }
+        return merged;
     }
 
     /** 忽略空白/缩进差异，比较两份 JSON 的数据是否一致 */

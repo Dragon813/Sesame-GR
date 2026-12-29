@@ -37,7 +37,7 @@ public final class DdVerifyStats {
     public static final class Event {
         public long giverUid;
         public String giverName = "";
-        /** 贴贴时间(毫秒), 优先 serverCreateAt, 没有时退回 updatedAt。 */
+        /** 贴贴时间(毫秒), 取 giverTime(updatedAt)。 */
         public long time;
         public int energy;
         public boolean confirmed;
@@ -141,13 +141,15 @@ public final class DdVerifyStats {
         stat.name = group.name == null || group.name.isEmpty() ? group.cid : group.name;
         Map<Long, String> names = DdGroupCache.loadMembers(group.cid);
         Map<Long, Member> members = new LinkedHashMap<>();
-        JSONArray messages = DdEmotionJournal.loadTodayMessages(group.cid);
+        java.util.Set<String> seen = new java.util.LinkedHashSet<>();
+        JSONArray messages = DdEmotionJournal.loadMessagesForStats(group.cid);
         for (int i = 0; i < messages.length(); i++) {
             JSONObject msg = messages.optJSONObject(i);
             if (msg == null || msg.optLong("senderUid", 0L) != selfUid) {
                 // 只统计别人贴到我自己发的消息上的贴贴
                 continue;
             }
+            long messageId = msg.optLong("messageId", 0L);
             JSONArray givers = msg.optJSONArray("givers");
             if (givers == null) {
                 continue;
@@ -162,6 +164,15 @@ public final class DdVerifyStats {
                 if (uid <= 0L || uid == selfUid || energy <= 0) {
                     continue;
                 }
+                // 核贴按当天贴贴时间统计: 取 updatedAt
+                long giftTime = DdEmotionJournal.giverTime(giver);
+                if (giftTime <= 0L || !DdEmotionJournal.isToday(giftTime)) {
+                    continue;
+                }
+                // 同一贴贴事件出现在多个日期文件时只统计一次
+                if (!seen.add(messageId + "|" + uid + "|" + giver.optString("emotionId", ""))) {
+                    continue;
+                }
                 Member member = members.get(uid);
                 if (member == null) {
                     member = new Member();
@@ -173,7 +184,7 @@ public final class DdVerifyStats {
                 Event event = new Event();
                 event.giverUid = uid;
                 event.giverName = member.name;
-                event.time = DdEmotionJournal.giverTime(giver);
+                event.time = giftTime;
                 event.energy = energy;
                 member.events.add(event);
             }

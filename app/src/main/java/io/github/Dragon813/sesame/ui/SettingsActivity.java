@@ -38,6 +38,9 @@ public class SettingsActivity extends BaseActivity {
     private ScrollView svTabs;
     private String userId;
     private String userName;
+
+    /** 自上次返回提示以来是否有配置成功落盘, 用于补偿静默保存时未显示的提示。 */
+    private boolean configSavedSinceLastBack;
     
     @Override
     public String getBaseSubtitle() {
@@ -330,18 +333,24 @@ public class SettingsActivity extends BaseActivity {
     }
     
     private void save() {
-        if (ConfigV2.isModify(userId) && ConfigV2.save(userId, false)) {
-            ToastUtil.show(this, "保存成功！");
-            if (!StringUtil.isEmpty(userId)) {
-                try {
-                    Intent intent = new Intent("com.eg.android.AlipayGphone.sesame.restart");
-                    intent.putExtra("userId", userId);
-                    sendBroadcast(intent);
-                }
-                catch (Throwable th) {
-                    Log.printStackTrace(th);
+        if (ConfigV2.isModify(userId)) {
+            if (ConfigV2.save(userId, false)) {
+                configSavedSinceLastBack = false;
+                ToastUtil.show(this, "保存成功！");
+                if (!StringUtil.isEmpty(userId)) {
+                    try {
+                        Intent intent = new Intent("com.eg.android.AlipayGphone.sesame.restart");
+                        intent.putExtra("userId", userId);
+                        sendBroadcast(intent);
+                    }
+                    catch (Throwable th) {
+                        Log.printStackTrace(th);
+                    }
                 }
             }
+        } else if (configSavedSinceLastBack) {
+            configSavedSinceLastBack = false;
+            ToastUtil.show(this, "保存成功！");
         }
         if (!StringUtil.isEmpty(userId)) {
             UserIdMap.save(userId);
@@ -354,8 +363,8 @@ public class SettingsActivity extends BaseActivity {
      */
     private void saveQuietly() {
         try {
-            if (ConfigV2.isModify(userId)) {
-                ConfigV2.save(userId, false);
+            if (ConfigV2.isModify(userId) && ConfigV2.save(userId, false)) {
+                configSavedSinceLastBack = true;
             }
         }
         catch (Throwable t) {

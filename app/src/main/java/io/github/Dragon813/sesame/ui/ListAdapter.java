@@ -398,7 +398,23 @@ public class ListAdapter extends BaseAdapter {
 
         IdAndName ai = visibleList().get(p1);
         vh.tv.setTextColor(findIndex == p1 ? Color.RED : Color.BLACK);
+        vh.cb.setOnClickListener(null);
+        boolean directCheckbox = ListDialog.isWaterAmountCheckboxField(selectModelFieldFunc);
+        vh.cb.setClickable(directCheckbox);
+        vh.cb.setFocusable(false);
         vh.cb.setChecked(selectModelFieldFunc != null && selectModelFieldFunc.contains(ai.id));
+        if (directCheckbox) {
+            vh.cb.setOnClickListener(v -> {
+                boolean checked = vh.cb.isChecked();
+                if (checked) {
+                    Integer old = selectModelFieldFunc.get(ai.id);
+                    selectModelFieldFunc.add(ai.id, old == null ? 0 : old);
+                } else {
+                    selectModelFieldFunc.remove(ai.id);
+                }
+                notifyDataSetChanged();
+            });
+        }
         //好友统计条目: 头像框占两行, 右侧上行用户名/下行userID, 单删全部文字变红(单删标签用黑色); 其余列表保持原布局
         if (ai instanceof FriendWatch) {
             FriendWatch fw = (FriendWatch) ai;

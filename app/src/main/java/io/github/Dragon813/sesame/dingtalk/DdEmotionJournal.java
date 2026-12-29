@@ -9,10 +9,12 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Calendar;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.Date;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -62,20 +64,22 @@ public final class DdEmotionJournal {
     /** 单轮补昵称最多收集的 uid 数, 控制批量显示名查询的规模。 */
     private static final int MAX_NAME_LOOKUP = 500;
 
-    /** 服务端贴手明细返回的贴贴时间字段, 与本地 updatedAt(观察到的时间) 分开保存。 */
-    public static final String SERVER_TIME_FIELD = "serverCreateAt";
+    /** 贴贴日志去重 key 前缀: 发送确认/实时回调/扫描补录/status 双轨重复触发时同一事件只输出一次 */
+    private static final String LOG_GATE_PREFIX = "emoGiftLog|";
 
     private static final Map<String, Long> RECONCILED_AT = new ConcurrentHashMap<>();
 
     /**
-     * 贴贴动作时间: 优先用查漏接口返回的服务端时间, 没有时退回本地记录的 updatedAt。
+     * 贴贴动作时间: 观察时先记 updatedAt, 查漏拿到服务端精确时间后直接更新 updatedAt。
      */
     public static long giverTime(JSONObject event) {
-        if (event == null) {
-            return 0L;
-        }
-        long server = event.optLong(SERVER_TIME_FIELD, 0L);
-        return server > 0L ? server : event.optLong("updatedAt", 0L);
+        return event == null ? 0L : event.optLong("updatedAt", 0L);
+    }
+
+    /** 贴贴事件是否发生在当天: 按 giverTime(updatedAt) 判断。 */
+    static boolean isTodayGift(JSONObject event) {
+        long time = giverTime(event);
+        return time > 0L && isToday(time);
     }
 
     public static boolean isEmotionBlocked() {
@@ -154,7 +158,9 @@ public final class DdEmotionJournal {
                 long createdAt = adapter.createdTime(message);
                 // 服务端限制提示: 命中后本轮停止继续贴贴
                 checkEmotionBlocked(cid, text, createdAt);
-                if (createdAt > 0L && !isToday(createdAt)) {
+                boolean todayMessage = createdAt <= 0L || isToday(createdAt);
+                // 历史消息只在“贴历史消息天数”范围内处理, 用于补写本账号手动贴的记录
+                if (!todayMessage && !isWithinHistoryWindow(createdAt)) {
                     continue;
                 }
                 JSONObject interaction = interactionOf(message);
@@ -172,22 +178,35 @@ public final class DdEmotionJournal {
                 }
                 JSONObject record = buildRecord(messageId, createdAt,
                         adapter.senderId(message), adapter.senderName(message), interaction, text);
+                if (!todayMessage) {
+                    // 非当天消息只补写本账号手动贴的贴贴记录, 避免把旧消息的其他贴手当成当天数据
+                    record = keepSelfGiftsOnly(record, selfUid);
+                    if (record == null) {
+                        continue;
+                    }
+                }
                 JSONArray givers = record.optJSONArray("givers");
                 if (givers == null || givers.length() == 0) {
-                    if (mergeNormalMessage(cid, today(), record)) {
+                    if (todayMessage && mergeNormalMessage(cid, today(), record)) {
                         normalChanged++;
                     }
                     continue;
                 }
                 List<JSONObject> added = new ArrayList<>();
-                if (mergeMessage(cid, today(), record, added)) {
+                File targetFile = todayMessage
+                        ? emotionFile(cid, today())
+                        : emotionFileForMessage(cid, messageId, createdAt);
+                if (mergeMessage(targetFile, record, added)) {
                     emotionChanged++;
                 }
+                long receiverUid = adapter.senderId(message);
                 for (JSONObject event : added) {
                     long giver = event.optLong("uid", 0L);
+                    // 当天消息和历史消息上扫描到的贴贴, 只要贴贴时间是今天都补写 status
+                    noteGiftToStatus(cid, messageId, createdAt, receiverUid, event, selfUid);
                     // 扫描补录的自己贴贴无法确认发送时的预算, 只标注来源
                     String progress = selfUid > 0L && giver == selfUid ? "扫描发现" : null;
-                    logGift(cid, messageId, adapter.senderId(message),
+                    logGift(cid, messageId, receiverUid,
                             adapter.senderName(message), event, selfUid, progress, text);
                 }
             } catch (Throwable ignored) {
@@ -206,8 +225,8 @@ public final class DdEmotionJournal {
      *
      * <p>消息按时间从新到旧处理, 每条消息里检测到的档位按能量从高到低处理,
      * 分别查询 getEmotionStats 与 getReplyEmotionsByEmotion, 把该档位的贴手名单、
-     * 能量和贴贴时间按服务端结果修正。某档位的贴手都已带 serverCreateAt 时
-     * 直接跳过, 只查还缺服务端时间的档位。查询失败时只补充不删除。</p>
+     * 能量和贴贴时间按服务端结果修正(精确时间直接写回 updatedAt)。某档位已标记
+     * verifiedTiers 时直接跳过, 只查还没核验的档位。查询失败时只补充不删除。</p>
      */
     public static void reconcileEmotionDetails(String cid, List<?> messages,
                                                DdHostAdapter adapter, DdLwpClient client) {
@@ -386,7 +405,7 @@ public final class DdEmotionJournal {
                     }
                     requested++;
                     if (reconcileMessage(cid, messageId, topicId, emotionId, textEmotion,
-                            expected, client)) {
+                            expected, emotionFile(cid, today()), client)) {
                         RECONCILED_AT.put(tierKey, System.currentTimeMillis());
                         succeeded++;
                     } else {
@@ -422,6 +441,98 @@ public final class DdEmotionJournal {
             DdRecord.record("贴贴查漏", "群[" + group + "]贴手明细查询失败" + failed + "条，网络不稳定",
                     "群=" + group + "(" + cid + ") 失败=" + failed + "/" + requested);
         }
+    }
+
+    /** 设置页展开一条历史消息时，强制查询该消息全部档位的最新贴手与服务端时间。 */
+    public static boolean reconcileStoredMessage(String cid, long messageId, DdLwpClient client) {
+        if (cid == null || cid.isEmpty() || messageId <= 0L || client == null) {
+            return false;
+        }
+        StoredMessage stored = findStoredEmotionMessage(cid, messageId);
+        if (stored == null) {
+            return false;
+        }
+        try {
+            JSONObject record = stored.value;
+            JSONObject raw = record.optJSONObject("rawInteraction");
+            String topicId = raw == null ? record.optString("topicId", "0")
+                    : raw.optString("topicId", raw.optString("topicMsgId", "0"));
+            Map<String, JSONObject> tiers = new LinkedHashMap<>();
+            if (raw != null) {
+                for (JSONObject tier : sampleTextEmotions(raw)) {
+                    String emotionId = tier.optString("emotionId", "");
+                    if (!emotionId.isEmpty()) {
+                        tiers.put(emotionId, tier);
+                    }
+                }
+            }
+            JSONArray localEmotions = record.optJSONArray("emotions");
+            if (localEmotions != null) {
+                for (int i = 0; i < localEmotions.length(); i++) {
+                    JSONObject local = localEmotions.optJSONObject(i);
+                    if (local == null) {
+                        continue;
+                    }
+                    String emotionId = local.optString("emotionId", "");
+                    if (!emotionId.isEmpty() && !tiers.containsKey(emotionId)) {
+                        tiers.put(emotionId, textEmotionFor(local));
+                    }
+                }
+            }
+            Map<String, Integer> stats = client.queryEmotionStats(cid, messageId, topicId);
+            if (stats == null) {
+                return false;
+            }
+            for (String emotionId : stats.keySet()) {
+                if (emotionId != null && !emotionId.isEmpty() && !tiers.containsKey(emotionId)) {
+                    JSONObject tier = textEmotionOf(emotionId);
+                    if (tier == null) {
+                        tier = new JSONObject();
+                        tier.put("emotionId", emotionId);
+                        tier.put("emotionName", emotionName(emotionId));
+                    }
+                    tiers.put(emotionId, tier);
+                }
+            }
+            boolean success = true;
+            int completed = 0;
+            for (Map.Entry<String, JSONObject> entry : tiers.entrySet()) {
+                Integer count = stats.get(entry.getKey());
+                int expected = count == null ? -1 : count;
+                boolean ok = reconcileMessage(cid, messageId, topicId, entry.getKey(),
+                        entry.getValue(), expected, stored.file, client);
+                success &= ok;
+                completed++;
+                if (completed < tiers.size() && RECONCILE_REQUEST_GAP_MS > 0L) {
+                    Thread.sleep(RECONCILE_REQUEST_GAP_MS);
+                }
+            }
+            DdRuntime.log("消息贴贴明细", cid + " messageId=" + messageId
+                    + " 档位=" + tiers.size() + " 服务端刷新=" + success);
+            return success;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        } catch (Throwable t) {
+            DdRuntime.logThrowable("消息贴贴明细", t);
+            return false;
+        }
+    }
+
+    private static JSONObject textEmotionFor(JSONObject local) {
+        String emotionId = local.optString("emotionId", "");
+        JSONObject tier = textEmotionOf(emotionId);
+        if (tier != null) {
+            return tier;
+        }
+        JSONObject result = new JSONObject();
+        try {
+            result.put("emotionId", emotionId);
+            result.put("emotionName", local.optString("emotionName", emotionName(emotionId)));
+            result.put("energy", local.optInt("energy", DdEmotionTiers.energyOfId(emotionId)));
+        } catch (Throwable ignored) {
+        }
+        return result;
     }
 
     /** 撤回消息的内容是固定提示, 贴手明细接口查不到, 查漏直接跳过。 */
@@ -574,29 +685,43 @@ public final class DdEmotionJournal {
     }
 
     /**
-     * 该消息在该档位下的贴手是否都已拿到服务端时间。
-     * 没有贴手记录时返回 false, 仍去服务端查一次。
+     * 该消息在该档位下是否已由服务端核验: 看记录级 verifiedTiers。
      */
     private static boolean tierVerified(JSONObject messageRecord, String emotionId) {
         if (messageRecord == null || emotionId == null || emotionId.isEmpty()) {
             return false;
         }
-        JSONArray givers = messageRecord.optJSONArray("givers");
-        if (givers == null) {
+        JSONArray verifiedTiers = messageRecord.optJSONArray("verifiedTiers");
+        if (verifiedTiers == null) {
             return false;
         }
-        boolean has = false;
-        for (int i = 0; i < givers.length(); i++) {
-            JSONObject event = givers.optJSONObject(i);
-            if (event == null || !emotionId.equals(event.optString("emotionId", ""))) {
-                continue;
-            }
-            has = true;
-            if (event.optLong(SERVER_TIME_FIELD, 0L) <= 0L) {
-                return false;
+        for (int i = 0; i < verifiedTiers.length(); i++) {
+            if (emotionId.equals(verifiedTiers.optString(i, ""))) {
+                return true;
             }
         }
-        return has;
+        return false;
+    }
+
+    /** 标记该消息某档位已由服务端核验(精确时间已写回 updatedAt)。 */
+    private static void markTierVerified(JSONObject messageRecord, String emotionId) {
+        if (messageRecord == null || emotionId == null || emotionId.isEmpty()) {
+            return;
+        }
+        try {
+            JSONArray tiers = messageRecord.optJSONArray("verifiedTiers");
+            if (tiers == null) {
+                tiers = new JSONArray();
+                messageRecord.put("verifiedTiers", tiers);
+            }
+            for (int i = 0; i < tiers.length(); i++) {
+                if (emotionId.equals(tiers.optString(i, ""))) {
+                    return;
+                }
+            }
+            tiers.put(emotionId);
+        } catch (Throwable ignored) {
+        }
     }
 
     /**
@@ -607,7 +732,7 @@ public final class DdEmotionJournal {
      */
     private static boolean reconcileMessage(String cid, long messageId, String topicId,
                                             String emotionId, JSONObject textEmotion,
-                                            int expected, DdLwpClient client) {
+                                            int expected, File journalFile, DdLwpClient client) {
         // TODO(抓包校准): 回包字段名以真机为准：emotions/hasMoreEmotions/createAt；
         // 翻页当前用上一页最后一条的 createAt，若服务端改用游标需在此调整。
         // 首页按统计人数一次取全, 取不到统计时用较大的默认页, 仍保留翻页兜底
@@ -669,21 +794,20 @@ public final class DdEmotionJournal {
         }
         applyServerEmotions(cid, messageId, emotionId,
                 textEmotion == null ? "" : textEmotion.optString("emotionName", ""),
-                server, expected);
+                server, expected, journalFile);
         return true;
     }
 
     private static void applyServerEmotions(String cid, long messageId, String emotionId,
                                             String emotionName, List<ServerEmotion> server,
-                                            int expected) {
-        // TODO(抓包校准): 当前只做“uids 并集 + 已有同档位事件补 serverCreateAt”，
+                                            int expected, File file) {
+        // TODO(抓包校准): 当前只做“uids 并集 + 已有同档位事件用服务端时间更新 updatedAt”，
         // 不删除本地记录；若真机回包有多次贴贴记录或 first 语义不同，在此调整。
         if (server.isEmpty()) {
             return;
         }
         synchronized (DdEmotionJournal.class) {
             try {
-            File file = emotionFile(cid, today());
             JSONArray messages = readMessages(file);
             JSONObject target = null;
             for (int i = 0; i < messages.length(); i++) {
@@ -697,8 +821,10 @@ public final class DdEmotionJournal {
                 return;
             }
             Set<Long> serverUids = new LinkedHashSet<>();
+            Map<Long, ServerEmotion> serverByUid = new LinkedHashMap<>();
             for (ServerEmotion emotion : server) {
                 serverUids.add(emotion.uid);
+                serverByUid.put(emotion.uid, emotion);
             }
 
             JSONArray emotions = target.optJSONArray("emotions");
@@ -757,17 +883,19 @@ public final class DdEmotionJournal {
             }
             int added = 0;
             int updated = 0;
+            List<JSONObject> touched = new ArrayList<>();
             for (ServerEmotion item : server) {
                 JSONObject event = existingTier.get(item.uid);
                 if (event != null) {
-                    // 已有记录不删除, 只补服务端返回的贴贴时间, 不覆盖本地 updatedAt
+                    // 已有记录不删除; 服务端精确时间直接写回 updatedAt
                     if (item.createAt > 0) {
                         long old = giverTime(event);
-                        event.put(SERVER_TIME_FIELD, item.createAt);
+                        event.put("updatedAt", item.createAt);
                         if (old != item.createAt) {
                             DdRuntime.log("贴贴修正", cid + " messageId=" + messageId
                                     + " emotion=" + emotionId + " uid=" + item.uid
                                     + " 时间 " + clockText(old) + " → " + clockText(item.createAt));
+                            touched.add(event);
                         }
                     }
                     updated++;
@@ -786,11 +914,10 @@ public final class DdEmotionJournal {
                 addedEvent.put("energy", item.energy > 0 ? item.energy
                         : DdEmotionTiers.energyOfId(emotionId));
                 addedEvent.put("first", !any);
-                addedEvent.put("updatedAt", System.currentTimeMillis());
-                if (item.createAt > 0) {
-                    addedEvent.put(SERVER_TIME_FIELD, item.createAt);
-                }
+                addedEvent.put("updatedAt", item.createAt > 0
+                        ? item.createAt : System.currentTimeMillis());
                 kept.add(addedEvent);
+                touched.add(addedEvent);
                 added++;
                 DdRuntime.log("贴贴修正", cid + " messageId=" + messageId
                         + " emotion=" + emotionId + " uid=" + item.uid + " 新增 "
@@ -802,6 +929,32 @@ public final class DdEmotionJournal {
                 rebuilt.put(event);
             }
             target.put("givers", rebuilt);
+            if (!touched.isEmpty()) {
+                long statusSelfUid = DdAccount.load().optLong("uid", 0L);
+                long statusReceiver = target.optLong("senderUid", 0L);
+                long statusCreatedAt = target.optLong("createdAt", 0L);
+                for (JSONObject event : touched) {
+                    noteGiftToStatus(cid, messageId, statusCreatedAt, statusReceiver,
+                            event, statusSelfUid);
+                }
+            }
+            // 该档位所有贴手都已拿到服务端时间时记 verifiedTiers, 后续查漏直接跳过
+            boolean allVerified = !serverUids.isEmpty();
+            if (allVerified) {
+                for (JSONObject event : kept) {
+                    if (!emotionId.equals(event.optString("emotionId", ""))) {
+                        continue;
+                    }
+                    ServerEmotion matched = serverByUid.get(event.optLong("uid", 0L));
+                    if (matched == null || matched.createAt <= 0L) {
+                        allVerified = false;
+                        break;
+                    }
+                }
+            }
+            if (allVerified) {
+                markTierVerified(target, emotionId);
+            }
             writeMessages(file, messages);
             DdRuntime.log("贴贴修正", cid + " messageId=" + messageId
                     + " emotion=" + emotionId
@@ -1021,13 +1174,26 @@ public final class DdEmotionJournal {
     /** 实时收到 interaction 更新时调用, 不要求原消息是自己发的。 */
     public static synchronized void recordInteraction(String cid, long messageId, long senderUid,
                                                       String senderName, JSONObject interaction) {
-        recordInteraction(cid, messageId, senderUid, senderName, interaction, "");
+        recordInteraction(cid, messageId, senderUid, senderName, interaction, "", 0L);
     }
 
     /** 同上, 额外传入原消息文字用于 water/record 日志。 */
     public static synchronized void recordInteraction(String cid, long messageId, long senderUid,
                                                       String senderName, JSONObject interaction,
                                                       String messageText) {
+        recordInteraction(cid, messageId, senderUid, senderName, interaction, messageText, 0L);
+    }
+
+    /**
+     * 同上, 额外传入原消息文字和消息创建时间。
+     *
+     * <p>emotion_messages 记录当天看见/发生的贴贴消息(含昨天消息上今天新增的贴贴),
+     * 每条贴贴事件先按看见时间记录 updatedAt, 查漏拿到服务端精确时间后直接更新 updatedAt;
+     * 各统计按事件贴贴时间归属当天, 不按消息创建日期过滤。</p>
+     */
+    public static synchronized void recordInteraction(String cid, long messageId, long senderUid,
+                                                      String senderName, JSONObject interaction,
+                                                      String messageText, long createdAt) {
         if (cid == null || cid.isEmpty() || messageId <= 0L || interaction == null) {
             return;
         }
@@ -1035,20 +1201,47 @@ public final class DdEmotionJournal {
         if (samples == null || samples.length() == 0) {
             return;
         }
-        JSONObject record = buildRecord(messageId, 0L, senderUid, senderName, interaction, messageText);
+        long created = resolveCreatedAt(createdAt, interaction);
+        JSONObject record = buildRecord(messageId, created, senderUid, senderName, interaction, messageText);
         List<JSONObject> added = new ArrayList<>();
         mergeMessage(cid, today(), record, added);
         if (!added.isEmpty()) {
             long selfUid = DdAccount.load().optLong("uid", 0L);
             for (JSONObject event : added) {
+                noteGiftToStatus(cid, messageId, created, senderUid, event, selfUid);
+                boolean selfEvent = selfUid > 0L && event.optLong("uid", 0L) == selfUid
+                        && event.optBoolean("first", false);
+                // 非当天消息的 self 事件在发送确认时已写入 status 并输出过日志,
+                // 这里只合并服务端贴手明细供查漏, 不再重复记录
+                if (selfEvent && DdRecord.hasNonTodayEmotion(cid, messageId, selfUid,
+                        senderUid, event.optString("emotionId", ""))) {
+                    continue;
+                }
                 logGift(cid, messageId, senderUid, senderName, event, selfUid, null, messageText);
-                if (selfUid > 0L && event.optLong("uid", 0L) == selfUid
-                        && event.optBoolean("first", false)) {
+                if (selfEvent) {
                     // 实时观察到自己的贴贴也算当天一次成功贴出
                     DdRecord.markEmotionSent(messageId, senderUid);
                 }
             }
         }
+    }
+
+    /** interaction 里自带的原消息创建时间, 取不到返回 0。 */
+    private static long resolveCreatedAt(long createdAt, JSONObject interaction) {
+        if (createdAt > 0L) {
+            return createdAt;
+        }
+        if (interaction == null) {
+            return 0L;
+        }
+        for (String field : new String[]{"createdAt", "sourceCreatedAt"}) {
+            long value = interaction.optLong(field, 0L);
+            if (value > 0L) {
+                // 兼容秒级时间戳
+                return value < 1_000_000_000_000L ? value * 1000L : value;
+            }
+        }
+        return 0L;
     }
 
     /**
@@ -1093,27 +1286,32 @@ public final class DdEmotionJournal {
             event.put("updatedAt", operatedAt);
             givers.put(event);
             record.put("givers", givers);
-            if (createdAt > 0L && !isToday(createdAt)) {
+            boolean nonToday = createdAt > 0L && !isToday(createdAt);
+            // 每次贴贴同时写入 status 底账与 emotion_messages 对应消息
+            DdRecord.recordEmotionOperation(cid, messageId, createdAt, selfUid, senderUid,
+                    emotionId, Math.max(0, energy), operatedAt);
+            if (senderUid > 0L && senderUid != selfUid) {
+                DdRecord.noteReceiverGiver(senderUid, selfUid);
+            }
+            List<JSONObject> added = new ArrayList<>();
+            File targetFile = emotionFileForMessage(cid, messageId, createdAt);
+            if (mergeMessage(targetFile, record, added)) {
+                DdRuntime.log("贴贴记录", "发送确认写入 cid=" + cid + " messageId=" + messageId
+                        + " emotion=" + emotionId + " energy=" + energy + "g");
+            }
+            if (nonToday) {
                 if (DdRecord.recordNonTodayEmotion(cid, messageId, createdAt, selfUid, senderUid,
                         emotionId, Math.max(0, energy), operatedAt)) {
                     DdStatistics.addSent(energy);
-                    DdRecord.markEmotionSent(messageId, senderUid);
                     DdRuntime.log("贴贴记录", "非当天消息操作写入 status cid=" + cid
                             + " messageId=" + messageId + " giverUid=" + selfUid
                             + " receiverUid=" + senderUid + " emotion=" + emotionId
                             + " energy=" + energy + "g");
-                    logGift(cid, messageId, senderUid, senderName, event, selfUid,
-                            budget > 0 ? givenAfter + "/" + budget + "g" : null, messageText);
                 }
-                return;
-            }
-            List<JSONObject> added = new ArrayList<>();
-            if (mergeMessage(cid, today(), record, added)) {
-                DdRuntime.log("贴贴记录", "发送确认写入 cid=" + cid + " messageId=" + messageId
-                        + " emotion=" + emotionId + " energy=" + energy + "g");
             }
             for (JSONObject item : added) {
-                if (item.optLong("uid", 0L) == selfUid && item.optBoolean("first", false)) {
+                if (!nonToday && item.optLong("uid", 0L) == selfUid
+                        && item.optBoolean("first", false)) {
                     DdStatistics.addSent(item.optInt("energy", 0));
                     DdRecord.markEmotionSent(messageId, senderUid);
                 }
@@ -1122,6 +1320,116 @@ public final class DdEmotionJournal {
                         messageText);
             }
         } catch (Throwable ignored) {
+        }
+    }
+
+    /**
+     * 贴贴明细写入文件: 当天消息直接写当天文件; 非当天消息优先写回已有记录所在文件,
+     * 找不到已有记录时按消息创建日期归档, 保证与消息本身对应。
+     */
+    private static File emotionFileForMessage(String cid, long messageId, long createdAt) {
+        if (createdAt <= 0L || isToday(createdAt)) {
+            return emotionFile(cid, today());
+        }
+        StoredMessage stored = findStoredEmotionMessage(cid, messageId);
+        if (stored != null) {
+            return stored.file;
+        }
+        return emotionFile(cid, dateOf(createdAt));
+    }
+
+    /** 消息时间是否在“贴历史消息天数”允许的范围内(0 表示仅当天)。 */
+    private static boolean isWithinHistoryWindow(long createdAt) {
+        if (createdAt <= 0L || isToday(createdAt)) {
+            return true;
+        }
+        int days = 0;
+        try {
+            days = Math.max(0, DdConfigV2.INSTANCE.emotionHistoryDaysValue());
+        } catch (Throwable ignored) {
+        }
+        if (days <= 0) {
+            return false;
+        }
+        Calendar calendar = Calendar.getInstance();
+        calendar.set(Calendar.HOUR_OF_DAY, 0);
+        calendar.set(Calendar.MINUTE, 0);
+        calendar.set(Calendar.SECOND, 0);
+        calendar.set(Calendar.MILLISECOND, 0);
+        calendar.add(Calendar.DAY_OF_YEAR, -days);
+        return createdAt >= calendar.getTimeInMillis();
+    }
+
+    /** 非当天消息只保留本账号的贴贴事件, 用于补写 emotion_messages 与当天 status。 */
+    private static JSONObject keepSelfGiftsOnly(JSONObject record, long selfUid) {
+        if (record == null || selfUid <= 0L) {
+            return null;
+        }
+        try {
+            JSONArray givers = record.optJSONArray("givers");
+            JSONArray selfGivers = new JSONArray();
+            if (givers != null) {
+                for (int i = 0; i < givers.length(); i++) {
+                    JSONObject event = givers.optJSONObject(i);
+                    if (event != null && event.optLong("uid", 0L) == selfUid) {
+                        selfGivers.put(event);
+                    }
+                }
+            }
+            if (selfGivers.length() == 0) {
+                return null;
+            }
+            JSONArray emotions = record.optJSONArray("emotions");
+            JSONArray selfEmotions = new JSONArray();
+            if (emotions != null) {
+                for (int i = 0; i < emotions.length(); i++) {
+                    JSONObject emotion = emotions.optJSONObject(i);
+                    if (emotion == null) {
+                        continue;
+                    }
+                    JSONArray uids = emotion.optJSONArray("uids");
+                    if (uids == null || !containsUid(uids, selfUid)) {
+                        continue;
+                    }
+                    JSONObject copy = new JSONObject(emotion.toString());
+                    JSONArray one = new JSONArray();
+                    one.put(selfUid);
+                    copy.put("uids", one);
+                    selfEmotions.put(copy);
+                }
+            }
+            record.put("givers", selfGivers);
+            record.put("emotions", selfEmotions);
+            return record;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    /** 把新增的首次有效贴贴同步写入 status: 接收人好友记录 + 自己的贴贴操作底账。 */
+    private static void noteGiftToStatus(String cid, long messageId, long messageCreatedAt,
+                                         long receiverUid, JSONObject event, long selfUid) {
+        if (event == null || !isFirstGift(event)) {
+            return;
+        }
+        long giverUid = event.optLong("uid", 0L);
+        int energy = giverEnergy(event);
+        String emotionId = event.optString("emotionId", "");
+        long time = giverTime(event);
+        if (cid == null || cid.isEmpty() || giverUid <= 0L || receiverUid <= 0L
+                || energy <= 0 || emotionId.isEmpty()) {
+            return;
+        }
+        // status 只记录当天的动作
+        if (time <= 0L || !isToday(time)) {
+            return;
+        }
+        if (giverUid != receiverUid) {
+            DdRecord.noteReceiverGiver(receiverUid, giverUid);
+        }
+        if (selfUid > 0L && giverUid == selfUid && messageId > 0L) {
+            DdRecord.recordEmotionOperation(cid, messageId, messageCreatedAt, selfUid,
+                    receiverUid, emotionId, energy, time > 0L ? time : System.currentTimeMillis());
         }
     }
 
@@ -1142,6 +1450,14 @@ public final class DdEmotionJournal {
         if (giver <= 0L || emotionId.isEmpty()) {
             return;
         }
+        // 同一笔贴贴事件(群+消息+贴手+接收人+档位)只记录一次: 发送确认、实时回调、
+        // 扫描补录以及 status/emotion 双轨重复触发时, 不再重复写 water/record
+        String logKey = LOG_GATE_PREFIX + cid + "|" + messageId + "|" + giver + "|" + senderUid
+                + "|" + emotionId;
+        if (DdRecord.hasKey(logKey)) {
+            return;
+        }
+        DdRecord.markKey(logKey);
         String receiver = (senderName == null || senderName.isEmpty())
                 ? DdGroupCache.memberName(cid, senderUid) : senderName;
         String group = DdGroupCache.groupName(cid);
@@ -1405,12 +1721,9 @@ public final class DdEmotionJournal {
                     event.put("energy", add.optInt("energy", 0));
                     // 同一用户在同一消息上的首个档位记 first=true, 之后都是无效赠送
                     event.put("first", !anyByUid);
+                    // 贴贴时间统一记在 updatedAt
                     long ts = add.optLong("updatedAt", 0L);
                     event.put("updatedAt", ts > 0L ? ts : System.currentTimeMillis());
-                    long serverTime = add.optLong(SERVER_TIME_FIELD, 0L);
-                    if (serverTime > 0L) {
-                        event.put(SERVER_TIME_FIELD, serverTime);
-                    }
                     givers.put(event);
                     changed = true;
                     if (addedGifts != null) {
@@ -1554,6 +1867,141 @@ public final class DdEmotionJournal {
         return result;
     }
 
+    /** 合并 normal_messages 与 emotion_messages 的全部保留日期，按消息时间最新到最旧返回。 */
+    public static synchronized JSONArray loadStoredMessages(String cid) {
+        Map<Long, JSONObject> merged = new LinkedHashMap<>();
+        if (cid == null || cid.isEmpty()) {
+            return new JSONArray();
+        }
+        mergeStoredDir(merged, normalDir(), cid, false);
+        mergeStoredDir(merged, emotionDir(), cid, true);
+        List<JSONObject> ordered = new ArrayList<>(merged.values());
+        Collections.sort(ordered, new Comparator<JSONObject>() {
+            @Override
+            public int compare(JSONObject left, JSONObject right) {
+                int byTime = Long.compare(right.optLong("createdAt", 0L),
+                        left.optLong("createdAt", 0L));
+                if (byTime != 0) {
+                    return byTime;
+                }
+                return Long.compare(right.optLong("messageId", 0L),
+                        left.optLong("messageId", 0L));
+            }
+        });
+        JSONArray result = new JSONArray();
+        for (JSONObject item : ordered) {
+            result.put(item);
+        }
+        return result;
+    }
+
+    public static synchronized JSONObject loadStoredMessage(String cid, long messageId) {
+        JSONArray messages = loadStoredMessages(cid);
+        for (int i = 0; i < messages.length(); i++) {
+            JSONObject item = messages.optJSONObject(i);
+            if (item != null && item.optLong("messageId", 0L) == messageId) {
+                return item;
+            }
+        }
+        return null;
+    }
+
+    private static void mergeStoredDir(Map<Long, JSONObject> target, File dir, String cid,
+                                       boolean emotion) {
+        String prefix = safe(cid) + "_";
+        for (File file : messageFiles(dir, prefix)) {
+            String date = messageFileDate(file);
+            JSONArray messages = readMessages(file);
+            for (int i = 0; i < messages.length(); i++) {
+                JSONObject item = messages.optJSONObject(i);
+                long messageId = item == null ? 0L : item.optLong("messageId", 0L);
+                if (item == null || messageId <= 0L) {
+                    continue;
+                }
+                try {
+                    JSONObject incoming = new JSONObject(item.toString());
+                    incoming.put("_journalDate", date);
+                    JSONObject existing = target.get(messageId);
+                    if (existing == null) {
+                        target.put(messageId, incoming);
+                    } else if (emotion) {
+                        // 普通消息提供发送者/正文，贴贴文件中的 givers 和服务端时间优先。
+                        JSONObject combined = new JSONObject(existing.toString());
+                        Iterator<String> keys = incoming.keys();
+                        while (keys.hasNext()) {
+                            String key = keys.next();
+                            combined.put(key, incoming.opt(key));
+                        }
+                        if (combined.optLong("createdAt", 0L) <= 0L) {
+                            combined.put("createdAt", existing.optLong("createdAt", 0L));
+                        }
+                        if (combined.optLong("senderUid", 0L) <= 0L) {
+                            combined.put("senderUid", existing.optLong("senderUid", 0L));
+                        }
+                        if (combined.optString("senderName", "").isEmpty()) {
+                            combined.put("senderName", existing.optString("senderName", ""));
+                        }
+                        if (combined.optString("messageText", "").isEmpty()) {
+                            combined.put("messageText", existing.optString("messageText", ""));
+                        }
+                        target.put(messageId, combined);
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+    }
+
+    private static StoredMessage findStoredEmotionMessage(String cid, long messageId) {
+        StoredMessage found = null;
+        String prefix = safe(cid) + "_";
+        for (File file : messageFiles(emotionDir(), prefix)) {
+            JSONArray messages = readMessages(file);
+            for (int i = 0; i < messages.length(); i++) {
+                JSONObject item = messages.optJSONObject(i);
+                if (item != null && item.optLong("messageId", 0L) == messageId) {
+                    found = new StoredMessage(file, item);
+                }
+            }
+        }
+        return found;
+    }
+
+    private static List<File> messageFiles(File dir, String prefix) {
+        List<File> result = new ArrayList<>();
+        File[] files = dir.listFiles();
+        if (files != null) {
+            for (File file : files) {
+                if (file != null && file.isFile() && file.getName().startsWith(prefix)
+                        && file.getName().endsWith(".txt")) {
+                    result.add(file);
+                }
+            }
+        }
+        Collections.sort(result, new Comparator<File>() {
+            @Override
+            public int compare(File left, File right) {
+                return left.getName().compareTo(right.getName());
+            }
+        });
+        return result;
+    }
+
+    private static String messageFileDate(File file) {
+        String name = file.getName();
+        return name.length() >= 14 ? name.substring(name.length() - 14, name.length() - 4) : "";
+    }
+
+    private static final class StoredMessage {
+        final File file;
+        final JSONObject value;
+
+        StoredMessage(File file, JSONObject value) {
+            this.file = file;
+            this.value = value;
+        }
+    }
+
     /** 读取某群当天的贴贴记录(只读), 供核贴统计使用。 */
     public static synchronized JSONArray loadTodayMessages(String cid) {
         if (cid == null || cid.isEmpty()) {
@@ -1571,23 +2019,32 @@ public final class DdEmotionJournal {
             return total;
         }
         Set<String> journalGifts = new LinkedHashSet<>();
-        JSONArray messages = readMessages(emotionFile(cid, today()));
-        for (int i = 0; i < messages.length(); i++) {
-            JSONObject msg = messages.optJSONObject(i);
-            if (msg == null) {
-                continue;
-            }
-            JSONArray givers = msg.optJSONArray("givers");
-            if (givers == null) {
-                continue;
-            }
-            for (int j = 0; j < givers.length(); j++) {
-                JSONObject giver = givers.optJSONObject(j);
-                if (giver != null && isFirstGift(giver)) {
-                    total += giverEnergy(giver);
-                    journalGifts.add(giftKey(msg.optLong("messageId", 0L),
+        for (File file : statEmotionFiles(cid)) {
+            JSONArray messages = readMessages(file);
+            for (int i = 0; i < messages.length(); i++) {
+                JSONObject msg = messages.optJSONObject(i);
+                if (msg == null) {
+                    continue;
+                }
+                JSONArray givers = msg.optJSONArray("givers");
+                if (givers == null) {
+                    continue;
+                }
+                for (int j = 0; j < givers.length(); j++) {
+                    JSONObject giver = givers.optJSONObject(j);
+                    if (giver == null || !isFirstGift(giver)) {
+                        continue;
+                    }
+                    // 同一贴贴事件出现在多个日期文件时只算一次
+                    if (!journalGifts.add(giftKey(msg.optLong("messageId", 0L),
                             giver.optLong("uid", 0L), msg.optLong("senderUid", 0L),
-                            giver.optString("emotionId", "")));
+                            giver.optString("emotionId", "")))) {
+                        continue;
+                    }
+                    // 只累计贴贴时间属于当天的事件(按 updatedAt)
+                    if (isTodayGift(giver)) {
+                        total += giverEnergy(giver);
+                    }
                 }
             }
         }
@@ -1615,24 +2072,26 @@ public final class DdEmotionJournal {
             return 0;
         }
         Set<Long> uids = new LinkedHashSet<>();
-        JSONArray messages = readMessages(emotionFile(cid, today()));
-        for (int i = 0; i < messages.length(); i++) {
-            JSONObject msg = messages.optJSONObject(i);
-            if (msg == null) {
-                continue;
-            }
-            JSONArray givers = msg.optJSONArray("givers");
-            if (givers == null) {
-                continue;
-            }
-            for (int j = 0; j < givers.length(); j++) {
-                JSONObject giver = givers.optJSONObject(j);
-                if (giver == null) {
+        for (File file : statEmotionFiles(cid)) {
+            JSONArray messages = readMessages(file);
+            for (int i = 0; i < messages.length(); i++) {
+                JSONObject msg = messages.optJSONObject(i);
+                if (msg == null) {
                     continue;
                 }
-                long uid = giver.optLong("uid", 0L);
-                if (uid > 0L) {
-                    uids.add(uid);
+                JSONArray givers = msg.optJSONArray("givers");
+                if (givers == null) {
+                    continue;
+                }
+                for (int j = 0; j < givers.length(); j++) {
+                    JSONObject giver = givers.optJSONObject(j);
+                    if (giver == null || !isTodayGift(giver)) {
+                        continue;
+                    }
+                    long uid = giver.optLong("uid", 0L);
+                    if (uid > 0L) {
+                        uids.add(uid);
+                    }
                 }
             }
         }
@@ -1642,61 +2101,33 @@ public final class DdEmotionJournal {
     /**
      * 读取当天某群中指定用户“首次有效”的贴贴事件, 返回 messageId -> 档位集合。
      *
-     * <p>用于判断“我是否已经给这条消息贴过、贴的是哪个档位”。当天消息读取
-     * emotion_messages; 非当天消息读取 status.json 中今天的操作事件。</p>
+     * <p>用于判断“我是否已经给这条消息贴过、贴的是哪个档位”。直接以 status.json
+     * 中今天的贴贴操作记录为依据, 不再每次回溯 emotion_messages; status 缺失时
+     * 会在任务开始前按回溯天数从 emotion_messages 补写。</p>
      */
     public static synchronized Map<Long, Set<String>> loadSelfGifts(String cid, long uid) {
         Map<Long, Set<String>> result = new LinkedHashMap<>();
         if (cid == null || cid.isEmpty() || uid <= 0L) {
             return result;
         }
-        JSONArray messages = readMessages(emotionFile(cid, today()));
-        for (int i = 0; i < messages.length(); i++) {
-            JSONObject msg = messages.optJSONObject(i);
-            if (msg == null) {
-                continue;
-            }
-            long messageId = msg.optLong("messageId", 0L);
-            if (messageId <= 0L) {
-                continue;
-            }
-            JSONArray givers = msg.optJSONArray("givers");
-            if (givers == null) {
-                continue;
-            }
-            for (int j = 0; j < givers.length(); j++) {
-                JSONObject giver = givers.optJSONObject(j);
-                if (giver == null || giver.optLong("uid", 0L) != uid || !isFirstGift(giver)) {
-                    continue;
-                }
-                String emotionId = giver.optString("emotionId", "");
-                if (emotionId.isEmpty()) {
-                    continue;
-                }
-                Set<String> tiers = result.get(messageId);
-                if (tiers == null) {
-                    tiers = new LinkedHashSet<>();
-                    result.put(messageId, tiers);
-                }
-                tiers.add(emotionId);
-            }
-        }
-        JSONArray operations = DdRecord.loadNonTodayEmotions();
+        String safeCid = safe(cid);
+        JSONArray operations = DdRecord.loadEmotionOperations();
         for (int i = 0; i < operations.length(); i++) {
             JSONObject operation = operations.optJSONObject(i);
-            if (operation == null || !cid.equals(operation.optString("cid", ""))
-                    || operation.optLong("giverUid", 0L) != uid) {
+            if (operation == null || operation.optLong("giverUid", 0L) != uid) {
+                continue;
+            }
+            String opCid = operation.optString("cid", "");
+            if (!cid.equals(opCid) && !safeCid.equals(opCid)) {
                 continue;
             }
             long messageId = operation.optLong("messageId", 0L);
             String emotionId = operation.optString("emotionId", "");
-            if (messageId <= 0L || emotionId.isEmpty()) {
+            if (messageId <= 0L || emotionId.isEmpty()
+                    || operation.optInt("energy", 0) <= 0) {
                 continue;
             }
             Set<String> tiers = result.get(messageId);
-            if (tiers != null && tiers.contains(emotionId)) {
-                continue;
-            }
             if (tiers == null) {
                 tiers = new LinkedHashSet<>();
                 result.put(messageId, tiers);
@@ -1706,59 +2137,58 @@ public final class DdEmotionJournal {
         return result;
     }
 
+    /** 盲贴可选昨天时，同时读取昨天的首次有效贴，避免跨天重复发送。 */
+    public static synchronized Map<Long, Set<String>> loadSelfGiftsForBlind(
+            String cid, long uid, boolean includeYesterday) {
+        Map<Long, Set<String>> result = loadSelfGifts(cid, uid);
+        if (!includeYesterday || cid == null || cid.isEmpty() || uid <= 0L) {
+            return result;
+        }
+        java.util.Calendar calendar = java.util.Calendar.getInstance();
+        calendar.add(java.util.Calendar.DAY_OF_YEAR, -1);
+        String yesterday = new SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
+                .format(calendar.getTime());
+        JSONArray messages = readMessages(emotionFile(cid, yesterday));
+        for (int i = 0; i < messages.length(); i++) {
+            JSONObject message = messages.optJSONObject(i);
+            if (message == null) {
+                continue;
+            }
+            long messageId = message.optLong("messageId", 0L);
+            JSONArray givers = message.optJSONArray("givers");
+            if (messageId <= 0L || givers == null) {
+                continue;
+            }
+            for (int j = 0; j < givers.length(); j++) {
+                JSONObject giver = givers.optJSONObject(j);
+                if (giver == null || giver.optLong("uid", 0L) != uid || !isFirstGift(giver)) {
+                    continue;
+                }
+                String emotionId = giver.optString("emotionId", "");
+                if (!emotionId.isEmpty()) {
+                    result.computeIfAbsent(messageId, key -> new LinkedHashSet<>()).add(emotionId);
+                }
+            }
+        }
+        return result;
+    }
+
     /**
      * 统计当天指定贴出人给每个接收人的实际有效贴贴能量, 覆盖所有群。
      *
-     * <p>A 给 B 的每日上限是跨群共享的, 所以必须遍历 emotion_messages 下
-     * 所有群的当天明细, 只累加 first=true 的事件; 再按接收人 UID 合并
-     * status.json 中今天对非当天消息的有效操作, 不使用旧的 emotionGiven 计数。</p>
+     * <p>A 给 B 的每日上限是跨群共享的, 直接以 status.json 中今天的贴贴操作记录
+     * 为依据(当天消息与非当天消息统一记录, 并已按关系去重), 不再每次回溯 emotion_messages;
+     * status 被删除时由任务开始前的回溯补写从 emotion_messages 恢复。</p>
      *
      * @return 接收人 uid -> 当天已给能量
      */
     public static synchronized Map<Long, Integer> loadGivenTotals(long giverUid) {
         Map<Long, Integer> totals = new LinkedHashMap<>();
-        Set<String> journalGifts = new LinkedHashSet<>();
         if (giverUid <= 0L) {
             return totals;
         }
-        File dir = emotionDir();
-        File[] files = dir.listFiles((d, name) -> name.endsWith("_" + today() + ".txt"));
-        if (files == null) {
-            files = new File[0];
-        }
-        for (File file : files) {
-            JSONArray messages = readMessages(file);
-            for (int i = 0; i < messages.length(); i++) {
-                JSONObject msg = messages.optJSONObject(i);
-                if (msg == null) {
-                    continue;
-                }
-                long receiver = msg.optLong("senderUid", 0L);
-                if (receiver <= 0L) {
-                    continue;
-                }
-                JSONArray givers = msg.optJSONArray("givers");
-                if (givers == null) {
-                    continue;
-                }
-                for (int j = 0; j < givers.length(); j++) {
-                    JSONObject giver = givers.optJSONObject(j);
-                    if (giver == null || giver.optLong("uid", 0L) != giverUid
-                            || !isFirstGift(giver)) {
-                        continue;
-                    }
-                    int energy = giverEnergy(giver);
-                    if (energy <= 0) {
-                        continue;
-                    }
-                    journalGifts.add(giftKey(msg.optLong("messageId", 0L), giverUid, receiver,
-                            giver.optString("emotionId", "")));
-                    Integer old = totals.get(receiver);
-                    totals.put(receiver, old == null ? energy : old + energy);
-                }
-            }
-        }
-        JSONArray operations = DdRecord.loadNonTodayEmotions();
+        Set<String> seen = new LinkedHashSet<>();
+        JSONArray operations = DdRecord.loadEmotionOperations();
         for (int i = 0; i < operations.length(); i++) {
             JSONObject operation = operations.optJSONObject(i);
             if (operation == null || operation.optLong("giverUid", 0L) != giverUid) {
@@ -1771,7 +2201,7 @@ public final class DdEmotionJournal {
             }
             String key = giftKey(operation.optLong("messageId", 0L), giverUid, receiver,
                     operation.optString("emotionId", ""));
-            if (journalGifts.contains(key)) {
+            if (!seen.add(key)) {
                 continue;
             }
             Integer old = totals.get(receiver);
@@ -1803,38 +2233,47 @@ public final class DdEmotionJournal {
     private static List<Gift> effectiveGifts(String cid, int dailyLimit) {
         List<Gift> gifts = new ArrayList<>();
         Set<String> journalGifts = new LinkedHashSet<>();
-        JSONArray messages = readMessages(emotionFile(cid, today()));
-        for (int i = 0; i < messages.length(); i++) {
-            JSONObject msg = messages.optJSONObject(i);
-            if (msg == null) {
-                continue;
-            }
-            long receiver = msg.optLong("senderUid", 0L);
-            if (receiver <= 0L) {
-                continue;
-            }
-            long createdAt = msg.optLong("createdAt", 0L);
-            JSONArray givers = msg.optJSONArray("givers");
-            if (givers == null) {
-                continue;
-            }
-            for (int j = 0; j < givers.length(); j++) {
-                JSONObject giver = givers.optJSONObject(j);
-                if (giver == null) {
+        for (File file : statEmotionFiles(cid)) {
+            JSONArray messages = readMessages(file);
+            for (int i = 0; i < messages.length(); i++) {
+                JSONObject msg = messages.optJSONObject(i);
+                if (msg == null) {
                     continue;
                 }
-                long giverUid = giver.optLong("uid", 0L);
-                int energy = giverEnergy(giver);
-                if (giverUid <= 0L || energy <= 0 || !isFirstGift(giver)) {
+                long receiver = msg.optLong("senderUid", 0L);
+                if (receiver <= 0L) {
                     continue;
                 }
-                long time = giverTime(giver);
-                if (time <= 0L) {
-                    time = createdAt;
+                long createdAt = msg.optLong("createdAt", 0L);
+                JSONArray givers = msg.optJSONArray("givers");
+                if (givers == null) {
+                    continue;
                 }
-                gifts.add(new Gift(giverUid, receiver, energy, time));
-                journalGifts.add(giftKey(msg.optLong("messageId", 0L), giverUid, receiver,
-                        giver.optString("emotionId", "")));
+                for (int j = 0; j < givers.length(); j++) {
+                    JSONObject giver = givers.optJSONObject(j);
+                    if (giver == null) {
+                        continue;
+                    }
+                    long giverUid = giver.optLong("uid", 0L);
+                    int energy = giverEnergy(giver);
+                    if (giverUid <= 0L || energy <= 0 || !isFirstGift(giver)) {
+                        continue;
+                    }
+                    long time = giverTime(giver);
+                    if (time <= 0L) {
+                        time = createdAt;
+                    }
+                    // 同一贴贴事件出现在多个日期文件时只算一次
+                    if (!journalGifts.add(giftKey(msg.optLong("messageId", 0L), giverUid, receiver,
+                            giver.optString("emotionId", "")))) {
+                        continue;
+                    }
+                    // 有效贴贴按贴贴时间归属当天(按 updatedAt)
+                    if (time <= 0L || !isToday(time)) {
+                        continue;
+                    }
+                    gifts.add(new Gift(giverUid, receiver, energy, time));
+                }
             }
         }
         JSONArray operations = DdRecord.loadNonTodayEmotions();
@@ -2093,64 +2532,276 @@ public final class DdEmotionJournal {
     }
 
     static boolean isToday(long time) {
-        return today().equals(new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date(time)));
+        return today().equals(dateOf(time));
     }
 
     private static String today() {
-        return new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date());
+        return dateOf(System.currentTimeMillis());
+    }
+
+    private static String dateOf(long time) {
+        return new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date(time));
+    }
+
+    /** 统计回溯天数: 取基础配置“贴历史消息天数”, 0 表示只统计当天。 */
+    private static int statLookbackDays() {
+        try {
+            return Math.max(0, DdConfigV2.INSTANCE.emotionHistoryDaysValue());
+        } catch (Throwable ignored) {
+            return 0;
+        }
+    }
+
+    /** 统计用日期列表: 今天及往前最多 statLookbackDays() 天。 */
+    private static List<String> statDates() {
+        List<String> dates = new ArrayList<>();
+        Calendar calendar = Calendar.getInstance();
+        SimpleDateFormat format = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
+        int lookback = statLookbackDays();
+        for (int i = 0; i <= lookback; i++) {
+            dates.add(format.format(calendar.getTime()));
+            calendar.add(Calendar.DAY_OF_YEAR, -1);
+        }
+        return dates;
+    }
+
+    /** 统计用某群 emotion_messages 文件列表: 今天及往前最多配置天数中存在且非空的文件。 */
+    private static List<File> statEmotionFiles(String cid) {
+        List<File> files = new ArrayList<>();
+        if (cid == null || cid.isEmpty()) {
+            return files;
+        }
+        for (String date : statDates()) {
+            File file = emotionFile(cid, date);
+            if (file.isFile()) {
+                files.add(file);
+            }
+        }
+        return files;
+    }
+
+    /** 供核贴等统计使用: 合并某群今天及往前最多配置天数的 emotion_messages 记录。 */
+    static JSONArray loadMessagesForStats(String cid) {
+        JSONArray all = new JSONArray();
+        for (File file : statEmotionFiles(cid)) {
+            JSONArray messages = readMessages(file);
+            for (int i = 0; i < messages.length(); i++) {
+                JSONObject item = messages.optJSONObject(i);
+                if (item != null) {
+                    all.put(item);
+                }
+            }
+        }
+        return all;
+    }
+
+    /** 按消息ID查找已归档消息(普通消息提供正文, 贴贴记录补全字段), 找不到返回 null。 */
+    static JSONObject findStoredMessage(String cid, long messageId) {
+        if (cid == null || cid.isEmpty() || messageId <= 0L) {
+            return null;
+        }
+        JSONObject found = null;
+        String prefix = safe(cid) + "_";
+        for (int pass = 0; pass < 2; pass++) {
+            File dir = pass == 0 ? normalDir() : emotionDir();
+            for (File file : messageFiles(dir, prefix)) {
+                JSONArray messages = readMessages(file);
+                for (int i = 0; i < messages.length(); i++) {
+                    JSONObject item = messages.optJSONObject(i);
+                    if (item == null || item.optLong("messageId", 0L) != messageId) {
+                        continue;
+                    }
+                    try {
+                        if (found == null) {
+                            found = new JSONObject(item.toString());
+                        } else {
+                            fillMissing(found, item, "messageText");
+                            fillMissing(found, item, "createdAt");
+                            fillMissing(found, item, "senderUid");
+                            fillMissing(found, item, "senderName");
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+        }
+        return found;
+    }
+
+    private static void fillMissing(JSONObject target, JSONObject source, String key) {
+        Object value = source.opt(key);
+        if (value == null) {
+            return;
+        }
+        if (value instanceof Number && ((Number) value).longValue() <= 0L) {
+            return;
+        }
+        if (value instanceof String && ((String) value).isEmpty()) {
+            return;
+        }
+        Object old = target.opt(key);
+        boolean missing = old == null
+                || (old instanceof Number && ((Number) old).longValue() <= 0L)
+                || (old instanceof String && ((String) old).isEmpty());
+        if (!missing) {
+            return;
+        }
+        try {
+            target.put(key, value);
+        } catch (Throwable ignored) {
+        }
     }
 
     /**
      * 统计当天每个接收人(消息发送人)被多少个不同好友贴过能量, 跨群合并。
      *
      * <p>服务端对“同一接收人每天被多少个好友赠送能量”有上限, 达到后继续发送必然
-     * 失败并弹提示, 发送前用这份统计预判跳过。</p>
+     * 失败并弹提示, 发送前用 status.json 中的好友记录预判跳过; status 首次缺失时
+     * 先按“贴历史消息天数”回溯 emotion_messages 补写。</p>
      */
     public static Map<Long, Set<Long>> giversByReceiverToday() {
-        Map<Long, Set<Long>> result = new LinkedHashMap<>();
-        File[] files = emotionDir().listFiles();
-        if (files == null) {
-            return result;
+        if (!DdRecord.isEmotionBackfilled()) {
+            long selfUid = 0L;
+            try {
+                selfUid = DdAccount.load().optLong("uid", 0L);
+            } catch (Throwable ignored) {
+            }
+            backfillStatusIfNeeded(selfUid);
         }
-        String suffix = "_" + today() + ".txt";
-        for (File file : files) {
-            if (file == null || !file.isFile() || !file.getName().endsWith(suffix)) {
+        return DdRecord.loadReceiverGivers();
+    }
+
+    /**
+     * status.json 当天首次使用时, 按“应贴/贴情”同源统计口径回溯 emotion_messages,
+     * 把今天有效的贴贴操作和接收人好友关系补写进 status, 避免每次贴前都扫描历史消息;
+     * 回溯范围由基础配置“贴历史消息天数”控制。
+     */
+    public static synchronized void backfillStatusIfNeeded(long selfUid) {
+        if (DdRecord.isEmotionBackfilled()) {
+            return;
+        }
+        JSONArray operations = new JSONArray();
+        Map<Long, Set<Long>> receiverGivers = new LinkedHashMap<>();
+        Set<String> seen = new LinkedHashSet<>();
+        Set<String> dateSuffixes = new LinkedHashSet<>();
+        for (String date : statDates()) {
+            dateSuffixes.add("_" + date + ".txt");
+        }
+        File[] files = emotionDir().listFiles();
+        if (files != null) {
+            for (File file : files) {
+                if (file == null || !file.isFile()) {
+                    continue;
+                }
+                String name = file.getName();
+                boolean inRange = false;
+                for (String suffix : dateSuffixes) {
+                    if (name.endsWith(suffix)) {
+                        inRange = true;
+                        break;
+                    }
+                }
+                if (!inRange || name.length() <= 15) {
+                    continue;
+                }
+                String cid = name.substring(0, name.length() - 15);
+                JSONArray messages = readMessages(file);
+                for (int i = 0; i < messages.length(); i++) {
+                    JSONObject msg = messages.optJSONObject(i);
+                    if (msg == null) {
+                        continue;
+                    }
+                    long receiver = msg.optLong("senderUid", 0L);
+                    long messageId = msg.optLong("messageId", 0L);
+                    long createdAt = msg.optLong("createdAt", 0L);
+                    JSONArray givers = msg.optJSONArray("givers");
+                    if (receiver <= 0L || messageId <= 0L || givers == null) {
+                        continue;
+                    }
+                    for (int j = 0; j < givers.length(); j++) {
+                        JSONObject giver = givers.optJSONObject(j);
+                        if (giver == null || !isFirstGift(giver)) {
+                            continue;
+                        }
+                        long giverUid = giver.optLong("uid", 0L);
+                        String emotionId = giver.optString("emotionId", "");
+                        int energy = giverEnergy(giver);
+                        if (giverUid <= 0L || emotionId.isEmpty() || energy <= 0) {
+                            continue;
+                        }
+                        long time = giverTime(giver);
+                        if (time <= 0L) {
+                            time = createdAt;
+                        }
+                        // 只回溯当天发生的有效贴贴, 与应贴/贴情统计口径一致
+                        if (time <= 0L || !isToday(time)) {
+                            continue;
+                        }
+                        if (!seen.add(giftKey(messageId, giverUid, receiver, emotionId))) {
+                            continue;
+                        }
+                        if (giverUid != receiver) {
+                            receiverGivers.computeIfAbsent(receiver,
+                                    key -> new LinkedHashSet<>()).add(giverUid);
+                        }
+                        if (selfUid > 0L && giverUid == selfUid) {
+                            try {
+                                JSONObject item = new JSONObject();
+                                item.put("cid", cid);
+                                item.put("messageId", messageId);
+                                item.put("messageCreatedAt", Math.max(0L, createdAt));
+                                item.put("giverUid", giverUid);
+                                item.put("receiverUid", receiver);
+                                item.put("emotionId", emotionId);
+                                item.put("energy", energy);
+                                item.put("operatedAt", time);
+                                operations.put(item);
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // 旧版 status 里仅记录在 nonTodayEmotions 的操作一并并入统一操作记录
+        JSONArray legacy = DdRecord.loadNonTodayEmotions();
+        for (int i = 0; i < legacy.length(); i++) {
+            JSONObject item = legacy.optJSONObject(i);
+            if (item == null) {
                 continue;
             }
-            JSONArray records = readMessages(file);
-            for (int i = 0; i < records.length(); i++) {
-                JSONObject record = records.optJSONObject(i);
-                if (record == null) {
-                    continue;
-                }
-                long receiver = record.optLong("senderUid", 0L);
-                if (receiver <= 0L) {
-                    continue;
-                }
-                JSONArray givers = record.optJSONArray("givers");
-                if (givers == null) {
-                    continue;
-                }
-                Set<Long> set = result.get(receiver);
-                if (set == null) {
-                    set = new LinkedHashSet<>();
-                    result.put(receiver, set);
-                }
-                for (int j = 0; j < givers.length(); j++) {
-                    JSONObject event = givers.optJSONObject(j);
-                    if (event == null) {
-                        continue;
-                    }
-                    long uid = event.optLong("uid", 0L);
-                    // 只统计有效能量贴贴, 自己贴自己和 0 能量表情不算好友人数
-                    if (uid <= 0L || uid == receiver || event.optInt("energy", 0) <= 0) {
-                        continue;
-                    }
-                    set.add(uid);
+            long messageId = item.optLong("messageId", 0L);
+            long receiver = item.optLong("receiverUid", 0L);
+            long giver = item.optLong("giverUid", 0L);
+            String emotionId = item.optString("emotionId", "");
+            int energy = item.optInt("energy", 0);
+            if (messageId <= 0L || receiver <= 0L || giver <= 0L
+                    || emotionId.isEmpty() || energy <= 0) {
+                continue;
+            }
+            if (!seen.add(giftKey(messageId, giver, receiver, emotionId))) {
+                continue;
+            }
+            if (giver != receiver) {
+                receiverGivers.computeIfAbsent(receiver,
+                        key -> new LinkedHashSet<>()).add(giver);
+            }
+            if (selfUid > 0L && giver == selfUid) {
+                try {
+                    operations.put(new JSONObject(item.toString()));
+                } catch (Throwable ignored) {
                 }
             }
         }
-        return result;
+        DdRecord.applyEmotionBackfill(operations, receiverGivers);
+        int pairCount = 0;
+        for (Set<Long> givers : receiverGivers.values()) {
+            pairCount += givers == null ? 0 : givers.size();
+        }
+        if (operations.length() > 0 || pairCount > 0) {
+            DdRuntime.log("贴贴记录", "status首次回溯补写 我的贴贴=" + operations.length()
+                    + " 好友关系=" + pairCount + " 回溯天数=" + statLookbackDays());
+        }
     }
 
     /** 当天群内互贴明细, 供“应贴”页核对每人实际贴出/贴收。 */
@@ -2164,29 +2815,38 @@ public final class DdEmotionJournal {
     /** 汇总当天群内每个人给谁贴了多少、被谁贴了多少, 自己贴自己的不计。 */
     public static Interact interactToday(String cid) {
         Interact result = new Interact();
-        JSONArray messages = loadTodayMessages(cid);
-        for (int i = 0; i < messages.length(); i++) {
-            JSONObject message = messages.optJSONObject(i);
-            if (message == null) {
-                continue;
-            }
-            long receiver = message.optLong("senderUid", 0L);
-            JSONArray givers = message.optJSONArray("givers");
-            if (receiver <= 0L || givers == null) {
-                continue;
-            }
-            for (int j = 0; j < givers.length(); j++) {
-                JSONObject event = givers.optJSONObject(j);
-                if (event == null) {
+        Set<String> seen = new LinkedHashSet<>();
+        for (File file : statEmotionFiles(cid)) {
+            JSONArray messages = readMessages(file);
+            for (int i = 0; i < messages.length(); i++) {
+                JSONObject message = messages.optJSONObject(i);
+                if (message == null) {
                     continue;
                 }
-                long giver = event.optLong("uid", 0L);
-                int energy = event.optInt("energy", 0);
-                if (giver <= 0L || energy <= 0 || giver == receiver) {
+                long receiver = message.optLong("senderUid", 0L);
+                long messageId = message.optLong("messageId", 0L);
+                JSONArray givers = message.optJSONArray("givers");
+                if (receiver <= 0L || givers == null) {
                     continue;
                 }
-                addInteract(result.given, giver, receiver, energy);
-                addInteract(result.received, receiver, giver, energy);
+                for (int j = 0; j < givers.length(); j++) {
+                    JSONObject event = givers.optJSONObject(j);
+                    if (event == null || !isTodayGift(event)) {
+                        continue;
+                    }
+                    long giver = event.optLong("uid", 0L);
+                    int energy = giverEnergy(event);
+                    if (giver <= 0L || energy <= 0 || giver == receiver) {
+                        continue;
+                    }
+                    // 同一贴贴事件出现在多个日期文件时只算一次
+                    if (!seen.add(giftKey(messageId, giver, receiver,
+                            event.optString("emotionId", "")))) {
+                        continue;
+                    }
+                    addInteract(result.given, giver, receiver, energy);
+                    addInteract(result.received, receiver, giver, energy);
+                }
             }
         }
         return result;

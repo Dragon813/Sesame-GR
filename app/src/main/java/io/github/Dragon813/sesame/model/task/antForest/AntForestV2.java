@@ -106,6 +106,8 @@ public class AntForestV2 extends ModelTask {
 
     private static final String TAG = AntForestV2.class.getSimpleName();
 
+    private static final int HELP_FRIEND_COLLECT_CANDIDATE_LIMIT = 20;
+
     /**
      * 新版保护地任务：只有洪山动物园区域下发了任务场景，其余区域没有任务列表。
      */
@@ -355,7 +357,7 @@ public class AntForestV2 extends ModelTask {
         modelFields.addField(doubleWaterFriendEnergy = new BooleanModelField("doubleWaterFriendEnergy", "浇水 | 强制检查重复一次", false));
         modelFields.addField(helpFriendCollectType = new ChoiceModelField("helpFriendCollectType", "复活能量 | 动作", HelpFriendCollectType.NONE, HelpFriendCollectType.nickNames));
         modelFields.addField(helpFriendCollectList = new SelectModelField("helpFriendCollectList", "复活能量 | 好友列表", new LinkedHashSet<>(), AlipayUser::getList));
-        modelFields.addField(helpFriendCollectListLimit = new IntegerModelField("helpFriendCollectListLimit", "复活好友能量下限(大于该值复活)", 0, 0, 100000));
+        modelFields.addField(helpFriendCollectListLimit = new IntegerModelField("helpFriendCollectListLimit", "复活好友能量下限(大于等于该值复活)", 0, 0, 100000));
         modelFields.addField(vitalityExchangeBenefit = new BooleanModelField("vitalityExchangeBenefit", "活力值 | 兑换权益", false));
         modelFields.addField(vitality_ExchangeBenefitList = new SelectAndCountModelField("vitality_ExchangeBenefitList", "活力值 | 权益列表", new LinkedHashMap<>(), VitalityBenefit::getList, "请填写兑换次数(每日)"));
         modelFields.addField(whackModeName = new ChoiceModelField("whackModeName", "6秒拼手速 | 运行模式", whackModeNames.CLOSE, whackModeNames.nickNames));
@@ -507,6 +509,7 @@ public class AntForestV2 extends ModelTask {
             }
 
             JSONObject selfHomeObject = collectSelfEnergy();
+            List<HelpFriendCollectCandidate> helpFriendCollectCandidates = new ArrayList<>();
             try {
                 JSONObject friendsObject = new JSONObject(AntForestRpcCall.queryEnergyRanking());
                 if (MessageUtil.checkResultCode(TAG, friendsObject)) {
@@ -518,7 +521,7 @@ public class AntForestV2 extends ModelTask {
                             Log.forest("好友统计🌲好友ta的总能量已更新" + count + "条请移步“好友统计”菜单中查看");
                         }
                     }
-                    collectFriendsEnergy(friendsObject, "ordinary");
+                    collectFriendsEnergy(friendsObject, "ordinary", helpFriendCollectCandidates);
                     int pos = 20;
                     List<String> idList = new ArrayList<>();
                     JSONArray totalDatas = friendsObject.getJSONArray("totalDatas");
@@ -527,12 +530,12 @@ public class AntForestV2 extends ModelTask {
                         idList.add(friend.getString("userId"));
                         pos++;
                         if (pos % 20 == 0) {
-                            collectFriendsEnergy(idList, "ordinary");
+                            collectFriendsEnergy(idList, "ordinary", helpFriendCollectCandidates);
                             idList.clear();
                         }
                     }
                     if (!idList.isEmpty()) {
-                        collectFriendsEnergy(idList, "ordinary");
+                        collectFriendsEnergy(idList, "ordinary", helpFriendCollectCandidates);
                     }
                 }
                 selfHomeObject = collectSelfEnergy();
@@ -540,6 +543,7 @@ public class AntForestV2 extends ModelTask {
                 Log.error(TAG, "queryEnergyRanking err:");
                 Log.printStackTrace(TAG, t);
             }
+            protectFriendEnergy(helpFriendCollectCandidates);
 
             if (!TaskCommon.IS_ENERGY_TIME && selfHomeObject != null) {
                 String whackMoleStatus = selfHomeObject.optString("whackMoleStatus");
@@ -1786,6 +1790,10 @@ public class AntForestV2 extends ModelTask {
     }
 
     private void collectFriendsEnergy(List<String> idList, String getType) {
+        collectFriendsEnergy(idList, getType, null);
+    }
+
+    private void collectFriendsEnergy(List<String> idList, String getType, List<HelpFriendCollectCandidate> helpFriendCollectCandidates) {
         try {
             if (hasErrorWait) {
                 return;
@@ -1798,13 +1806,17 @@ public class AntForestV2 extends ModelTask {
                 }
                 return;
             }
-            collectFriendsEnergy(new JSONObject(AntForestRpcCall.fillUserRobFlag(new JSONArray(idList).toString())), getType);
+            collectFriendsEnergy(new JSONObject(AntForestRpcCall.fillUserRobFlag(new JSONArray(idList).toString())), getType, helpFriendCollectCandidates);
         } catch (Exception e) {
             Log.printStackTrace(e);
         }
     }
 
     private void collectFriendsEnergy(JSONObject friendsObject, String getType) {
+        collectFriendsEnergy(friendsObject, getType, null);
+    }
+
+    private void collectFriendsEnergy(JSONObject friendsObject, String getType, List<HelpFriendCollectCandidate> helpFriendCollectCandidates) {
         if (hasErrorWait) {
             return;
         }
@@ -1856,7 +1868,7 @@ public class AntForestV2 extends ModelTask {
               }*/
                         }
 
-                        if (helpFriendCollectType.getValue() != HelpFriendCollectType.NONE && friendObject.optBoolean("canProtectBubble") && !Status.hasFlagToday("forest::protectBubble")) {
+                        if (helpFriendCollectCandidates != null && helpFriendCollectType.getValue() != HelpFriendCollectType.NONE && friendObject.optBoolean("canProtectBubble") && !Status.hasFlagToday("forest::protectBubble")) {
                             boolean isHelpCollect = helpFriendCollectList.getValue().contains(userId);
                             if (helpFriendCollectType.getValue() != HelpFriendCollectType.HELP) {
                                 isHelpCollect = !isHelpCollect;
@@ -1866,7 +1878,7 @@ public class AntForestV2 extends ModelTask {
                                     userHomeObject = queryFriendHome(userId);
                                 }
                                 if (userHomeObject != null) {
-                                    protectFriendEnergy(userHomeObject);
+                                    recordHelpFriendCollectCandidate(userHomeObject, helpFriendCollectCandidates);
                                 }
                             }
                         }
@@ -1923,50 +1935,102 @@ public class AntForestV2 extends ModelTask {
         }
     }
 
-    private void protectFriendEnergy(JSONObject userHomeObject) {
+    private void recordHelpFriendCollectCandidate(JSONObject userHomeObject, List<HelpFriendCollectCandidate> candidates) {
         try {
-            JSONArray wateringBubbles = userHomeObject.optJSONArray("wateringBubbles");
+            JSONObject wateringBubble = findHelpFriendCollectBubble(userHomeObject);
+            if (wateringBubble == null) {
+                return;
+            }
             JSONObject userEnergy = userHomeObject.optJSONObject("userEnergy");
             String userId = userEnergy == null ? UserIdMap.getCurrentUid() : userEnergy.optString("userId");
-            if (wateringBubbles != null && wateringBubbles.length() > 0) {
-                for (int j = 0; j < wateringBubbles.length(); j++) {
-                    try {
-                        JSONObject wateringBubble = wateringBubbles.getJSONObject(j);
-                        if (!Objects.equals("fuhuo", wateringBubble.getString("bizType"))) {
-                            continue;
-                        }
-                        if (wateringBubble.getJSONObject("extInfo").optInt("restTimes", 0) == 0) {
-                            Status.flagToday("forest::protectBubble");
-                        }
-                        if (!wateringBubble.getBoolean("canProtect")) {
-                            continue;
-                        }
-                        int fullEnergy = wateringBubble.optInt("fullEnergy", 0);
-                        if (fullEnergy < helpFriendCollectListLimit.getValue()) {
-                            continue;
-                        }
-                        JSONObject joProtect = new JSONObject(AntForestRpcCall.protectBubble(userId));
-                        if (!MessageUtil.checkResultCode(TAG, joProtect)) {
-                            continue;
-                        }
-                        int vitalityAmount = joProtect.optInt("vitalityAmount", 0);
-
-                        String str = "复活能量🚑[" + UserIdMap.getMaskName(userId) + "-" + fullEnergy + "g]" + (vitalityAmount > 0 ? "#活力值+" + vitalityAmount : "");
-                        Log.forest(str);
-                        totalHelpCollected += fullEnergy;
-                        Statistics.addData(Statistics.DataType.HELPED, fullEnergy);
-
-                        break;
-                    } catch (Throwable t) {
-                        Log.printStackTrace(t);
-                        break;
-                    } finally {
-                        TimeUtil.sleep(500);
-                    }
-                }
+            int fullEnergy = wateringBubble.optInt("fullEnergy", 0);
+            if (candidates.size() >= HELP_FRIEND_COLLECT_CANDIDATE_LIMIT
+                    && fullEnergy <= candidates.get(candidates.size() - 1).fullEnergy) {
+                return;
+            }
+            candidates.add(new HelpFriendCollectCandidate(userId, fullEnergy));
+            Collections.sort(candidates, (a, b) -> Integer.compare(b.fullEnergy, a.fullEnergy));
+            if (candidates.size() > HELP_FRIEND_COLLECT_CANDIDATE_LIMIT) {
+                candidates.remove(candidates.size() - 1);
             }
         } catch (Exception e) {
             Log.printStackTrace(e);
+        }
+    }
+
+    private JSONObject findHelpFriendCollectBubble(JSONObject userHomeObject) {
+        try {
+            JSONArray wateringBubbles = userHomeObject.optJSONArray("wateringBubbles");
+            if (wateringBubbles == null) {
+                return null;
+            }
+            for (int j = 0; j < wateringBubbles.length(); j++) {
+                JSONObject wateringBubble = wateringBubbles.getJSONObject(j);
+                if (!Objects.equals("fuhuo", wateringBubble.getString("bizType"))) {
+                    continue;
+                }
+                JSONObject extInfo = wateringBubble.optJSONObject("extInfo");
+                int restTimes = extInfo == null ? 0 : extInfo.optInt("restTimes", 0);
+                if (restTimes == 0) {
+                    Status.flagToday("forest::protectBubble");
+                    return null;
+                }
+                if (!wateringBubble.getBoolean("canProtect")) {
+                    continue;
+                }
+                if (wateringBubble.optInt("fullEnergy", 0) < helpFriendCollectListLimit.getValue()) {
+                    continue;
+                }
+                return wateringBubble;
+            }
+        } catch (Throwable t) {
+            Log.printStackTrace(t);
+        }
+        return null;
+    }
+
+    private void protectFriendEnergy(List<HelpFriendCollectCandidate> candidates) {
+        if (candidates.isEmpty() || Status.hasFlagToday("forest::protectBubble")) {
+            return;
+        }
+        for (HelpFriendCollectCandidate candidate : candidates) {
+            if (Status.hasFlagToday("forest::protectBubble")) {
+                break;
+            }
+            try {
+                JSONObject latestHomeObject = queryFriendHome(candidate.userId);
+                if (latestHomeObject == null) {
+                    continue;
+                }
+                JSONObject latestBubble = findHelpFriendCollectBubble(latestHomeObject);
+                if (latestBubble == null) {
+                    continue;
+                }
+                JSONObject joProtect = new JSONObject(AntForestRpcCall.protectBubble(candidate.userId));
+                if (!MessageUtil.checkResultCode(TAG, joProtect)) {
+                    continue;
+                }
+                int vitalityAmount = joProtect.optInt("vitalityAmount", 0);
+                int fullEnergy = latestBubble.optInt("fullEnergy", 0);
+                String str = "复活能量🚑[" + UserIdMap.getMaskName(candidate.userId) + "-" + fullEnergy + "g]" + (vitalityAmount > 0 ? "#活力值+" + vitalityAmount : "");
+                Log.forest(str);
+                totalHelpCollected += fullEnergy;
+                Statistics.addData(Statistics.DataType.HELPED, fullEnergy);
+            } catch (Throwable t) {
+                Log.printStackTrace(t);
+            } finally {
+                TimeUtil.sleep(500);
+            }
+        }
+    }
+
+    private static class HelpFriendCollectCandidate {
+        final String userId;
+        final int fullEnergy;
+
+        HelpFriendCollectCandidate(String userId, int fullEnergy) {
+            this.userId = userId;
+            this.fullEnergy = fullEnergy;
         }
     }
 

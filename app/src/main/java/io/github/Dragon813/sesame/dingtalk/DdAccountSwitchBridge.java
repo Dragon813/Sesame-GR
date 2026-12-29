@@ -24,6 +24,7 @@ import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedHelpers;
@@ -321,7 +322,28 @@ public final class DdAccountSwitchBridge {
      * 发起切号：优先后台直接实例化 com.alibaba.android.user.login.change.a 调用 switchAccount（无需前台）；
      * 若后台构造/读取失败，再降级拉起 SwitchAccountActivity。
      */
+    /** 上一次切号调用是否仍在执行，未结束时不再发起新的切号，避免重复触发宿主切换。 */
+    private static final AtomicBoolean switchCallInFlight = new AtomicBoolean();
+
+    public static boolean isSwitchCallInFlight() {
+        return switchCallInFlight.get();
+    }
+
     public static boolean switchTo(String targetUid) {
+        if (!switchCallInFlight.compareAndSet(false, true)) {
+            Log.i(TAG, "上一次切号调用尚未结束，本次跳过");
+            return false;
+        }
+        long begin = System.currentTimeMillis();
+        try {
+            return switchToInternal(targetUid);
+        } finally {
+            switchCallInFlight.set(false);
+            Log.i(TAG, "切号调用结束，耗时 " + (System.currentTimeMillis() - begin) + "ms");
+        }
+    }
+
+    private static boolean switchToInternal(String targetUid) {
         if (!DdAccountSwitchConfig.isValidUid(targetUid)) {
             DdRuntime.log(TAG, "无效目标 uid: " + targetUid);
             return false;

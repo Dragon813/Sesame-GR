@@ -6,6 +6,12 @@ import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import de.robv.android.xposed.XposedHelpers;
 import io.github.Dragon813.sesame.data.AccountSwitchConfig;
@@ -31,8 +37,49 @@ public final class AlipayAccountSwitchBridge {
     /** 上一次切号是否被支付宝要求重新输入账号密码（ResultStatus=1014）。 */
     private static volatile boolean manualLoginRequired;
 
+    /**
+     * 宿主 LoginServiceImpl.login 是 synchronized + 同步 requestLogin，
+     * 调用方必须有超时，否则一次无响应就会永久占用切号调度线程。
+     */
+    private static final long SWITCH_CALL_TIMEOUT_MILLIS = 25_000L;
+    private static final ExecutorService SWITCH_CALL_EXECUTOR = Executors.newSingleThreadExecutor(r -> {
+        Thread thread = new Thread(r, "AlipayAccountSwitch");
+        thread.setDaemon(true);
+        return thread;
+    });
+    /** 上一次切号调用是否仍在宿主侧执行（可能正占着 LoginServiceImpl 的同步锁）。 */
+    private static final AtomicBoolean switchCallInFlight = new AtomicBoolean(false);
+    private static volatile Thread switchCallThread;
+    /** 上一次切号是否因超时放弃等待；宿主调用本身可能仍在执行。 */
+    private static volatile boolean switchTimedOut;
+
     public static boolean isManualLoginRequired() {
         return manualLoginRequired;
+    }
+
+    public static boolean isSwitchTimedOut() {
+        return switchTimedOut;
+    }
+
+    public static boolean isSwitchCallInFlight() {
+        return switchCallInFlight.get();
+    }
+
+    /**
+     * 本次是否不宜发起切号：上一次切号调用还没结束，或宿主处于未登录/未解锁状态。
+     * 避免多个请求在 LoginServiceImpl 的 synchronized 锁外排队。
+     */
+    public static boolean shouldSkipSwitch() {
+        if (switchCallInFlight.get()) {
+            return true;
+        }
+        try {
+            Object isLogin = XposedHelpers.callMethod(service("AuthService"), "isLogin");
+            return isLogin instanceof Boolean && !((Boolean) isLogin);
+        } catch (Throwable ignored) {
+            // 读取失败不阻断，交给后续 currentUid 校验
+            return false;
+        }
     }
 
     private AlipayAccountSwitchBridge() {
@@ -132,6 +179,7 @@ public final class AlipayAccountSwitchBridge {
      */
     public static boolean switchTo(String uid, String loginId) throws Throwable {
         manualLoginRequired = false;
+        switchTimedOut = false;
         if (!isValidUid(uid) || StringUtil.isEmpty(loginId)) {
             Log.record("自动切号🔄️ 缺少账号登录标识，无法切换: " + maskUid(uid));
             return false;
@@ -147,14 +195,39 @@ public final class AlipayAccountSwitchBridge {
         }
         Bundle bundle = new Bundle();
         bundle.putString("targetUid", uid);
+        long beginAt = System.currentTimeMillis();
+        Log.record("自动切号🔄️ [AccountCompat] event=switch_begin target="
+                + maskLoginId(loginId) + "(" + maskUid(uid) + ")");
         Object result;
         try {
-            result = login.invoke(loginService, loginId, null, "switchAccount", null, null, true, bundle);
+            Future<Object> future = SWITCH_CALL_EXECUTOR.submit(() -> {
+                switchCallThread = Thread.currentThread();
+                switchCallInFlight.set(true);
+                try {
+                    return login.invoke(loginService, loginId, null, "switchAccount", null, null, true, bundle);
+                } finally {
+                    switchCallInFlight.set(false);
+                }
+            });
+            try {
+                result = future.get(SWITCH_CALL_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS);
+            } catch (TimeoutException te) {
+                // 只放弃等待，不假定宿主已失败：调用方需要用 currentUid 复核实际登录账号
+                switchTimedOut = true;
+                future.cancel(true);
+                Log.record("自动切号🔄️ [AccountCompat] event=switch_timeout cost="
+                        + (System.currentTimeMillis() - beginAt) + "ms target="
+                        + maskLoginId(loginId) + "(" + maskUid(uid) + ")");
+                Log.i(TAG, "[AccountCompat] event=switch_timeout_stack " + describeSwitchCallStack());
+                return false;
+            }
         } catch (Throwable t) {
             Log.record("自动切号🔄️ 调用切号接口异常: " + t);
             Log.error("自动切号🔄️ 调用切号接口异常: " + t);
             throw t;
         }
+        Log.record("自动切号🔄️ [AccountCompat] event=switch_end cost="
+                + (System.currentTimeMillis() - beginAt) + "ms target=" + maskLoginId(loginId));
         // 切号被拒时没有更多信息，把支付宝返回的状态打出来便于定位（尤其是从主账号切出失败时）
         Log.record("自动切号🔄️ [AccountCompat] event=switch_result result=" + describeResult(result)
                 + " currentUid=" + maskUid(currentUid())
@@ -191,6 +264,43 @@ public final class AlipayAccountSwitchBridge {
             // 无法识别的返回值按已受理处理，交给 currentUid 轮询确认
         }
         return true;
+    }
+
+    /**
+     * 切号超时时输出宿主切号线程的状态与关键帧，拼成单行写 runtime。
+     * 用于区分：synchronized 锁等待 / requestLogin 同步 RPC / 安全 SDK 设备信息采集。
+     */
+    private static String describeSwitchCallStack() {
+        Thread thread = switchCallThread;
+        if (thread == null) {
+            return "worker=unknown";
+        }
+        StackTraceElement[] frames = thread.getStackTrace();
+        boolean inLoginService = false;
+        boolean inRequestLogin = false;
+        boolean inSecuritySdk = false;
+        StringBuilder top = new StringBuilder();
+        for (int i = 0; i < frames.length; i++) {
+            String frame = frames[i].toString();
+            if (frame.contains("LoginServiceImpl")) {
+                inLoginService = true;
+            }
+            if (frame.contains("requestLogin")) {
+                inRequestLogin = true;
+            }
+            if (frame.contains("APSec") || frame.contains("apsec")
+                    || frame.contains("SecuritySDK") || frame.contains("OAID")) {
+                inSecuritySdk = true;
+            }
+            if (i < 6) {
+                top.append(i == 0 ? "" : " <- ").append(frame);
+            }
+        }
+        return "state=" + thread.getState()
+                + " loginServiceLock=" + inLoginService
+                + " requestLogin=" + inRequestLogin
+                + " securitySdk=" + inSecuritySdk
+                + " top=" + top;
     }
 
     /** 读取返回对象里的结果状态码，取不到返回 null。 */

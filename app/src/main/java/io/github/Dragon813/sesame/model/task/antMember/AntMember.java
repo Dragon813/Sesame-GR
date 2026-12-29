@@ -86,6 +86,8 @@ public class AntMember extends ModelTask {
     private final SesameLeYouJi sesameLeYouJi = new SesameLeYouJi();
     /** 赚工分(职业权益中心 job-right-center) */
     private final ZhuanGongFen zhuanGongFen = new ZhuanGongFen();
+    /** 鲸探祈福(数字藏品祈福活动) */
+    private final JingTanBlessing jingTanBlessing = new JingTanBlessing();
     
     @Override
     public ModelFields getFields() {
@@ -110,6 +112,7 @@ public class AntMember extends ModelTask {
         modelFields.addField(sesameAlchemyReserveZml = new IntegerModelField("sesameAlchemyReserveZml", "炼金金豆 | 剩余芝麻粒下限(0不限制)", 0, 0, null));
         modelFields.addField(pointTreasureBox = new BooleanModelField("pointTreasureBox", "芝麻积分 | 宝箱", false));
         sesameLeYouJi.addFields(modelFields);
+        jingTanBlessing.addFields(modelFields);
         zhuanGongFen.addFields(modelFields);
         modelFields.addField(promise = new BooleanModelField("promise", "生活记录 | 坚持做", false));
         modelFields.addField(promiseList = new SelectModelField("promiseList", "生活记录 | 坚持做列表", new LinkedHashSet<>(), PromiseSimpleTemplate::getList));
@@ -128,6 +131,8 @@ public class AntMember extends ModelTask {
         modelFields.bindParent("sesameLeYouJi", "sesameLeYouJiSwitchCity",
                 "sesameLeYouJiDoTask", "sesameLeYouJiMaxForward");
         modelFields.bindParent("zhuanGongFen", "zhuanGongFenSignIn", "zhuanGongFenInterval");
+        modelFields.bindParent("jingTanBlessing", "jingTanBlessingTask", "jingTanBlessingPond",
+                "jingTanBlessingVisitFriend", "jingTanBlessingMeditation");
 
         return modelFields;
     }
@@ -238,6 +243,10 @@ public class AntMember extends ModelTask {
             // 芝麻粒乐游记(放在最后执行, 避免长耗时任务拖住前面的会员功能)
             if (sesameLeYouJi.getEnabledField().getValue()) {
                 sesameLeYouJi.run();
+            }
+            // 鲸探祈福（庄园饲料任务；活动本体待补抓包）
+            if (jingTanBlessing.getEnabledField().getValue()) {
+                jingTanBlessing.run();
             }
             // 赚工分
             if (zhuanGongFen.getEnabledField().getValue()) {

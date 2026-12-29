@@ -1086,7 +1086,10 @@ public class GoldenBean {
     /** 重查抽抽乐单个任务状态（TODO/FINISHED/RECEIVED/…） */
     private static String queryChouchouleStatus(String taskType) {
         try {
-            JSONObject jo = new JSONObject(AntOrchardRpcCall.orchardDrawListTask());
+            JSONObject jo = MessageUtil.newJSONObject(AntOrchardRpcCall.orchardDrawListTask());
+            if (jo == null) {
+                return "";
+            }
             JSONArray list = jo.optJSONArray("taskInfoList");
             if (list != null) {
                 for (int i = 0; i < list.length(); i++) {
@@ -1109,7 +1112,7 @@ public class GoldenBean {
     private static int reportChouchouleTasks() {
         int shown = 0;
         try {
-            JSONObject jo = new JSONObject(AntOrchardRpcCall.orchardDrawListTask());
+            JSONObject jo = MessageUtil.newJSONObject(AntOrchardRpcCall.orchardDrawListTask());
             if (!MessageUtil.checkResultCode(TAG, jo)) {
                 return 0;
             }
@@ -1386,7 +1389,7 @@ public class GoldenBean {
     private static void claimChouchouleByRequire(int require, boolean quiet) {
         try {
             for (int attempt = 0; attempt < 6; attempt++) {
-                JSONObject jo = new JSONObject(AntOrchardRpcCall.orchardDrawListTask());
+                JSONObject jo = MessageUtil.newJSONObject(AntOrchardRpcCall.orchardDrawListTask());
                 if (!MessageUtil.checkResultCode(TAG, jo)) {
                     return;
                 }

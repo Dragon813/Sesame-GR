@@ -22,6 +22,9 @@ public class DdConfig {
     /** 总开关 */
     public boolean enabled = true;
 
+    /** 主界面首次进入前台时申请忽略电池优化白名单 */
+    public boolean batteryPerm = true;
+
     /** 授权凭证过期续绑: 检测到支付宝授权过期/未绑定且已配置钉钉支付宝关联时自动重新授权 */
     public boolean alipayAuthRebindEnabled = true;
 
@@ -106,8 +109,8 @@ public class DdConfig {
     /** 仅检测配置群(关闭=配置群优先, 其余在线群补在后面) */
     public boolean onlyConfiguredGroups = false;
 
-    /** 贴贴检测消息不限当天 */
-    public boolean emotionAnyDay = false;
+    /** 贴历史消息天数: 0 只处理当天, N 表示同时检测/统计/贴贴前 N 天的消息 */
+    public int emotionHistoryDays = 0;
 
     /** 群消息免打扰: 浇水成功后对该群开启消息免打扰 */
     public boolean waterMuteGroup = false;
@@ -167,6 +170,12 @@ public class DdConfig {
 
         /** 盲贴 | 是否勾选执行 */
         public boolean blindEmotionEnabled = false;
+
+        /** 盲贴 | 匹配今天的消息，默认开启 */
+        public boolean blindTodayEnabled = true;
+
+        /** 盲贴 | 匹配昨天的消息，可与今天同时选择 */
+        public boolean blindYesterdayEnabled = false;
 
         /** 盲贴 | 消息时间段(HH:mm-HH:mm) */
         public String blindTimeRange = "0:00-23:00";

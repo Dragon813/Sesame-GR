@@ -396,6 +396,70 @@ public class DdLwpClient {
         return queryRankPage(cid, cooperateId, page, bizType, false);
     }
 
+    /**
+     * 查询公益林浇水动态一页。动态包含成员、水量文本和 gmtCreate 毫秒时间戳。
+     * 返回统一结构 {success,list,hasMore,serverHasMore,error}，由设置页逐页追加展示。
+     */
+    public JSONObject queryWaterFeedPage(String cid, long cooperateId, int page,
+                                         int pageSize, String bizType) {
+        JSONObject result = new JSONObject();
+        JSONArray list = new JSONArray();
+        try {
+            result.put("success", false);
+            result.put("list", list);
+            result.put("hasMore", false);
+            result.put("serverHasMore", false);
+            result.put("error", "");
+        } catch (Throwable ignored) {
+        }
+        int safePage = Math.max(1, page);
+        int safePageSize = Math.max(1, pageSize);
+        String body = "[{\"conversationId\":\"" + cid + "\",\"cooperateId\":" + cooperateId
+                + ",\"cooperateBizType\":\"" + safeBizType(bizType) + "\",\"page\":" + safePage
+                + ",\"pageSize\":" + safePageSize + "}]";
+        JSONObject response = request("/r/Adaptor/CoPlantFeedQueryI/queryCoPlantFeeds",
+                "2019092567798650", body,
+                "https://corplant-tree-h5.dingtalk.com/40plan/corplant-tree-h5/index.html");
+        JSONObject json = parseResponseText(response);
+        if (json == null) {
+            try {
+                result.put("error", "服务器无响应");
+            } catch (Throwable ignored) {
+            }
+            DdRuntime.log("浇水明细", cid + " 第" + safePage + "页无响应");
+            return result;
+        }
+        if (!json.optBoolean("success", false)) {
+            String error = json.optString("errorMsg", json.optString("errorMessage",
+                    json.optString("message", "查询失败")));
+            try {
+                result.put("error", error);
+            } catch (Throwable ignored) {
+            }
+            DdRuntime.log("浇水明细", cid + " 第" + safePage + "页查询失败: " + error);
+            return result;
+        }
+        Object value = findValue(json, "result");
+        JSONObject bodyResult = value instanceof JSONObject ? (JSONObject) value : json;
+        Object feedValue = findValue(bodyResult, "feedResponses");
+        if (feedValue instanceof JSONArray) {
+            list = (JSONArray) feedValue;
+        }
+        boolean serverHasMore = bodyResult.optBoolean("hasMore", list.length() >= safePageSize);
+        // 空页、短页都表示已经到末尾，避免服务器 hasMore 异常时反复请求同一批数据。
+        boolean hasMore = serverHasMore && list.length() >= safePageSize;
+        try {
+            result.put("success", true);
+            result.put("list", list);
+            result.put("hasMore", hasMore);
+            result.put("serverHasMore", serverHasMore);
+        } catch (Throwable ignored) {
+        }
+        DdRuntime.log("浇水明细", cid + " 第" + safePage + "页 条数=" + list.length()
+                + " hasMore=" + hasMore);
+        return result;
+    }
+
     private JSONObject queryRankPage(String cid, long cooperateId, int page,
                                      String bizType, boolean daily) {
         String label = daily ? "日榜" : "总榜";

@@ -65,7 +65,10 @@ public final class DdAccountSwitchController {
     private static volatile boolean paused;
     private static volatile boolean switching;
     private static volatile boolean awaitingResume;
-    private static volatile long resumeAt;
+    /** 本轮开始时间（本轮第一个账号开始运行的时刻）；轮次截止 = 它 + 当前配置的轮次间隔，改设置即时生效。 */
+    private static volatile long roundStartedAt;
+    /** 当前保持账号是否由“定时切号”进入：是则本轮执行完直接继续切后面的账号，不再叠加轮次等待。 */
+    private static volatile boolean scheduledHoldRound;
     private static volatile String pendingSwitchUid = "";
     private static volatile long holdEnteredAt;
     private static volatile long lastSwitchEndAt;
@@ -98,9 +101,9 @@ public final class DdAccountSwitchController {
                 processStartAt = System.currentTimeMillis();
             }
             loadState();
-            // 若重启前进入的是“无保持账号的轮次等待”（pendingSwitchUid 为空），重启后保持暂停直到 resumeAt
+            // 若重启前进入的是“无保持账号的轮次等待”（pendingSwitchUid 为空），重启后保持暂停到本轮截止
             if (awaitingResume && StringUtil.isEmpty(pendingSwitchUid)
-                    && resumeAt > System.currentTimeMillis()) {
+                    && roundWaitEndAt(DdAccountSwitchConfig.read()) > System.currentTimeMillis()) {
                 paused = true;
             }
             if (scheduler == null) {
@@ -130,6 +133,10 @@ public final class DdAccountSwitchController {
             saveState();
         } else if (StringUtil.isEmpty(runStartUid) && !StringUtil.isEmpty(uidStr)) {
             runStartUid = uidStr;
+            saveState();
+        }
+        if (roundStartedAt <= 0L) {
+            roundStartedAt = runStartTime;
             saveState();
         }
         idleSince = 0L;
@@ -200,10 +207,18 @@ public final class DdAccountSwitchController {
                 return;
             }
             if (awaitingResume) {
-                if (now >= resumeAt) {
+                long waitEndAt = roundWaitEndAt(config);
+                if (now >= waitEndAt) {
+                    boolean force = false;
                     if (currentHost.isTaskRunning()) {
-                        resumeAt = now + 1000L;
-                        return;
+                        // 到点但任务未完：最多再等到点延迟上限，超时后强制进入下一轮
+                        if (now - waitEndAt < config.getAccountSwitchOvertimeLimitMinutes() * 60_000L) {
+                            return;
+                        }
+                        force = true;
+                        DdRecord.record("自动切号", "轮次已到点，任务超过延迟上限 "
+                                + config.getAccountSwitchOvertimeLimitMinutes()
+                                + " 分钟仍未结束，强制进入下一轮");
                     }
                     String targetUid = pendingSwitchUid;
                     pendingSwitchUid = "";
@@ -215,8 +230,9 @@ public final class DdAccountSwitchController {
                         paused = true;
                         switching = true;
                         final String finalTarget = targetUid;
+                        final boolean finalForce = force;
                         try {
-                            switchExecutor.execute(() -> resumeSwitch(finalTarget));
+                            switchExecutor.execute(() -> resumeSwitch(finalTarget, finalForce));
                             return;
                         } catch (Throwable t) {
                             Log.printStackTrace(t);
@@ -228,12 +244,14 @@ public final class DdAccountSwitchController {
                     runStartTime = now;
                     runStartUid = currentHost.currentUid();
                     hasCompletedRun = false;
+                    // 新一轮从当前账号开始运行起计时
+                    roundStartedAt = now;
                     saveState();
                     DdRecord.record("自动切号", "轮次等待结束，开始新一轮执行");
                     currentHost.triggerRun();
                 } else if (now - roundWaitLastLogAt >= ROUND_WAIT_LOG_INTERVAL_MILLIS) {
                     roundWaitLastLogAt = now;
-                    long remainMinutes = (resumeAt - now + 59_999L) / 60_000L;
+                    long remainMinutes = (waitEndAt - now + 59_999L) / 60_000L;
                     DdRecord.record("自动切号", "轮次等待中，当前账号: "
                             + label(currentHost.currentUid()) + "，预计还需 " + remainMinutes + " 分钟");
                 }
@@ -254,6 +272,23 @@ public final class DdAccountSwitchController {
             if (!hasCompletedRun || currentHost.isTaskRunning()) {
                 idleSince = 0L;
                 intervalWaitLogged = false;
+                // 到点延迟上限：切号间隔已到但本轮一直没结束，超过上限就强制切号，避免被卡死的任务永久阻止
+                long overtimeAt = runStartTime + config.getAccountSwitchIntervalMinutes() * 60_000L
+                        + config.getAccountSwitchOvertimeLimitMinutes() * 60_000L;
+                if (now >= overtimeAt && now >= nextAttemptAt
+                        && (lastSwitchEndAt <= 0L || now - lastSwitchEndAt >= MIN_SWITCH_GAP_MILLIS)
+                        && !DdAccountSwitchBridge.isSwitchCallInFlight()) {
+                    DdRecord.record("自动切号", "已到切号时间，任务超过延迟上限 "
+                            + config.getAccountSwitchOvertimeLimitMinutes() + " 分钟仍未结束，强制切号");
+                    switching = true;
+                    try {
+                        switchExecutor.execute(() -> doSwitch(true));
+                    } catch (Throwable t) {
+                        Log.printStackTrace(t);
+                        switching = false;
+                        nextAttemptAt = now + FAILED_RETRY_MILLIS;
+                    }
+                }
                 return;
             }
             if (idleSince <= 0L) {
@@ -279,9 +314,13 @@ public final class DdAccountSwitchController {
                 return;
             }
             intervalWaitLogged = false;
+            if (DdAccountSwitchBridge.isSwitchCallInFlight()) {
+                // 上一次切号调用尚未结束，不再发起，避免重复触发宿主切换
+                return;
+            }
             switching = true;
             try {
-                switchExecutor.execute(DdAccountSwitchController::doSwitch);
+                switchExecutor.execute(() -> doSwitch(false));
             } catch (Throwable t) {
                 Log.printStackTrace(t);
                 switching = false;
@@ -292,7 +331,7 @@ public final class DdAccountSwitchController {
         }
     }
 
-    private static void doSwitch() {
+    private static void doSwitch(boolean force) {
         Host currentHost = host;
         boolean launched = false;
         try {
@@ -326,6 +365,12 @@ public final class DdAccountSwitchController {
             boolean currentIsHold = holdUsable && currentUid.equals(holdAccount.getUid());
             boolean boundaryHold = currentIsHold && holdEnteredAt > 0L;
 
+            // 本轮切号中已失败的账号（无登录凭证/宿主未受理）：跳过并顺延到它后面的账号
+            Set<String> failedUids = new HashSet<>();
+            long savedHoldEnteredAt = holdEnteredAt;
+            boolean savedAwaitingResume = awaitingResume;
+            String savedPendingSwitchUid = pendingSwitchUid;
+            while (true) {
             int start = boundaryHold ? 0 : (currentIndex >= 0 ? currentIndex + 1 : 0);
             DdAccountSwitchConfig.Account target = null;
             int targetIndex = -1;
@@ -335,7 +380,7 @@ public final class DdAccountSwitchController {
                 if (candidate == null || !DdAccountSwitchConfig.isValidUid(candidate.getUid())) {
                     continue;
                 }
-                if (candidate.getUid().equals(currentUid)) {
+                if (candidate.getUid().equals(currentUid) || failedUids.contains(candidate.getUid())) {
                     continue;
                 }
                 target = candidate;
@@ -343,6 +388,11 @@ public final class DdAccountSwitchController {
                 break;
             }
             if (target == null) {
+                // 所有候选都失败：恢复进入本次切号前的轮次状态，下一周期再试
+                holdEnteredAt = savedHoldEnteredAt;
+                awaitingResume = savedAwaitingResume;
+                pendingSwitchUid = savedPendingSwitchUid;
+                saveState();
                 nextAttemptAt = System.currentTimeMillis() + FAILED_RETRY_MILLIS;
                 return;
             }
@@ -364,14 +414,14 @@ public final class DdAccountSwitchController {
             }
 
             long roundIntervalMinutes = config.getAccountSwitchRoundIntervalMinutes();
-            if (currentIsHold && holdEnteredAt > 0L && roundIntervalMinutes > 0L) {
-                long waitRemainMillis = holdEnteredAt + roundIntervalMinutes * 60_000L
+            if (currentIsHold && holdEnteredAt > 0L && roundIntervalMinutes > 0L && !scheduledHoldRound) {
+                // 轮次间隔从本轮开始计时：本轮已跑满就不再等待
+                long waitRemainMillis = roundStartedAt + roundIntervalMinutes * 60_000L
                         - System.currentTimeMillis();
                 if (waitRemainMillis > 0L) {
                     awaitingResume = true;
                     pendingSwitchUid = target.getUid();
                     roundWaitLastLogAt = System.currentTimeMillis();
-                    resumeAt = System.currentTimeMillis() + waitRemainMillis;
                     saveState();
                     DdRecord.record("自动切号", "保持账号 " + label(currentUid)
                             + " 进入轮次等待，约 " + ((waitRemainMillis + 59_999L) / 60_000L)
@@ -381,10 +431,13 @@ public final class DdAccountSwitchController {
                 DdRuntime.log(TAG, "保持账号轮次等待时间已到，准备切换");
             }
 
-            if (!waitForTaskIdle(currentHost)) {
+            if (!waitForTaskIdle(currentHost) && !force) {
                 DdRuntime.log(TAG, "当前任务仍在运行，取消本次切号");
                 nextAttemptAt = System.currentTimeMillis() + FAILED_RETRY_MILLIS;
                 return;
+            }
+            if (force && currentHost.isTaskRunning()) {
+                DdRecord.record("自动切号", "任务仍在运行，按到点延迟上限继续强制切号");
             }
 
             long now = System.currentTimeMillis();
@@ -392,31 +445,39 @@ public final class DdAccountSwitchController {
                 holdEnteredAt = now;
                 awaitingResume = false;
                 pendingSwitchUid = "";
-                resumeAt = 0L;
-            } else if (roundEnd && roundIntervalMinutes > 0L) {
+                scheduledHoldRound = false;
+            } else if (roundEnd && roundIntervalMinutes > 0L
+                    && roundStartedAt + roundIntervalMinutes * 60_000L > now) {
                 holdEnteredAt = 0L;
                 awaitingResume = true;
                 pendingSwitchUid = "";
                 roundWaitLastLogAt = now;
-                resumeAt = now + roundIntervalMinutes * 60_000L;
             } else {
                 if (currentIsHold) {
                     holdEnteredAt = 0L;
+                    scheduledHoldRound = false;
                 }
                 awaitingResume = false;
                 pendingSwitchUid = "";
-                resumeAt = 0L;
             }
-            lastSwitchEndAt = now;
+            if (boundaryHold) {
+                // 离开保持账号 = 新一轮开始，轮次间隔从这里重新计时
+                roundStartedAt = now;
+            }
             saveState();
 
             DdRecord.record("自动切号", "开始切换钉钉账号: " + label(currentUid) + " -> "
                     + label(target.getUid()) + (roundEnd ? "（本轮结束）" : ""));
             paused = true;
             launched = DdAccountSwitchBridge.switchTo(target.getUid());
-            if (!launched) {
-                paused = false;
-                nextAttemptAt = System.currentTimeMillis() + FAILED_RETRY_MILLIS;
+            if (launched) {
+                lastSwitchEndAt = now;
+                saveState();
+                return;
+            }
+            failedUids.add(target.getUid());
+            paused = false;
+            DdRecord.record("自动切号", "目标账号切换失败，尝试下一个账号: " + label(target.getUid()));
             }
         } catch (Throwable t) {
             Log.printStackTrace(t);
@@ -429,7 +490,12 @@ public final class DdAccountSwitchController {
         }
     }
 
-    private static void resumeSwitch(String targetUid) {
+    /** 轮次截止时间：本轮起点 + 当前配置的轮次间隔；改设置后即时生效，重启后按起点继续计时。 */
+    private static long roundWaitEndAt(DdAccountSwitchConfig.Snapshot config) {
+        return roundStartedAt + config.getAccountSwitchRoundIntervalMinutes() * 60_000L;
+    }
+
+    private static void resumeSwitch(String targetUid, boolean force) {
         Host currentHost = host;
         boolean launched = false;
         try {
@@ -440,14 +506,18 @@ public final class DdAccountSwitchController {
             if (!config.isAccountSwitchEnabled() || scheduledSwitchAt > 0L) {
                 return;
             }
-            if (!waitForTaskIdle(currentHost)) {
+            if (!waitForTaskIdle(currentHost) && !force) {
                 nextAttemptAt = System.currentTimeMillis() + FAILED_RETRY_MILLIS;
                 return;
+            }
+            if (force && currentHost.isTaskRunning()) {
+                DdRecord.record("自动切号", "任务仍在运行，按到点延迟上限继续强制切号");
             }
             holdEnteredAt = 0L;
             awaitingResume = false;
             pendingSwitchUid = "";
-            resumeAt = 0L;
+            // 新一轮从即将切入的账号开始计时
+            roundStartedAt = System.currentTimeMillis();
             lastSwitchEndAt = System.currentTimeMillis();
             saveState();
             DdRecord.record("自动切号", "轮次等待结束，切换到下一轮账号: " + label(targetUid));
@@ -467,6 +537,51 @@ public final class DdAccountSwitchController {
     }
 
     private static void beginScheduledSwitch() {
+        Host currentHost = host;
+        if (awaitingResume && currentHost != null) {
+            // 定时点优先：轮次等待中直接结束等待，立即开始下一轮，不再继续等剩余时间
+            DdAccountSwitchConfig.Snapshot config = DdAccountSwitchConfig.read();
+            String targetUid = pendingSwitchUid;
+            if (StringUtil.isEmpty(targetUid)) {
+                List<DdAccountSwitchConfig.Account> enabled = config.getSwitchEnabledAccounts();
+                targetUid = enabled.isEmpty() ? null : enabled.get(0).getUid();
+            }
+            if (!StringUtil.isEmpty(targetUid)) {
+                String currentUid = DdAccountSwitchBridge.currentUid();
+                awaitingResume = false;
+                pendingSwitchUid = "";
+                roundWaitLastLogAt = 0L;
+                scheduledHoldRound = false;
+                scheduledRetryCount = 0;
+                scheduledSwitchAt = 0L;
+                long now = System.currentTimeMillis();
+                if (targetUid.equals(currentUid)) {
+                    paused = false;
+                    runStartTime = now;
+                    runStartUid = currentUid;
+                    hasCompletedRun = false;
+                    roundStartedAt = now;
+                    saveState();
+                    DdRecord.record("自动切号", "定时切号：轮次等待提前结束，直接开始新一轮");
+                    currentHost.triggerRun();
+                } else {
+                    paused = true;
+                    switching = true;
+                    saveState();
+                    final String target = targetUid;
+                    try {
+                        switchExecutor.execute(() -> resumeSwitch(target, true));
+                        DdRecord.record("自动切号", "定时切号：轮次等待提前结束，立即开始下一轮 -> "
+                                + label(targetUid));
+                    } catch (Throwable t) {
+                        Log.printStackTrace(t);
+                        switching = false;
+                        paused = false;
+                    }
+                }
+                return;
+            }
+        }
         paused = true;
         awaitingResume = false;
         pendingSwitchUid = "";
@@ -537,7 +652,8 @@ public final class DdAccountSwitchController {
             holdEnteredAt = System.currentTimeMillis();
             awaitingResume = false;
             pendingSwitchUid = "";
-            resumeAt = 0L;
+            // 定时切号回到保持账号：本轮执行完直接继续切后面的账号，轮次间隔只在正常轮完一圈时生效
+            scheduledHoldRound = true;
             lastSwitchEndAt = holdEnteredAt;
             saveState();
             if (sameAccount) {
@@ -685,8 +801,12 @@ public final class DdAccountSwitchController {
             }
             JSONObject json = new JSONObject(text);
             holdEnteredAt = json.optLong("holdEnteredAt", 0L);
+            scheduledHoldRound = json.optBoolean("scheduledHoldRound", false);
             awaitingResume = json.optBoolean("awaitingResume", false);
-            resumeAt = json.optLong("resumeAt", 0L);
+            roundStartedAt = json.optLong("roundStartedAt", 0L);
+            if (roundStartedAt <= 0 || roundStartedAt > System.currentTimeMillis()) {
+                roundStartedAt = 0;
+            }
             pendingSwitchUid = json.optString("pendingSwitchUid", "");
             runStartTime = json.optLong("runStartTime", 0L);
             runStartUid = json.optString("runStartUid", "");
@@ -716,8 +836,9 @@ public final class DdAccountSwitchController {
         try {
             JSONObject json = new JSONObject();
             json.put("holdEnteredAt", holdEnteredAt);
+            json.put("scheduledHoldRound", scheduledHoldRound);
             json.put("awaitingResume", awaitingResume);
-            json.put("resumeAt", resumeAt);
+            json.put("roundStartedAt", roundStartedAt);
             json.put("pendingSwitchUid", pendingSwitchUid == null ? "" : pendingSwitchUid);
             json.put("runStartTime", runStartTime);
             json.put("runStartUid", runStartUid == null ? "" : runStartUid);

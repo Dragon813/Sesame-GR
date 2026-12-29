@@ -208,6 +208,15 @@ public class ListDialog {
         return Integer.MAX_VALUE;
     }
 
+    /** 日/总浇水量列表：右侧勾选框只改状态，行其它区域继续打开克数设置。 */
+    static boolean isWaterAmountCheckboxField(SelectModelFieldFunc field) {
+        if (!(field instanceof SelectAndCountModelField)) {
+            return false;
+        }
+        String code = ((SelectAndCountModelField) field).getCode();
+        return "cooperateWaterList".equals(code) || "cooperateWaterTotalLimitList".equals(code);
+    }
+
     /** 一键设置: 把输入框的数量批量写入当前筛选结果中已选中的条目 */
     private static void applyOneClickSetup(Context c) {
         if (oneClickText == null || selectModelFieldFunc == null) {

@@ -413,7 +413,7 @@ public class ApplicationHook implements IXposedHookLoadPackage, IXposedHookZygot
                                 }
                                 // 自动切号：切号中/轮次等待中不再启动新一轮任务
                                 if (AccountSwitchController.isPaused()) {
-                                    Log.record("自动切号中，暂停任务执行");
+                                    Log.record("自动切号🔄️ 暂停任务执行");
                                     return;
                                 }
                                 Log.record("应用版本：" + alipayVersion.getVersionString());
@@ -1025,7 +1025,8 @@ public class ApplicationHook implements IXposedHookLoadPackage, IXposedHookZygot
                 Log.record("自动切换登录账号：" + (AccountSwitchConfig.isAccountSwitchEnabled() ? "已开启" : "已关闭")
                         + "，切号间隔：" + AccountSwitchConfig.getAccountSwitchIntervalMinutes() + " 分钟"
                         + "，轮次间隔：" + AccountSwitchConfig.getAccountSwitchRoundIntervalMinutes() + " 分钟"
-                        + "，账号数：" + AccountSwitchConfig.getAccountSwitchAccounts().size());
+                        + "，账号数：" + AccountSwitchConfig.getSwitchEnabledAccounts().size()
+                        + "/" + AccountSwitchConfig.getAccountSwitchAccounts().size());
                 Toast.show("芝麻粒加载成功");
             }
             offline = false;
@@ -2086,6 +2087,60 @@ public class ApplicationHook implements IXposedHookLoadPackage, IXposedHookZygot
                 }
             }
         }
+        // 3) ariver/鲸探等网关请求：body 常挂在字段类型白名单外的 RequestBody/InputStream 上，
+        //    或藏在非关键词类名的子对象里，常规 collectStrings 挖不到。
+        //    对已识别为游戏域名的请求做一次全字段激进收集，尽量补到 body；
+        //    仍为空则打印诊断（args 类名 + 收集到的字符串样本），便于下次定位字段类型。
+        if (body == null) {
+            boolean hasGame = false;
+            for (String s : strings) {
+                if (s.startsWith("http") && isGameApi(s)) {
+                    hasGame = true;
+                    break;
+                }
+            }
+            if (hasGame) {
+                java.util.List<String> deep = new java.util.ArrayList<>();
+                java.util.Set<Object> v2 =
+                        java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<Object, Boolean>());
+                for (Object arg : args) {
+                    collectStringsDeep(arg, 6, v2, deep);
+                    if (deep.size() > 2048) {
+                        break;
+                    }
+                }
+                for (String s : deep) {
+                    if (s.startsWith("data=")) {
+                        body = s;
+                        break;
+                    }
+                }
+                if (body == null) {
+                    for (String s : deep) {
+                        if (s.startsWith("{") && s.length() > 16
+                                && (body == null || s.length() > body.length())) {
+                            body = s;
+                        }
+                    }
+                }
+                if (body == null && miniDebugEnabled()) {
+                    StringBuilder dbg = new StringBuilder("小程序请求body提取失败 argsType=");
+                    for (Object arg : args) {
+                        dbg.append(arg == null ? "null" : arg.getClass().getName()).append("|");
+                    }
+                    dbg.append(" deepStrSamples=");
+                    int cnt = 0;
+                    for (String s : deep) {
+                        if (s.length() > 4 && cnt < 10) {
+                            dbg.append("[len=").append(s.length()).append("]")
+                                    .append(s, 0, Math.min(60, s.length())).append(" || ");
+                            cnt++;
+                        }
+                    }
+                    Log.debug(dbg.toString());
+                }
+            }
+        }
         java.util.Set<String> candidates = new java.util.LinkedHashSet<>();
         for (String s : strings) {
             if (s.startsWith("http") && isGameApi(s)) {
@@ -2175,6 +2230,102 @@ public class ApplicationHook implements IXposedHookLoadPackage, IXposedHookZygot
         }
     }
 
+    /** 全字段缓存（含父类链，不做类型白名单过滤），供 collectStringsDeep 使用 */
+    private static final java.util.Map<Class<?>, java.util.List<java.lang.reflect.Field>> allFieldsCache =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
+     * 激进版字符串收集：仅在已确认命中游戏域名后调用，尽量挖出 request body。
+     * 与 collectStrings 的区别：
+     *   1) 不做字段类型白名单过滤（ariver 请求体常挂在 RequestBody/InputStream 等非白名单类型字段上）；
+     *   2) 类名不含关键词也继续下钻（鲸探等网关请求体可能藏在非 com.alipay 的子对象里）；
+     *   3) 非 byte 数组也遍历元素；depth/visited 上限更大。
+     * 靠 visited(IdentityHashMap) 与上限防循环引用/大对象拖慢热路径。
+     */
+    private void collectStringsDeep(Object obj, int depth, java.util.Set<Object> visited, java.util.List<String> out) {
+        if (obj == null || depth < 0 || visited.size() > 512) {
+            return;
+        }
+        if (obj instanceof String) {
+            String s = (String) obj;
+            if (s.length() > 0) {
+                out.add(s);
+            }
+            return;
+        }
+        Class<?> c = obj.getClass();
+        if (c.isPrimitive() || obj instanceof Number || obj instanceof Boolean
+                || obj instanceof Character || obj instanceof Enum) {
+            return;
+        }
+        if (c == byte[].class) {
+            String text = printableUtf8((byte[]) obj);
+            if (text != null) {
+                out.add(text);
+            }
+            return;
+        }
+        if (c.isArray()) {
+            try {
+                int n = java.lang.reflect.Array.getLength(obj);
+                for (int i = 0; i < n && visited.size() <= 512; i++) {
+                    collectStringsDeep(java.lang.reflect.Array.get(obj, i), depth - 1, visited, out);
+                }
+            } catch (Throwable ignored) {
+            }
+            return;
+        }
+        if (obj instanceof java.util.Map) {
+            if (!visited.add(obj)) {
+                return;
+            }
+            for (Object v : ((java.util.Map<?, ?>) obj).values()) {
+                collectStringsDeep(v, depth - 1, visited, out);
+            }
+            return;
+        }
+        if (obj instanceof java.util.Collection) {
+            if (!visited.add(obj)) {
+                return;
+            }
+            for (Object v : (java.util.Collection<?>) obj) {
+                collectStringsDeep(v, depth - 1, visited, out);
+            }
+            return;
+        }
+        // deep 模式：不做类名关键词过滤，所有非基础对象都下钻
+        if (!visited.add(obj)) {
+            return;
+        }
+        for (java.lang.reflect.Field f : allFieldsCache.computeIfAbsent(c, this::resolveAllFields)) {
+            try {
+                collectStringsDeep(f.get(obj), depth - 1, visited, out);
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    /** 收集全部非静态实例字段（含父类链），不做类型白名单过滤 */
+    private java.util.List<java.lang.reflect.Field> resolveAllFields(Class<?> clazz) {
+        java.util.List<java.lang.reflect.Field> list = new java.util.ArrayList<>();
+        Class<?> cur = clazz;
+        int guard = 0;
+        while (cur != null && cur != Object.class && guard++ < 8) {
+            for (java.lang.reflect.Field fld : cur.getDeclaredFields()) {
+                if (java.lang.reflect.Modifier.isStatic(fld.getModifiers())) {
+                    continue;
+                }
+                try {
+                    fld.setAccessible(true);
+                    list.add(fld);
+                } catch (Throwable ignored) {
+                }
+            }
+            cur = cur.getSuperclass();
+        }
+        return list;
+    }
+
     /** byte[] 按 UTF-8 解码；可打印字符占比足够才返回，避免把二进制协议包当文本 */
     private String printableUtf8(byte[] bytes) {
         if (bytes == null || bytes.length == 0 || bytes.length > 65536) {
@@ -2230,6 +2381,15 @@ public class ApplicationHook implements IXposedHookLoadPackage, IXposedHookZygot
             "alicdn.com", "tbcdn.cn", "alipayobjects.com", "gtimg.cn"
     };
 
+    /**
+     * 业务接口白名单：这些域名的请求即使命中静态后缀（如鲸探 /mgw.htm?）也要完整记录。
+     * 鲸探祈福接口统一为 https://mgs-normal.antfans.com/mgw.htm?fans_operation_type=...，
+     * 路径以 .htm 结尾会被 MINI_STATIC_SUFFIX 误杀，导致只记 URL、丢失请求参数与响应体。
+     */
+    private static final String[] MINI_HOST_WHITELIST = {
+            "antfans.com"
+    };
+
     /** 静态资源后缀（按 ? 之前的路径判断）：命中即不记录；不包含 .json，避免误过滤返回 JSON 的业务接口 */
     private static final String[] MINI_STATIC_SUFFIX = {
             ".js", ".css", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico",
@@ -2247,6 +2407,11 @@ public class ApplicationHook implements IXposedHookLoadPackage, IXposedHookZygot
         String lower = url.toLowerCase();
         if (!lower.startsWith("http://") && !lower.startsWith("https://")) {
             return false;
+        }
+        for (String host : MINI_HOST_WHITELIST) {
+            if (lower.contains(host)) {
+                return true;
+            }
         }
         for (String host : MINI_HOST_BLACKLIST) {
             if (lower.contains(host)) {

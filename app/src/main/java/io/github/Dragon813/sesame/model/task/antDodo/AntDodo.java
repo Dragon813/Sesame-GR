@@ -176,7 +176,7 @@ public class AntDodo extends ModelTask {
         Integer expPoint = null;
         Integer totalExp = null;
         try {
-            JSONObject jo = new JSONObject(AntDodoRpcCall.homePage());
+            JSONObject jo = MessageUtil.newJSONObject(AntDodoRpcCall.homePage());
             if (MessageUtil.checkResultCode(TAG, jo)) {
                 JSONObject data = jo.getJSONObject("data");
                 JSONObject animalBook = data.optJSONObject("animalBook");
@@ -214,7 +214,7 @@ public class AntDodo extends ModelTask {
             Log.printStackTrace(TAG, t);
         }
         try {
-            JSONObject jo = new JSONObject(AntDodoRpcCall.queryMyAchievement());
+            JSONObject jo = MessageUtil.newJSONObject(AntDodoRpcCall.queryMyAchievement());
             if (MessageUtil.checkResultCode(TAG, jo)) {
                 JSONObject data = jo.getJSONObject("data");
                 if (data.has("collectedDisAnimalCount")) {
@@ -232,7 +232,7 @@ public class AntDodo extends ModelTask {
             Log.printStackTrace(TAG, t);
         }
         try {
-            JSONObject jo = new JSONObject(AntDodoRpcCall.queryMedalAndConfig());
+            JSONObject jo = MessageUtil.newJSONObject(AntDodoRpcCall.queryMedalAndConfig());
             if (MessageUtil.checkResultCode(TAG, jo)) {
                 JSONObject data = jo.getJSONObject("data");
                 JSONObject medal = data.optJSONObject("medal");
@@ -253,7 +253,7 @@ public class AntDodo extends ModelTask {
         // 当前图鉴收集进度: queryBookList data.bookForUserList[]取bookStatus=DOING(缺省第一个)的collectProgress(格式"9/10")
         String collectProgress = "";
         try {
-            JSONObject jo = new JSONObject(AntDodoRpcCall.queryBookList());
+            JSONObject jo = MessageUtil.newJSONObject(AntDodoRpcCall.queryBookList());
             // 服务端偶发SYSTEM_ERROR(retryable)属临时故障，本轮静默跳过
             if (!isTransientSystemError(jo) && MessageUtil.checkResultCode(TAG, jo)) {
                 JSONObject data = jo.optJSONObject("data");
@@ -292,7 +292,7 @@ public class AntDodo extends ModelTask {
                 boolean scanFailed = false;
                 int page = 0;
                 do {
-                    JSONObject jo = new JSONObject(AntDodoRpcCall.queryBookAnimalList(18, pageStart));
+                    JSONObject jo = MessageUtil.newJSONObject(AntDodoRpcCall.queryBookAnimalList(18, pageStart));
                     if (!MessageUtil.checkResultCode(TAG, jo)) {
                         scanFailed = true;
                         break;
@@ -831,7 +831,7 @@ public class AntDodo extends ModelTask {
 
     /* 图鉴查询等接口偶发SYSTEM_ERROR(retryable=true)属服务端临时故障，重试无效时本轮静默跳过，不打错误日志 */
     private static boolean isTransientSystemError(JSONObject jo) {
-        return !jo.optBoolean("success", false)
+        return jo != null && !jo.optBoolean("success", false)
                 && "SYSTEM_ERROR".equals(jo.optString("resultCode"))
                 && jo.optBoolean("retryable", false);
     }
@@ -843,7 +843,7 @@ public class AntDodo extends ModelTask {
             int pageStart = 0;
             JSONObject animal = null;
             do {
-                JSONObject jo = new JSONObject(queryBookListWithRetry(9, pageStart));
+                JSONObject jo = MessageUtil.newJSONObject(queryBookListWithRetry(9, pageStart));
                 // 重试后仍是SYSTEM_ERROR(retryable)属服务端临时故障，本轮静默跳过
                 if (isTransientSystemError(jo)) {
                     break;
@@ -1085,7 +1085,7 @@ public class AntDodo extends ModelTask {
             boolean hasMore;
             int pageStart = 0;
             do {
-                JSONObject jo = new JSONObject(queryBookListWithRetry(9, pageStart));
+                JSONObject jo = MessageUtil.newJSONObject(queryBookListWithRetry(9, pageStart));
                 // 重试后仍是SYSTEM_ERROR(retryable)属服务端临时故障，本轮静默跳过
                 if (isTransientSystemError(jo)) {
                     break;
@@ -1213,7 +1213,7 @@ public class AntDodo extends ModelTask {
             boolean hasMore;
             int pageStart = 0;
             do {
-                JSONObject jo = new JSONObject(queryBookListWithRetry(9, pageStart));
+                JSONObject jo = MessageUtil.newJSONObject(queryBookListWithRetry(9, pageStart));
                 // 重试后仍是SYSTEM_ERROR(retryable)属服务端临时故障，本轮静默跳过
                 if (isTransientSystemError(jo)) {
                     break;

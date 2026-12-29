@@ -287,14 +287,28 @@ public class HtmlViewerActivity extends BaseActivity {
         if (text.isEmpty()) {
             return;
         }
+        // 追加前先判断页面是否停留在最后一行，只有用户正看最新记录时才滚到底部
         String script = "(function(){var t=" + JSONObject.quote(text)
-                + ";if(window.__logFilter){return window.__logFilter.append(t);}"
-                + "var p=document.querySelector('pre');"
+                + ";var se=document.scrollingElement||document.documentElement||document.body;"
+                + "var atBottom=(se.scrollTop+window.innerHeight>=se.scrollHeight-4);"
+                + "var r='';"
+                + "if(window.__logFilter){r=window.__logFilter.append(t);}"
+                + "else{var p=document.querySelector('pre');"
                 + "if(!p){p=document.createElement('pre');document.body.appendChild(p);}"
-                + "p.appendChild(document.createTextNode(t));return '';})()";
-        mWebView.evaluateJavascript(script, this::handleFilterStatusResult);
-        // 文本追加后布局延后生效，稍后再滚动到底部
-        autoScrollHandler.postDelayed(mWebView::scrollToBottom, 100);
+                + "p.appendChild(document.createTextNode(t));}"
+                + "return r+'|'+(atBottom?1:0);})()";
+        mWebView.evaluateJavascript(script, value -> {
+            String result = decodeJsString(value);
+            boolean atBottom = result.endsWith("|1");
+            if (result.endsWith("|1") || result.endsWith("|0")) {
+                result = result.substring(0, result.length() - 2);
+            }
+            handleFilterStatusText(result);
+            if (atBottom) {
+                // 文本追加后布局延后生效，稍后再滚动到底部
+                autoScrollHandler.postDelayed(mWebView::scrollToBottom, 100);
+            }
+        });
     }
 
     /** 页面加载完成后注入筛选脚本并恢复当前关键字。 */
@@ -326,7 +340,10 @@ public class HtmlViewerActivity extends BaseActivity {
     }
 
     private void handleFilterStatusResult(String value) {
-        String text = decodeJsString(value);
+        handleFilterStatusText(decodeJsString(value));
+    }
+
+    private void handleFilterStatusText(String text) {
         if (text == null || !text.contains("|")) {
             return;
         }

@@ -192,6 +192,8 @@ public class DdTaskRunner {
 
     private void runInternal(DdConfig config) {
         DdEmotionJournal.cleanExpired(config.messageKeepDays, config.logKeepDays);
+        // 复用 emotion_messages 的消息保存天数：N=3 表示保留当月及此前 3 个自然月。
+        DdWaterFeedStore.cleanExpired(config.messageKeepDays);
         DdEmotionJournal.resetEmotionBlocked();
         DdStatistics.load();
         emotionSendTimes.clear();
@@ -290,6 +292,8 @@ public class DdTaskRunner {
         int executedGroups = 0;
         Map<String, String> liveGroups = DdGroupCache.loadGroups();
         DdRuntime.log("群列表", "最新群列表缓存=" + liveGroups.size() + " 个");
+        // status 当天首次使用时, 按回溯天数从 emotion_messages 补齐贴贴底账, 后续限额与去重直接查 status
+        DdEmotionJournal.backfillStatusIfNeeded(selfUid);
         // 当天各群已给能量按接收人汇总(跨群共享 200g 上限), 贴贴过程中持续累加
         Map<Long, Integer> givenTotals = DdEmotionJournal.loadGivenTotals(selfUid);
         // 阶段1: 配置群先浇水再贴贴; 扫描到的消息先留着, 等贴贴全部结束后统一查漏
@@ -341,7 +345,19 @@ public class DdTaskRunner {
                     runEmotion(config, group, selfUid, givenTotals, messages);
                 }
                 if (group.blindEmotionEnabled) {
-                    runBlindEmotion(config, group, selfUid, givenTotals, messages);
+                    List<?> blindMessages = messages;
+                    // 盲贴日期独立选择；贴历史消息天数为0时，选“昨”需额外保留未过滤的消息集合。
+                    if (config.emotionHistoryDays <= 0 && group.blindYesterdayEnabled) {
+                        try {
+                            blindMessages = adapter.loadMessages(group.cid,
+                                    Math.max(1, config.maxMessagesScan), config.messageHistoryPages);
+                            ensureMemberCache(group, blindMessages);
+                        } catch (Throwable t) {
+                            blindMessages = null;
+                            DdRuntime.log("盲贴", group.name + " 未过滤消息读取失败: " + t);
+                        }
+                    }
+                    runBlindEmotion(config, group, selfUid, givenTotals, blindMessages);
                 }
                 sendDailyMessages(config, group, selfUid, messages);
             } catch (Throwable t) {
@@ -558,6 +574,8 @@ public class DdTaskRunner {
             if (remainEnergy >= 0L) {
                 DdRuntime.log("浇水", group.name + " 水池剩余总能量=" + remainEnergy + "g");
             }
+            // 与每次日榜/总榜和日志检测一起执行；日榜命中缓存时也同步明细。
+            DdHostEntry.syncWaterFeed(group.cid, cooperateId, bizType, lwpClient, 0L);
             return detail;
         } catch (Throwable t) {
             DdRuntime.log("浇水榜单", group.name + "(" + group.cid + ") 检测异常: " + t);
@@ -764,19 +782,41 @@ public class DdTaskRunner {
     }
 
     /**
-     * 贴贴检测使用的消息: 开启“贴消息不限当天”时保留全部已拉取消息,
-     * 否则只保留当天消息。
+     * 贴贴检测使用的消息: 按“贴历史消息天数”保留当天及往前 N 天的消息,
+     * 为 0 时只保留当天消息。
      */
     private List<?> filterEmotionMessages(List<?> messages, DdConfig config) {
-        if (config.emotionAnyDay) {
-            return messages;
+        int days = config == null ? 0 : Math.max(0, config.emotionHistoryDays);
+        if (days <= 0) {
+            return filterTodayMessages(messages);
         }
-        return filterTodayMessages(messages);
+        List<Object> result = new ArrayList<>();
+        if (messages == null || messages.isEmpty()) {
+            return result;
+        }
+        java.util.Calendar calendar = java.util.Calendar.getInstance();
+        calendar.set(java.util.Calendar.HOUR_OF_DAY, 0);
+        calendar.set(java.util.Calendar.MINUTE, 0);
+        calendar.set(java.util.Calendar.SECOND, 0);
+        calendar.set(java.util.Calendar.MILLISECOND, 0);
+        calendar.add(java.util.Calendar.DAY_OF_YEAR, -days);
+        long since = calendar.getTimeInMillis();
+        for (Object message : messages) {
+            if (message == null) {
+                continue;
+            }
+            long created = adapter.createdTime(message);
+            if (created <= 0L || created >= since) {
+                result.add(message);
+            }
+        }
+        return result;
     }
 
     /** 贴贴检测的时间范围描述 */
     private String emotionRangeText(DdConfig config) {
-        return config.emotionAnyDay ? "不限当天" : "当天";
+        int days = config == null ? 0 : Math.max(0, config.emotionHistoryDays);
+        return days <= 0 ? "当天" : "当天及前" + days + "天";
     }
 
     private static final int EMOTION_LIMIT_OK = 0;
@@ -1129,12 +1169,18 @@ public class DdTaskRunner {
     }
 
     /**
-     * 盲贴: 按配置的时间段和正则匹配当天群消息, 对每条匹配消息按指定能量选最高档贴贴。
+     * 盲贴: 按每群今/昨选择、时间段和正则匹配消息，不受全局“贴历史消息天数”配置控制。
      * 沿用互贴规则: 一条消息只贴一档、已贴过的不再贴、受每日给同一人能量上限约束,
      * 回查确认成功后写入 emotion_messages。
      */
     private void runBlindEmotion(DdConfig config, DdConfig.Group group, long selfUid,
                                  Map<Long, Integer> givenTotals, List<?> messages) {
+        if (!group.blindTodayEnabled && !group.blindYesterdayEnabled) {
+            DdRuntime.log("盲贴", group.name + "(" + group.cid + ") 今/昨均未选择, 跳过");
+            return;
+        }
+        String dayText = group.blindTodayEnabled && group.blindYesterdayEnabled ? "今+昨"
+                : group.blindTodayEnabled ? "今" : "昨";
         String rangeText = group.blindTimeRange == null ? "" : group.blindTimeRange.trim();
         if (rangeText.isEmpty()) {
             rangeText = "0:00-23:00";
@@ -1174,6 +1220,13 @@ public class DdTaskRunner {
         // 接收人当天已被多少不同好友贴过, 达到服务端好友人数上限的直接跳过
         Map<Long, Set<Long>> receiverGivers = DdEmotionJournal.giversByReceiverToday();
         long todayStart = todayStart();
+        java.util.Calendar day = java.util.Calendar.getInstance();
+        day.setTimeInMillis(todayStart);
+        day.add(java.util.Calendar.DAY_OF_YEAR, -1);
+        long yesterdayStart = day.getTimeInMillis();
+        day.setTimeInMillis(todayStart);
+        day.add(java.util.Calendar.DAY_OF_YEAR, 1);
+        long tomorrowStart = day.getTimeInMillis();
         List<Object> candidates = new ArrayList<>();
         for (Object message : messages) {
             if (message == null || !adapter.isUsable(message)) {
@@ -1184,7 +1237,11 @@ public class DdTaskRunner {
                 continue;
             }
             long created = adapter.createdTime(message);
-            if (created < todayStart || !inTimeWindow(created, window)) {
+            boolean selectedDay = (group.blindTodayEnabled && created >= todayStart
+                    && created < tomorrowStart)
+                    || (group.blindYesterdayEnabled && created >= yesterdayStart
+                    && created < todayStart);
+            if (!selectedDay || !inTimeWindow(created, window)) {
                 continue;
             }
             String text = adapter.messageText(message);
@@ -1194,17 +1251,19 @@ public class DdTaskRunner {
             candidates.add(message);
         }
         if (candidates.isEmpty()) {
-            DdRuntime.log("盲贴", group.name + "(" + group.cid + ") 时间=" + rangeText
+            DdRuntime.log("盲贴", group.name + "(" + group.cid + ") 日期=" + dayText
+                    + " 时间=" + rangeText
                     + " 正则=\"" + regex + "\" 无匹配消息");
-            DdRecord.record("贴贴候选", "群[" + group.name + "]当天消息" + messages.size()
+            DdRecord.record("贴贴候选", "群[" + group.name + "]" + dayText + "消息" + messages.size()
                             + "条，匹配0条（正则=\"" + regex + "\"）",
-                    rtGroup(group) + " 盲贴候选: 当天消息=" + messages.size() + " 匹配=0");
+                    rtGroup(group) + " 盲贴候选: 日期=" + dayText + " 消息=" + messages.size()
+                            + " 匹配=0");
             return;
         }
         // 每轮一条候选统计, 便于核对是否因消息集合缺段导致漏贴
-        DdRecord.record("贴贴候选", "群[" + group.name + "]当天消息" + messages.size() + "条，匹配"
+        DdRecord.record("贴贴候选", "群[" + group.name + "]" + dayText + "消息" + messages.size() + "条，匹配"
                         + candidates.size() + "条，每消息" + perMessage + "g",
-                rtGroup(group) + " 盲贴候选: 当天消息=" + messages.size()
+                rtGroup(group) + " 盲贴候选: 日期=" + dayText + " 消息=" + messages.size()
                         + " 匹配=" + candidates.size() + " 每消息=" + perMessage + "g");
         // 从新到旧贴, 与互贴一致
         Collections.sort(candidates, new Comparator<Object>() {
@@ -1213,9 +1272,11 @@ public class DdTaskRunner {
                 return Long.compare(adapter.createdTime(right), adapter.createdTime(left));
             }
         });
-        Map<Long, Set<String>> selfGifts = DdEmotionJournal.loadSelfGifts(group.cid, selfUid);
+        Map<Long, Set<String>> selfGifts = DdEmotionJournal.loadSelfGiftsForBlind(
+                group.cid, selfUid, group.blindYesterdayEnabled);
         int cap = config.perUserDailyLimit > 0 ? config.perUserDailyLimit : Integer.MAX_VALUE;
-        DdRuntime.log("盲贴", group.name + " 开始: 时间=" + rangeText + " 能量=" + perMessage
+        DdRuntime.log("盲贴", group.name + " 开始: 日期=" + dayText + " 时间=" + rangeText
+                + " 能量=" + perMessage
                 + "g 正则=\"" + regex + "\" 匹配=" + candidates.size() + "条");
         int sent = 0;
         int failed = 0;

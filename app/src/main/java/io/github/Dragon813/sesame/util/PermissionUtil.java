@@ -133,11 +133,19 @@ public class PermissionUtil {
         } catch (Exception e) {
             return false;
         }
+        return checkBatteryPermissions(context, ClassUtil.PACKAGE_NAME);
+    }
+
+    /** 检查指定宿主是否已加入忽略电池优化白名单。 */
+    public static boolean checkBatteryPermissions(Context context, String packageName) {
+        if (context == null || packageName == null || packageName.isEmpty()) {
+            return false;
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             //判断是否有始终在后台运行的权限
             PowerManager powerManager = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
             if (powerManager != null) {
-                return powerManager.isIgnoringBatteryOptimizations(ClassUtil.PACKAGE_NAME);
+                return powerManager.isIgnoringBatteryOptimizations(packageName);
             }
             return true;
         }
@@ -145,8 +153,13 @@ public class PermissionUtil {
     }
 
     public static Boolean checkOrRequestBatteryPermissions(Context context) {
+        return checkOrRequestBatteryPermissions(context, ClassUtil.PACKAGE_NAME);
+    }
+
+    /** 为指定宿主打开忽略电池优化授权页，无法直接打开时回退到应用详情页。 */
+    public static Boolean checkOrRequestBatteryPermissions(Context context, String packageName) {
         try {
-            if (checkBatteryPermissions()) {
+            if (checkBatteryPermissions(context, packageName)) {
                 return true;
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
@@ -154,13 +167,14 @@ public class PermissionUtil {
                 Intent appIntent = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
                 appIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
                 appIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                appIntent.setData(Uri.parse("package:" + ClassUtil.PACKAGE_NAME));
+                appIntent.setData(Uri.parse("package:" + packageName));
                 try {
                     context.startActivity(appIntent);
-                } catch (ActivityNotFoundException ex) {
-                    Intent intent = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
+                } catch (Exception ex) {
+                    Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
                     intent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
                     intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    intent.setData(Uri.parse("package:" + packageName));
                     context.startActivity(intent);
                 }
             }

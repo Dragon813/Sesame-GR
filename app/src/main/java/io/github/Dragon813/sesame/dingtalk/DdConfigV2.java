@@ -90,7 +90,7 @@ public class DdConfigV2 {
     public static final String F_DAILY_MSG_LIMIT = "dailyEmotionMessageLimit";
     public static final String F_DAILY_USER_LIMIT = "dailyEmotionUserLimit";
     public static final String F_MAX_SCAN = "maxMessagesScan";
-    public static final String F_EMOTION_ANY_DAY = "emotionAnyDay";
+    public static final String F_EMOTION_HISTORY_DAYS = "emotionHistoryDays";
     public static final String F_WATER_MUTE_GROUP = "waterMuteGroup";
     public static final String F_WATER_CONTINUE_OVER200 = "waterContinueOver200";
     public static final String F_REMIND_MODE = "noMessageRemindMode";
@@ -118,6 +118,7 @@ public class DdConfigV2 {
     public static final String F_REMIND_BE_RANGE = "remindBeRange";
     public static final String F_REMIND_BE_TEMPLATE = "remindBeTemplate";
     public static final String F_AUTH_REBIND = "alipayAuthRebindEnabled";
+    public static final String F_BATTERY_PERM = "batteryPerm";
     public static final String F_EMOTION_PER_MINUTE = "emotionPerMinuteLimit";
     public static final String F_EMOTION_GAP_MS = "emotionSendGapMs";
     public static final String F_EMOTION_CONFIRM_MS = "emotionConfirmTimeoutMs";
@@ -132,13 +133,13 @@ public class DdConfigV2 {
     public static final String[] BASIC_FIELD_CODES = {
             F_ENABLED, F_INTERVAL, F_EXEC_AT_TIMES,
             F_PER_USER_LIMIT, F_DAILY_MSG_LIMIT, F_DAILY_USER_LIMIT,
-            F_MAX_SCAN, F_HISTORY_PAGES, F_HISTORY_TIMEOUT, F_EMOTION_ANY_DAY,
+            F_MAX_SCAN, F_HISTORY_PAGES, F_HISTORY_TIMEOUT, F_EMOTION_HISTORY_DAYS,
             F_EMOTION_PER_MINUTE, F_EMOTION_GAP_MS, F_EMOTION_CONFIRM_MS,
             F_RECONCILE_MAX, F_RECONCILE_GAP, F_WATER_RANK_REFRESH, F_ONLY_CONFIGURED_GROUPS,
             F_WATER_MUTE_GROUP, F_WATER_CONTINUE_OVER200,
             F_GROUP_INTERVAL, F_RETRY,
             F_MESSAGE_KEEP_DAYS, F_LOG_KEEP_DAYS, F_LOG_TEXT_SIZE,
-            F_KEEP_ALIVE_ALIPAY, F_KEEP_ALIVE_INTERVAL,
+            F_KEEP_ALIVE_ALIPAY, F_KEEP_ALIVE_INTERVAL, F_BATTERY_PERM,
             F_RUNTIME_LOG, F_CAPTURE
     };
 
@@ -214,6 +215,12 @@ public class DdConfigV2 {
     @JsonIgnore
     public boolean enabledValue() {
         return bool(F_ENABLED);
+    }
+
+    /** 贴历史消息天数(0 只处理当天, N 表示同时处理并统计前 N 天) */
+    @JsonIgnore
+    public int emotionHistoryDaysValue() {
+        return Math.max(0, integer(F_EMOTION_HISTORY_DAYS));
     }
 
     /** 上一轮执行结束后, 等待多少分钟再执行下一轮 */
@@ -422,16 +429,20 @@ public class DdConfigV2 {
             return false;
         }
         File file = target.isEmpty() ? getDefaultFile() : getUserConfigFile(target);
-        // 无改动不写盘(与支付宝侧一致): 内存配置全部被磁盘基线包含时直接跳过,
+        String memJson = JsonUtil.toFormatJsonString(this);
+        // 无改动不写盘: 按落盘合并规则求出的结果与磁盘基线一致时才跳过
+        // (不能用「基线包含内存」判断, 否则取消条目/删除键等缩减改动会被误判为无改动),
         // 不刷新 revision、不触发备份、不改文件时间; 磁盘被别的进程更新过则先重载
-        if (baselineJson != null && file.isFile()
-                && JsonUtil.isRewriteLossless(JsonUtil.toFormatJsonString(this), baselineJson)) {
-            reloadIfDiskChanged(file);
-            loadedUserId = target;
-            return true;
+        if (baselineJson != null && file.isFile()) {
+            String expected = JsonUtil.mergeKeepingSourceKeys(baselineJson, memJson);
+            if (expected != null && JsonUtil.isSameData(expected, baselineJson)) {
+                reloadIfDiskChanged(file);
+                loadedUserId = target;
+                return true;
+            }
         }
         this.revision = System.currentTimeMillis();
-        String json = JsonUtil.toFormatJsonString(this);
+        String json = memJson;
         File parent = file.getParentFile();
         if (parent != null) {
             parent.mkdirs();
@@ -620,6 +631,7 @@ public class DdConfigV2 {
     public DdConfig toRuntimeConfig() {
         DdConfig config = new DdConfig();
         config.enabled = bool(F_ENABLED);
+        config.batteryPerm = bool(F_BATTERY_PERM);
         config.alipayAuthRebindEnabled = bool(F_AUTH_REBIND);
         config.wateringEnabled = bool(F_WATERING_ENABLED);
         config.specialMaxDepth = integer(F_SPECIAL_MAX_DEPTH);
@@ -628,7 +640,7 @@ public class DdConfigV2 {
         config.dailyEmotionMessageLimit = integer(F_DAILY_MSG_LIMIT);
         config.dailyEmotionUserLimit = integer(F_DAILY_USER_LIMIT);
         config.maxMessagesScan = integer(F_MAX_SCAN);
-        config.emotionAnyDay = bool(F_EMOTION_ANY_DAY);
+        config.emotionHistoryDays = integer(F_EMOTION_HISTORY_DAYS);
         config.waterMuteGroup = bool(F_WATER_MUTE_GROUP);
         config.waterContinueOver200 = bool(F_WATER_CONTINUE_OVER200);
         config.noMessageRemindMode = valueOf(REMIND_VALUES, integer(F_REMIND_MODE), "each");
@@ -1097,6 +1109,7 @@ public class DdConfigV2 {
         f.addField(new BooleanModelField(F_CAPTURE, "抓包 | 记录手动操作调用", false));
         f.addField(new BooleanModelField(F_RUNTIME_LOG, "运行 | 记录执行过程日志", true));
         f.addField(new BooleanModelField(F_AUTH_REBIND, "授权凭证过期续绑", true));
+        f.addField(new BooleanModelField(F_BATTERY_PERM, "为钉钉申请后台运行权限", true));
 
         f.addField(new BooleanModelField(F_WATERING_ENABLED, "公益林 | 开启", false));
         f.addField(new IntegerModelField(F_SPECIAL_MAX_DEPTH, "专列 | 读取置顶链接上限", 5, 1, 20));
@@ -1108,7 +1121,7 @@ public class DdConfigV2 {
         f.addField(new IntegerModelField(F_MAX_SCAN, "每次扫描消息条数", 800, 1, 10000));
         f.addField(new IntegerModelField(F_HISTORY_PAGES, "扫描 | 服务端历史翻页上限", 8, 0, 10));
         f.addField(new IntegerModelField(F_HISTORY_TIMEOUT, "扫描 | 历史单页超时(毫秒)", 3000, 500, 30000));
-        f.addField(new BooleanModelField(F_EMOTION_ANY_DAY, "贴消息不限当天", false));
+        f.addField(new IntegerModelField(F_EMOTION_HISTORY_DAYS, "贴历史消息天数", 0, 0, 30));
         f.addField(new IntegerModelField(F_EMOTION_PER_MINUTE, "贴贴 | 每分钟上限(0不限)", 20, 0, 600));
         f.addField(new IntegerModelField(F_EMOTION_GAP_MS, "贴贴 | 发送最小间隔(毫秒)", 100, 0, 10000));
         f.addField(new IntegerModelField(F_EMOTION_CONFIRM_MS, "贴贴 | 发送确认超时(毫秒,0不确认)", 1200, 0, 8000));

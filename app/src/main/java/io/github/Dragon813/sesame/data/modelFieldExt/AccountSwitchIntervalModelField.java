@@ -3,7 +3,7 @@ package io.github.Dragon813.sesame.data.modelFieldExt;
 import io.github.Dragon813.sesame.data.AccountSwitchConfig;
 
 /**
- * 切号间隔/切号轮次间隔（分钟）。
+ * 切号间隔/切号轮次间隔/到点延迟上限（分钟）。
  * 值统一读写 config/config_common.json，不跟随当前账号的 config_v2 保存。
  */
 public class AccountSwitchIntervalModelField extends IntegerModelField {
@@ -14,11 +14,13 @@ public class AccountSwitchIntervalModelField extends IntegerModelField {
     public static final int KIND_ROUND = 1;
     /** 保活检测间隔（分钟），默认 15。 */
     public static final int KIND_KEEP_ALIVE = 2;
+    /** 切号/轮次到点但任务未结束时，最多再等待的分钟数，超时强制切号；默认 5，0=到点立即强制。 */
+    public static final int KIND_OVERTIME = 3;
 
     private final int kind;
 
     public AccountSwitchIntervalModelField(String code, String name, int kind) {
-        super(code, name, kind == KIND_KEEP_ALIVE ? 15 : 0,
+        super(code, name, kind == KIND_KEEP_ALIVE ? 15 : (kind == KIND_OVERTIME ? 5 : 0),
                 kind == KIND_KEEP_ALIVE ? 1 : 0, 24 * 60);
         this.kind = kind;
     }
@@ -30,6 +32,8 @@ public class AccountSwitchIntervalModelField extends IntegerModelField {
                 return AccountSwitchConfig.getAccountSwitchRoundIntervalMinutes();
             case KIND_KEEP_ALIVE:
                 return AccountSwitchConfig.getKeepAliveIntervalMinutes();
+            case KIND_OVERTIME:
+                return AccountSwitchConfig.getAccountSwitchOvertimeLimitMinutes();
             default:
                 return AccountSwitchConfig.getAccountSwitchIntervalMinutes();
         }
@@ -58,6 +62,9 @@ public class AccountSwitchIntervalModelField extends IntegerModelField {
                 break;
             case KIND_KEEP_ALIVE:
                 AccountSwitchConfig.setKeepAliveIntervalMinutes(Math.max(1, minutes));
+                break;
+            case KIND_OVERTIME:
+                AccountSwitchConfig.setAccountSwitchOvertimeLimitMinutes(minutes);
                 break;
             default:
                 AccountSwitchConfig.setAccountSwitchIntervalMinutes(minutes);

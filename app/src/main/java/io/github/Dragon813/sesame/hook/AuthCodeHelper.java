@@ -31,6 +31,22 @@ public class AuthCodeHelper {
      * @return code，失败返回null
      */
     public static String getAuthCode(String appId) {
+        return getAuthCode(appId, "auth_base");
+    }
+
+    public static String getAuthCode(String appId, String scope) {
+        return getAuthCode(appId, scope, false);
+    }
+
+    /**
+     * 带显式 scopeNicks 的授权码获取。
+     * 默认 getAuthCode 不传 scopeNicks（走宿主默认 scope），需要静默授权 auth_base 的场景用这个。
+     */
+    public static String getAuthCodeWithScope(String appId, String scope) {
+        return getAuthCode(appId, scope, true);
+    }
+
+    private static String getAuthCode(String appId, String scope, boolean explicitScope) {
         try {
             if (classLoader == null) {
                 Log.error("Oauth2AuthCodeHelper 未初始化，请先调用 init 方法");
@@ -59,13 +75,18 @@ public class AuthCodeHelper {
             );
             XposedHelpers.callMethod(authSkipRequestModel, "setFromSystem", "mobilegw_android");
             // Java 中 List.of 是不可变列表，对应 Kotlin 的 listOf
-            XposedHelpers.callMethod(authSkipRequestModel, "setScopeNicks", Collections.singletonList("auth_base"));
+            XposedHelpers.callMethod(authSkipRequestModel, "setScopeNicks", Collections.singletonList(scope));
             XposedHelpers.callMethod(
                     authSkipRequestModel,
                     "setState",
                     "QnJpbmcgc21hbGwgYW5kIGJlYXV0aWZ1bCBjaGFuZ2VzIHRvIHRoZSB3b3JsZA=="
             );
             XposedHelpers.callMethod(authSkipRequestModel, "setIsvAppId", "");
+            if (explicitScope) {
+                String s = (scope == null || scope.isEmpty()) ? "auth_base" : scope;
+                XposedHelpers.callMethod(authSkipRequestModel, "setScopeNicks",
+                        Collections.singletonList(s));
+            }
             XposedHelpers.callMethod(authSkipRequestModel, "setExtInfo", new HashMap<String, String>());
             
             // 构建并设置 appExtInfo 参数
@@ -83,17 +104,24 @@ public class AuthCodeHelper {
                     authSkipRequestModel
             );
             
-            // 5. 解析返回结果中的授权码
-            if (authSkipResult != null) {
-                Object authExecuteResult = XposedHelpers.callMethod(authSkipResult, "getAuthExecuteResult");
-                if (authExecuteResult != null) {
-                    Object authCodeObj = XposedHelpers.callMethod(authExecuteResult, "getAuthCode");
-                    return authCodeObj instanceof String ? (String) authCodeObj : null;
-                }
+            // 5. 解析返回结果中的授权码（各出口均打日志，便于定位 auth_user 为何拿不到）
+            if (authSkipResult == null) {
+                Log.i(TAG + " getAuthCode 返回空 scope=" + scope + " appId=" + appId + " (getAuthSkipResult=null)");
+                return null;
             }
-            
-            return null;
+            Object authExecuteResult = XposedHelpers.callMethod(authSkipResult, "getAuthExecuteResult");
+            if (authExecuteResult == null) {
+                Log.i(TAG + " getAuthCode 返回空 scope=" + scope + " (getAuthExecuteResult=null) authSkipResult=" + authSkipResult);
+                return null;
+            }
+            Object authCodeObj = XposedHelpers.callMethod(authExecuteResult, "getAuthCode");
+            if (!(authCodeObj instanceof String) || ((String) authCodeObj).isEmpty()) {
+                Log.i(TAG + " getAuthCode 返回空 scope=" + scope + " (authCode=" + authCodeObj + ") authExecuteResult=" + authExecuteResult);
+                return null;
+            }
+            return (String) authCodeObj;
         } catch (Throwable e) {
+            Log.i(TAG + " getAuthCode 异常 scope=" + scope + " appId=" + appId + ": " + e);
             return null;
         }
     }
