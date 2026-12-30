@@ -563,6 +563,15 @@ public class DdRecord {
         return stateEmotionBackfilled;
     }
 
+    /** 三项每日限额统计(已给能量/可贴消息数/可贴人数)是否全部为空 */
+    public static synchronized boolean isEmotionStatsEmpty() {
+        ensureLoaded();
+        refreshIfChanged();
+        return stateEmotionOperations.length() == 0
+                && stateEmotionMessageIds.length() == 0
+                && stateEmotionUserIds.length() == 0;
+    }
+
     /** 标记今天已完成 status 回溯补写。 */
     public static synchronized void markEmotionBackfilled() {
         ensureLoaded();

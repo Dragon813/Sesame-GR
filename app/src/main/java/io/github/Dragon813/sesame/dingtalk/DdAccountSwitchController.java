@@ -41,6 +41,12 @@ public final class DdAccountSwitchController {
         boolean isTaskRunning();
 
         void triggerRun();
+
+        /** 定期比对宿主实际登录账号与共享账号文件，账号变化时刷新模块账号 */
+        void syncAccountIfChanged();
+
+        /** 切号失败或进程内已确认切换后恢复当前账号: 刷新账号并按当前账号配置继续执行 */
+        void resume();
     }
 
     private static final String TAG = "自动切号";
@@ -58,6 +64,13 @@ public final class DdAccountSwitchController {
     /** 定时切号失败后的最大重试次数。 */
     private static final int SCHEDULED_MAX_RETRY = 3;
     private static final long TASK_FINISH_WAIT_MILLIS = 60_000L;
+    /** 账号巡检间隔：定期比对钉钉实际登录账号与共享账号文件，切号后无需重启手机即可跟随 */
+    private static final long ACCOUNT_PATROL_INTERVAL_MILLIS = 10_000L;
+    /** 切号后轮询确认实际登录账号的间隔与次数（约 20 秒，参照支付宝侧 waitForAccount） */
+    private static final long ACCOUNT_WAIT_INTERVAL_MILLIS = 500L;
+    private static final int ACCOUNT_WAIT_POLL_COUNT = 40;
+    /** 切号调用超时或等待账号切换超时后的重试间隔（5 分钟），避免连续排队压住宿主登录接口 */
+    private static final long SWITCH_TIMEOUT_RETRY_MILLIS = 5 * 60_000L;
 
     private static final Object LOCK = new Object();
 
@@ -87,6 +100,7 @@ public final class DdAccountSwitchController {
     private static volatile long nextAttemptAt;
     private static volatile boolean intervalWaitLogged;
     private static volatile long roundWaitLastLogAt;
+    private static volatile long lastAccountPatrolAt;
 
     private static ScheduledExecutorService scheduler;
     private static ExecutorService switchExecutor;
@@ -168,6 +182,11 @@ public final class DdAccountSwitchController {
             }
             DdAccountSwitchConfig.Snapshot config = DdAccountSwitchConfig.read();
             long now = System.currentTimeMillis();
+            // 账号巡检独立于切号开关：无论是否开启自动切号，都要跟随钉钉实际登录账号
+            if (now - lastAccountPatrolAt >= ACCOUNT_PATROL_INTERVAL_MILLIS) {
+                lastAccountPatrolAt = now;
+                currentHost.syncAccountIfChanged();
+            }
             if (!config.isAccountSwitchEnabled()) {
                 scheduledSwitchAt = 0L;
                 lastScheduleCheckAt = 0L;
@@ -470,14 +489,47 @@ public final class DdAccountSwitchController {
                     + label(target.getUid()) + (roundEnd ? "（本轮结束）" : ""));
             paused = true;
             launched = DdAccountSwitchBridge.switchTo(target.getUid());
-            if (launched) {
-                lastSwitchEndAt = now;
+            if (!launched && !timedOutButSwitched(target.getUid())) {
+                if (DdAccountSwitchBridge.isSwitchTimedOut()) {
+                    // 超时但实际账号不是目标账号: 宿主调用可能仍在执行, 拉长重试间隔, 恢复当前账号运行
+                    holdEnteredAt = savedHoldEnteredAt;
+                    awaitingResume = savedAwaitingResume;
+                    pendingSwitchUid = savedPendingSwitchUid;
+                    saveState();
+                    paused = false;
+                    nextAttemptAt = System.currentTimeMillis() + SWITCH_TIMEOUT_RETRY_MILLIS;
+                    DdRecord.record("自动切号", "切号调用超时，当前账号未变成目标账号，稍后重试: "
+                            + label(target.getUid()));
+                    currentHost.resume();
+                    return;
+                }
+                failedUids.add(target.getUid());
+                paused = false;
+                DdRecord.record("自动切号", "目标账号切换失败，尝试下一个账号: " + label(target.getUid()));
+                continue;
+            }
+            if (!waitForAccount(target.getUid())) {
+                // 等待账号切换超时: 恢复进入切号前的轮次状态, 当前账号继续运行, 稍后重试
+                holdEnteredAt = savedHoldEnteredAt;
+                awaitingResume = savedAwaitingResume;
+                pendingSwitchUid = savedPendingSwitchUid;
                 saveState();
+                paused = false;
+                nextAttemptAt = System.currentTimeMillis() + SWITCH_TIMEOUT_RETRY_MILLIS;
+                DdRecord.record("自动切号", "等待账号切换超时，稍后重试: " + label(target.getUid()));
+                currentHost.resume();
                 return;
             }
-            failedUids.add(target.getUid());
-            paused = false;
-            DdRecord.record("自动切号", "目标账号切换失败，尝试下一个账号: " + label(target.getUid()));
+            lastSwitchEndAt = System.currentTimeMillis();
+            saveState();
+            DdRecord.record("自动切号", "切号已确认生效: " + label(target.getUid()));
+            currentHost.syncAccountIfChanged();
+            // 宿主未重启进程时直接按新账号继续执行; 进程重启时本段不会执行, 由新进程按持久化状态衔接
+            if (!awaitingResume) {
+                paused = false;
+                currentHost.resume();
+            }
+            return;
             }
         } catch (Throwable t) {
             Log.printStackTrace(t);
@@ -488,6 +540,35 @@ public final class DdAccountSwitchController {
         } finally {
             switching = false;
         }
+    }
+
+    /**
+     * 切号后轮询确认实际登录账号已变成目标账号。
+     * 宿主切号若重启进程，本方法所在线程随进程结束，由新进程按持久化状态衔接。
+     */
+    private static boolean waitForAccount(String targetUid) {
+        if (StringUtil.isEmpty(targetUid)) {
+            return false;
+        }
+        for (int i = 0; i < ACCOUNT_WAIT_POLL_COUNT; i++) {
+            if (targetUid.equals(DdAccountSwitchBridge.currentUid())) {
+                return true;
+            }
+            try {
+                Thread.sleep(ACCOUNT_WAIT_INTERVAL_MILLIS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+        }
+        return targetUid.equals(DdAccountSwitchBridge.currentUid());
+    }
+
+    /** 切号调用超时后复核：宿主调用可能仍在执行，实际账号已变成目标账号则视为成功。 */
+    private static boolean timedOutButSwitched(String targetUid) {
+        return DdAccountSwitchBridge.isSwitchTimedOut()
+                && targetUid != null
+                && targetUid.equals(DdAccountSwitchBridge.currentUid());
     }
 
     /** 轮次截止时间：本轮起点 + 当前配置的轮次间隔；改设置后即时生效，重启后按起点继续计时。 */
@@ -522,10 +603,25 @@ public final class DdAccountSwitchController {
             saveState();
             DdRecord.record("自动切号", "轮次等待结束，切换到下一轮账号: " + label(targetUid));
             launched = DdAccountSwitchBridge.switchTo(targetUid);
-            if (!launched) {
+            if (!launched && !timedOutButSwitched(targetUid)) {
                 paused = false;
-                nextAttemptAt = System.currentTimeMillis() + FAILED_RETRY_MILLIS;
+                nextAttemptAt = System.currentTimeMillis()
+                        + (DdAccountSwitchBridge.isSwitchTimedOut()
+                        ? SWITCH_TIMEOUT_RETRY_MILLIS : FAILED_RETRY_MILLIS);
+                currentHost.resume();
+                return;
             }
+            if (!waitForAccount(targetUid)) {
+                paused = false;
+                nextAttemptAt = System.currentTimeMillis() + SWITCH_TIMEOUT_RETRY_MILLIS;
+                DdRecord.record("自动切号", "等待账号切换超时，稍后重试: " + label(targetUid));
+                currentHost.resume();
+                return;
+            }
+            DdRecord.record("自动切号", "切号已确认生效: " + label(targetUid));
+            // 宿主未重启进程时直接按新账号继续执行; 进程重启时本段不会执行, 由新进程按持久化状态衔接
+            paused = false;
+            currentHost.resume();
         } catch (Throwable t) {
             Log.printStackTrace(t);
             if (!launched) {
@@ -666,11 +762,23 @@ public final class DdAccountSwitchController {
                 currentHost.triggerRun();
             } else {
                 paused = true;
-                if (!DdAccountSwitchBridge.switchTo(targetUid)) {
+                boolean switched = DdAccountSwitchBridge.switchTo(targetUid);
+                if (!switched && !timedOutButSwitched(targetUid)) {
                     paused = false;
+                    if (DdAccountSwitchBridge.isSwitchTimedOut()) {
+                        nextAttemptAt = System.currentTimeMillis() + SWITCH_TIMEOUT_RETRY_MILLIS;
+                    }
+                    return;
+                }
+                if (!waitForAccount(targetUid)) {
+                    paused = false;
+                    nextAttemptAt = System.currentTimeMillis() + SWITCH_TIMEOUT_RETRY_MILLIS;
+                    DdRecord.record("自动切号", "定时切号等待账号切换超时，稍后重试");
                     return;
                 }
                 DdRecord.record("自动切号", "定时切号：已切换 -> " + label(targetUid));
+                paused = false;
+                currentHost.resume();
             }
             completed = true;
             scheduledRetryCount = 0;

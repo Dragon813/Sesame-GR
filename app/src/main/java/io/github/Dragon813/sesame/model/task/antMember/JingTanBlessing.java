@@ -1508,7 +1508,8 @@ public class JingTanBlessing {
      *       送祝福/邀请开通 = friendType="NORMAL_FRIEND" &amp;&amp; bBlessUser=false &amp;&amp; bBlessV2User=false，
      *       不发起任何互动。</li>
      *   <li>每个“去拜访”好友先查 queryGuestInteractScene 拿 interactScene：
-     *       friendCleanRoom → queryGuestCottageRoom + 清扫（blessGuestCottageClean，5 次）+ blessGuestInteractInform(recordId)；
+     *       friendCleanRoom → queryGuestCottageRoom + 清扫（blessGuestCottageClean，5 次）；
+     *       不回传 blessGuestInteractInform（该接口无免打扰开关，会向好友发“福气悄悄给你”提醒，善念奖励在清扫时已到账）；
      *       池塘场景（friendPondFree/friendPondFeed 等）→ queryGuestCottageOutside + 点水面
      *       blessGuestPlayArtifact(playTimes=interactionRule.finishPlayTime, type=GUEST_FINISH_PLAY,
      *       bSendMessage=false, alipayAvatar 取好友头像)，并保留好友家喂鱼。</li>
@@ -1621,10 +1622,9 @@ public class JingTanBlessing {
             String feedFoodType = pickGuestFeedFoodType(rule);
 
             // 清扫：CleanRoom 场景（无 interactScene 时按 canClean 兜底）；H5 点 5 次本地累计后只提交 1 次，
-            // 单次成功返回的 recordId 用于 blessGuestInteractInform。
+            // 善念奖励随清扫成功直接到账；不调用 blessGuestInteractInform（无免打扰开关，会触发好友提醒）。
             int cleanIncr = 0;
             int cleanTimes = 0;
-            String cleanRecordId = "";
             boolean shouldClean = cleanScene || (interactScene.isEmpty() && canClean);
             if (shouldClean && canClean) {
                 for (int attempt = 0; attempt < VISIT_CLEAN_TIMES; attempt++) {
@@ -1639,20 +1639,9 @@ public class JingTanBlessing {
                     int incr = jo.optInt("goodwillIncr", 0);
                     cleanTimes++;
                     cleanIncr += incr;
-                    String rid = jo.optString("recordId", "");
-                    if (!rid.isEmpty()) {
-                        cleanRecordId = rid;
-                    }
                     cleaned++;
                     Log.i("鲸探祈福🧹好友[" + disp + "]清扫成功，善念+" + incr);
                     TimeUtil.sleep(800);
-                }
-                if (!cleanRecordId.isEmpty()) {
-                    String inf = JingTanBlessingRpcCall.blessGuestInteractInform(cleanRecordId);
-                    if (!isBizSuccess(inf)) {
-                        Log.i("鲸探祈福👣好友[" + disp + "]互动提醒回传失败: " + clipValue(inf));
-                    }
-                    TimeUtil.sleep(300);
                 }
             }
 
@@ -1742,7 +1731,7 @@ public class JingTanBlessing {
                 Log.record("鲸探祈福👣拜访好友[" + disp + "]" + acts
                         + "（今日善念次数已用完，已标记已祈福）");
             } else {
-                Log.record("鲸探祈福👣好友[" + disp + "]未完成(canClean=" + canClean
+                Log.i("鲸探祈福👣好友[" + disp + "]未完成(canClean=" + canClean
                         + ",canPlay=" + canPlay + ",playLeftNum=" + playLeft
                         + ",canFeedFish=" + canFeedFish + ",feedFishLeftNum=" + feedLeft
                         + ",foodType=" + feedFoodType + ",nftId=" + friendPondNftId + ")");

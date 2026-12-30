@@ -45,6 +45,9 @@ public class DdHostAdapter {
     /** 上次记录过的 self uid, 避免每次取 uid 都写 runtime */
     private static volatile long lastLoggedUid;
 
+    /** 会话信息最近一次写过的值: 巡检每 10 秒读取一次, 值没变化就不重复写运行日志 */
+    private final Map<String, String> lastLoggedSessionValues = new HashMap<>();
+
     private final DdVersionProfile profile;
 
     private Method topicInteractionMethod;
@@ -351,7 +354,10 @@ public class DdHostAdapter {
             if (value != null) {
                 String text = String.valueOf(value).trim();
                 if (!text.isEmpty()) {
-                    DdRuntime.log("账号", "SessionManager." + methodName + "=" + text);
+                    if (!text.equals(lastLoggedSessionValues.get(methodName))) {
+                        lastLoggedSessionValues.put(methodName, text);
+                        DdRuntime.log("账号", "SessionManager." + methodName + "=" + text);
+                    }
                     return text;
                 }
             }
@@ -360,7 +366,11 @@ public class DdHostAdapter {
             }
             names.append(methodName);
         }
-        DdRuntime.log("账号", "SessionManager 空值 " + names);
+        String emptyKey = "empty:" + names;
+        if (!lastLoggedSessionValues.containsKey(emptyKey)) {
+            lastLoggedSessionValues.put(emptyKey, "");
+            DdRuntime.log("账号", "SessionManager 空值 " + names);
+        }
         return "";
     }
 

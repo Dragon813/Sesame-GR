@@ -79,6 +79,9 @@ public class DdTaskRunner {
     /** 本次运行的当前账号 uid, 用于发送后校验 */
     private long selfUidForRun;
 
+    /** givenTotals 快照对应的日期(yyyy-MM-dd), 跨零点后需要重新加载今日已给能量 */
+    private String givenTotalsDate = "";
+
     private volatile boolean running;
 
     /** 本次运行已检查过昵称缓存的群, 避免同一轮重复刷新 */
@@ -296,6 +299,7 @@ public class DdTaskRunner {
         DdEmotionJournal.backfillStatusIfNeeded(selfUid);
         // 当天各群已给能量按接收人汇总(跨群共享 200g 上限), 贴贴过程中持续累加
         Map<Long, Integer> givenTotals = DdEmotionJournal.loadGivenTotals(selfUid);
+        givenTotalsDate = todayDateKey();
         // 阶段1: 配置群先浇水再贴贴; 扫描到的消息先留着, 等贴贴全部结束后统一查漏
         List<DdConfig.Group> configuredGroups = buildConfiguredGroups(config, liveGroups);
         DdRuntime.log("群列表", "本轮配置群=" + configuredGroups.size()
@@ -958,6 +962,7 @@ public class DdTaskRunner {
                 continue;
             }
             // 当天所有群已给该接收人的有效能量(跨群统计, 以 emotion_messages 为准)
+            refreshGivenTotalsIfDateChanged(selfUid, givenTotals);
             int given = givenTotals.containsKey(uid) ? givenTotals.get(uid) : 0;
             // 每日给同一人贴能量上限(基础页perUserDailyLimit可配0-1000, 0=不限制; 含手动贴补录),
             // 避免触发客户端「今天送给TA的能量已达200g」提示和无效发送
@@ -1299,6 +1304,7 @@ public class DdTaskRunner {
             }
             long uid = adapter.senderId(message);
             String name = adapter.senderName(message);
+            refreshGivenTotalsIfDateChanged(selfUid, givenTotals);
             int given = givenTotals.containsKey(uid) ? givenTotals.get(uid) : 0;
             int remaining = cap == Integer.MAX_VALUE ? perMessage : Math.min(perMessage, cap - given);
             DdEmotionTiers.Tier tier = DdEmotionTiers.best(remaining);
@@ -1598,6 +1604,34 @@ public class DdTaskRunner {
     private static boolean isToday(long time) {
         SimpleDateFormat format = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
         return format.format(new Date(time)).equals(format.format(new Date()));
+    }
+
+    /** 当前日期键(yyyy-MM-dd), 用于检测本轮是否跨过零点 */
+    private static String todayDateKey() {
+        return new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date());
+    }
+
+    /**
+     * 跨零点后重新加载今日已给能量快照:
+     * 本轮若在零点前启动, givenTotals 仍是昨日数据, 继续使用会把昨日已给算进今日限额
+     * (剩余不足时只能贴到 1g 档)。
+     */
+    private void refreshGivenTotalsIfDateChanged(long selfUid, Map<Long, Integer> givenTotals) {
+        String today = todayDateKey();
+        if (today.equals(givenTotalsDate)) {
+            return;
+        }
+        givenTotalsDate = today;
+        if (givenTotals == null || selfUid <= 0L) {
+            return;
+        }
+        givenTotals.clear();
+        Map<Long, Integer> latest = DdEmotionJournal.loadGivenTotals(selfUid);
+        if (latest != null) {
+            givenTotals.putAll(latest);
+        }
+        DdRuntime.log("贴贴", "跨零点重新加载今日已给能量快照 人数=" + givenTotals.size()
+                + " 日期=" + today);
     }
 
     /**

@@ -24,6 +24,11 @@ import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import de.robv.android.xposed.XC_MethodHook;
@@ -322,24 +327,57 @@ public final class DdAccountSwitchBridge {
      * 发起切号：优先后台直接实例化 com.alibaba.android.user.login.change.a 调用 switchAccount（无需前台）；
      * 若后台构造/读取失败，再降级拉起 SwitchAccountActivity。
      */
+    /** 宿主切号调用的最大等待时间: 超时不判失败, 由调用方复核实际账号（参照支付宝侧） */
+    private static final long SWITCH_CALL_TIMEOUT_MILLIS = 25_000L;
+
     /** 上一次切号调用是否仍在执行，未结束时不再发起新的切号，避免重复触发宿主切换。 */
     private static final AtomicBoolean switchCallInFlight = new AtomicBoolean();
+
+    private static final ExecutorService SWITCH_CALL_EXECUTOR = Executors.newSingleThreadExecutor(r -> {
+        Thread thread = new Thread(r, "DdAccountSwitchCall");
+        thread.setDaemon(true);
+        return thread;
+    });
+
+    /** 上一次切号是否因调用超时放弃等待; 宿主调用本身可能仍在执行。 */
+    private static volatile boolean switchTimedOut;
 
     public static boolean isSwitchCallInFlight() {
         return switchCallInFlight.get();
     }
 
+    public static boolean isSwitchTimedOut() {
+        return switchTimedOut;
+    }
+
     public static boolean switchTo(String targetUid) {
-        if (!switchCallInFlight.compareAndSet(false, true)) {
+        if (switchCallInFlight.get()) {
             Log.i(TAG, "上一次切号调用尚未结束，本次跳过");
             return false;
         }
+        switchTimedOut = false;
         long begin = System.currentTimeMillis();
+        Future<Boolean> future = SWITCH_CALL_EXECUTOR.submit(() -> {
+            switchCallInFlight.set(true);
+            try {
+                return switchToInternal(targetUid);
+            } finally {
+                switchCallInFlight.set(false);
+                Log.i(TAG, "切号调用结束，耗时 " + (System.currentTimeMillis() - begin) + "ms");
+            }
+        });
         try {
-            return switchToInternal(targetUid);
-        } finally {
-            switchCallInFlight.set(false);
-            Log.i(TAG, "切号调用结束，耗时 " + (System.currentTimeMillis() - begin) + "ms");
+            return future.get(SWITCH_CALL_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS);
+        } catch (TimeoutException e) {
+            // 只放弃等待, 不假定宿主已失败: 调用方用 currentUid() 复核实际登录账号
+            switchTimedOut = true;
+            future.cancel(true);
+            Log.i(TAG, "切号调用超时(" + SWITCH_CALL_TIMEOUT_MILLIS + "ms), 转为复核当前账号");
+            return false;
+        } catch (Throwable t) {
+            Log.printStackTrace(t);
+            DdRuntime.log(TAG, "切号调用异常: " + t);
+            return false;
         }
     }
 

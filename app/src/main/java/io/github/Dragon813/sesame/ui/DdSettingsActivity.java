@@ -407,13 +407,8 @@ public class DdSettingsActivity extends BaseActivity {
         // 首次使用补入内置默认角色组(用户清除后不再自动加回)
         seedDefaultRoleGroups();
         setContentView(R.layout.activity_dd_settings);
-        // 优先显示钉钉当前登录账号, 取不到才回退到支付宝侧账号名
-        String dingTalkAccount = DdAccount.getDisplay();
-        String subtitleAccount = dingTalkAccount.isEmpty() ? userName : dingTalkAccount;
-        if (subtitleAccount != null) {
-            setBaseSubtitle(getString(R.string.dd_sticker_water) + ": " + subtitleAccount);
-        }
         setBaseSubtitleTextColor(ContextCompat.getColor(this, R.color.textColorPrimary));
+        refreshSubtitleAccount();
 
         tabHost = findViewById(R.id.tab_dd_settings);
         svContent = findViewById(R.id.sv_dd_content);
@@ -6723,9 +6718,19 @@ public class DdSettingsActivity extends BaseActivity {
         super.onBackPressed();
     }
 
+    /** 顶部显示钉钉当前登录账号, 取不到才回退到支付宝侧账号名; 切号后返回本页即时刷新。 */
+    private void refreshSubtitleAccount() {
+        String dingTalkAccount = DdAccount.getDisplay();
+        String subtitleAccount = dingTalkAccount.isEmpty() ? userName : dingTalkAccount;
+        if (subtitleAccount != null) {
+            setBaseSubtitle(getString(R.string.dd_sticker_water) + ": " + subtitleAccount);
+        }
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
+        refreshSubtitleAccount();
         startLogRefresh();
     }
 

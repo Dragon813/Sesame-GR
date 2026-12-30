@@ -27,6 +27,7 @@ import de.robv.android.xposed.XposedHelpers;
 import de.robv.android.xposed.callbacks.XC_LoadPackage;
 import io.github.Dragon813.sesame.util.Log;
 import io.github.Dragon813.sesame.util.PermissionUtil;
+import io.github.Dragon813.sesame.util.StringUtil;
 
 /**
  * 钉钉进程入口: 版本识别、配置加载、广播指令与定时调度。
@@ -214,7 +215,12 @@ public class DdHostEntry {
     /** 用户打开钉钉主界面后申请，开机广播和保活后台拉起不申请。 */
     private static void onMainActivityForeground(Activity activity) {
         if (appContext == null || profile == null || !profile.supported
-                || activity == null || batteryPermissionRequested || !isMainActivity(activity)) {
+                || activity == null || !isMainActivity(activity)) {
+            return;
+        }
+        // 回到钉钉主界面立即比对一次登录账号，切号后不用等 10 秒巡检间隔
+        syncAccountIfChanged();
+        if (batteryPermissionRequested) {
             return;
         }
         try {
@@ -346,6 +352,20 @@ public class DdHostEntry {
                     runWithAccountCheck();
                 });
             }
+
+            @Override
+            public void syncAccountIfChanged() {
+                DdHostEntry.syncAccountIfChanged();
+            }
+
+            @Override
+            public void resume() {
+                // 切号失败或进程内已确认切换后恢复当前账号: 刷新账号并按当前账号配置重新执行
+                runQueryAsync(() -> {
+                    refreshAccount();
+                    runWithAccountCheck();
+                });
+            }
         });
         registerReceiver();
         startKeepAlive();
@@ -409,6 +429,8 @@ public class DdHostEntry {
                         || (!oldUserId.isEmpty() && !userId.isEmpty() && !oldUserId.equals(userId))) {
                     DdRuntime.log("账号", "检测到钉钉已切换账号: " + oldUid + "/" + oldUserId
                             + " -> " + uid + "/" + userId);
+                    DdRecord.record("账号", " 检测到钉钉已切号 " + oldUid + "/" + oldUserId
+                            + " → " + uid + "/" + userId + "，已刷新模块账号");
                 }
                 // 同一账号下本次没取到的字段沿用旧值, 避免会话未就绪时把已有昵称覆盖成空
                 boolean sameAccount = oldUid == 0L || uid == 0L || oldUid == uid;
@@ -444,6 +466,47 @@ public class DdHostEntry {
         } catch (Throwable t) {
             Log.printStackTrace(t);
             DdRuntime.logThrowable("账号", t);
+        }
+    }
+
+    /** 账号巡检是否已写过启动日志 */
+    private static volatile boolean accountPatrolLogged;
+
+    /**
+     * 定期比对钉钉实际登录账号与共享账号文件 account.json。
+     *
+     * <p>钉钉在进程内直接切号时不会重新走进程启动流程，account.json 会停留在旧账号，
+     * 模块界面和配置就一直“切不回”。这里检测到 uid/userId 变化后立即刷新共享账号文件，
+     * 无需重启钉钉进程或手机。</p>
+     */
+    static void syncAccountIfChanged() {
+        if (appContext == null || adapter == null || profile == null || !profile.supported) {
+            return;
+        }
+        try {
+            long uid = adapter.getSelfUid();
+            String userId = adapter.getSessionUserId(appContext);
+            if (uid <= 0L && StringUtil.isEmpty(userId)) {
+                return;
+            }
+            JSONObject old = DdAccount.load();
+            long oldUid = old.optLong("uid", 0L);
+            String oldUserId = old.optString("userId", "");
+            if (!accountPatrolLogged) {
+                accountPatrolLogged = true;
+                DdRecord.record("账号", " 巡检已启动 当前=" + uid + "/" + userId
+                        + " 已存=" + oldUid + "/" + oldUserId);
+            }
+            boolean uidChanged = oldUid > 0L && uid > 0L && oldUid != uid;
+            boolean userIdChanged = !oldUserId.isEmpty() && !userId.isEmpty()
+                    && !oldUserId.equals(userId);
+            if (!uidChanged && !userIdChanged) {
+                return;
+            }
+            refreshAccount();
+            DdAccountSwitchBridge.syncKnownAccountsSilently();
+        } catch (Throwable t) {
+            DdRuntime.log("账号", "账号巡检失败: " + t);
         }
     }
 

@@ -142,8 +142,8 @@ public final class DdEmotionJournal {
     }
 
     /**
-     * 任务扫描消息时调用: 有贴贴的消息合并到 emotion_messages,
-     * 普通消息追加到 normal_messages; 已记录的普通消息即使撤回也保留。
+     * 任务扫描消息时调用: 有贴贴的消息(含历史消息)按贴贴事件追加合并到 emotion_messages,
+     * 供切号后其它账号复用; 普通消息追加到 normal_messages, 已记录的不因撤回删除。
      */
     public static synchronized void noteMessages(String cid, List<?> messages, DdHostAdapter adapter) {
         if (cid == null || cid.isEmpty() || messages == null || messages.isEmpty() || adapter == null) {
@@ -159,7 +159,7 @@ public final class DdEmotionJournal {
                 // 服务端限制提示: 命中后本轮停止继续贴贴
                 checkEmotionBlocked(cid, text, createdAt);
                 boolean todayMessage = createdAt <= 0L || isToday(createdAt);
-                // 历史消息只在“贴历史消息天数”范围内处理, 用于补写本账号手动贴的记录
+                // 历史消息只在“贴历史消息天数”范围内处理, 追加贴贴事件供切号后其它账号复用
                 if (!todayMessage && !isWithinHistoryWindow(createdAt)) {
                     continue;
                 }
@@ -179,10 +179,18 @@ public final class DdEmotionJournal {
                 JSONObject record = buildRecord(messageId, createdAt,
                         adapter.senderId(message), adapter.senderName(message), interaction, text);
                 if (!todayMessage) {
-                    // 非当天消息只补写本账号手动贴的贴贴记录, 避免把旧消息的其他贴手当成当天数据
-                    record = keepSelfGiftsOnly(record, selfUid);
-                    if (record == null) {
-                        continue;
+                    // 历史消息按历史事件追加全部贴手记录(切号后其它账号可能复用);
+                    // 非本账号的历史贴贴用消息创建时间, 避免被误统计成当天的贴贴动作
+                    long historyTime = createdAt > 0L ? createdAt : System.currentTimeMillis();
+                    JSONArray historyGivers = record.optJSONArray("givers");
+                    if (historyGivers != null) {
+                        for (int i = 0; i < historyGivers.length(); i++) {
+                            JSONObject event = historyGivers.optJSONObject(i);
+                            if (event != null && (selfUid <= 0L
+                                    || event.optLong("uid", 0L) != selfUid)) {
+                                event.put("updatedAt", historyTime);
+                            }
+                        }
                     }
                 }
                 JSONArray givers = record.optJSONArray("givers");
@@ -204,8 +212,15 @@ public final class DdEmotionJournal {
                     long giver = event.optLong("uid", 0L);
                     // 当天消息和历史消息上扫描到的贴贴, 只要贴贴时间是今天都补写 status
                     noteGiftToStatus(cid, messageId, createdAt, receiverUid, event, selfUid);
+                    boolean selfGift = selfUid > 0L && giver == selfUid;
+                    long eventTime = giverTime(event);
+                    boolean todayEvent = eventTime > 0L ? isToday(eventTime) : todayMessage;
+                    // 历史消息上其他成员的旧贴贴只追加明细(供切号后其它账号复用), 不重复输出观察日志
+                    if (!todayMessage && !selfGift && !todayEvent) {
+                        continue;
+                    }
                     // 扫描补录的自己贴贴无法确认发送时的预算, 只标注来源
-                    String progress = selfUid > 0L && giver == selfUid ? "扫描发现" : null;
+                    String progress = selfGift ? "扫描发现" : null;
                     logGift(cid, messageId, receiverUid,
                             adapter.senderName(message), event, selfUid, progress, text);
                 }
@@ -1358,52 +1373,6 @@ public final class DdEmotionJournal {
         calendar.set(Calendar.MILLISECOND, 0);
         calendar.add(Calendar.DAY_OF_YEAR, -days);
         return createdAt >= calendar.getTimeInMillis();
-    }
-
-    /** 非当天消息只保留本账号的贴贴事件, 用于补写 emotion_messages 与当天 status。 */
-    private static JSONObject keepSelfGiftsOnly(JSONObject record, long selfUid) {
-        if (record == null || selfUid <= 0L) {
-            return null;
-        }
-        try {
-            JSONArray givers = record.optJSONArray("givers");
-            JSONArray selfGivers = new JSONArray();
-            if (givers != null) {
-                for (int i = 0; i < givers.length(); i++) {
-                    JSONObject event = givers.optJSONObject(i);
-                    if (event != null && event.optLong("uid", 0L) == selfUid) {
-                        selfGivers.put(event);
-                    }
-                }
-            }
-            if (selfGivers.length() == 0) {
-                return null;
-            }
-            JSONArray emotions = record.optJSONArray("emotions");
-            JSONArray selfEmotions = new JSONArray();
-            if (emotions != null) {
-                for (int i = 0; i < emotions.length(); i++) {
-                    JSONObject emotion = emotions.optJSONObject(i);
-                    if (emotion == null) {
-                        continue;
-                    }
-                    JSONArray uids = emotion.optJSONArray("uids");
-                    if (uids == null || !containsUid(uids, selfUid)) {
-                        continue;
-                    }
-                    JSONObject copy = new JSONObject(emotion.toString());
-                    JSONArray one = new JSONArray();
-                    one.put(selfUid);
-                    copy.put("uids", one);
-                    selfEmotions.put(copy);
-                }
-            }
-            record.put("givers", selfGivers);
-            record.put("emotions", selfEmotions);
-            return record;
-        } catch (Throwable ignored) {
-            return null;
-        }
     }
 
     /** 把新增的首次有效贴贴同步写入 status: 接收人好友记录 + 自己的贴贴操作底账。 */
@@ -2565,6 +2534,29 @@ public final class DdEmotionJournal {
         return dates;
     }
 
+    /**
+     * status 限额统计回溯用日期列表: 今天和昨天固定覆盖(“贴历史消息天数”为 0 时也是);
+     * 配置大于 0 时再按该配置向前回溯 N 天(取 max(配置, 1))。
+     * 昨天消息上的贴贴操作记在消息所在日期的文件里, 只看今天的文件会漏算
+     * 已给能量/可贴消息数/可贴人数。
+     */
+    private static List<String> backfillDates() {
+        List<String> dates = new ArrayList<>();
+        Calendar calendar = Calendar.getInstance();
+        SimpleDateFormat format = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
+        int lookback = backfillLookbackDays();
+        for (int i = 0; i <= lookback; i++) {
+            dates.add(format.format(calendar.getTime()));
+            calendar.add(Calendar.DAY_OF_YEAR, -1);
+        }
+        return dates;
+    }
+
+    /** status 回溯向前天数: 至少 1 天(昨天), 配置“贴历史消息天数”大于 0 时取配置值。 */
+    private static int backfillLookbackDays() {
+        return Math.max(statLookbackDays(), 1);
+    }
+
     /** 统计用某群 emotion_messages 文件列表: 今天及往前最多配置天数中存在且非空的文件。 */
     private static List<File> statEmotionFiles(String cid) {
         List<File> files = new ArrayList<>();
@@ -2660,7 +2652,7 @@ public final class DdEmotionJournal {
      * 先按“贴历史消息天数”回溯 emotion_messages 补写。</p>
      */
     public static Map<Long, Set<Long>> giversByReceiverToday() {
-        if (!DdRecord.isEmotionBackfilled()) {
+        if (!DdRecord.isEmotionBackfilled() || DdRecord.isEmotionStatsEmpty()) {
             long selfUid = 0L;
             try {
                 selfUid = DdAccount.load().optLong("uid", 0L);
@@ -2672,19 +2664,28 @@ public final class DdEmotionJournal {
     }
 
     /**
-     * status.json 当天首次使用时, 按“应贴/贴情”同源统计口径回溯 emotion_messages,
-     * 把今天有效的贴贴操作和接收人好友关系补写进 status, 避免每次贴前都扫描历史消息;
-     * 回溯范围由基础配置“贴历史消息天数”控制。
+     * status 三项限额统计(已给能量/可贴消息数/可贴人数)全为空时, 视为 status 被删除或
+     * 跨天重置, 按“应贴/贴情”同源统计口径回溯 emotion_messages, 把今天有效的贴贴操作、
+     * 可贴消息数、可贴人数和接收人好友关系补写进 status;
+     * 只要三项中任一有数据就不再回溯(包括模块贴的和手动补记的)。
+     * 回溯范围取基础配置“贴历史消息天数”, 至少覆盖今天和昨天(昨天的消息今天被贴时
+     * 操作记在昨天日期的文件里)。
      */
     public static synchronized void backfillStatusIfNeeded(long selfUid) {
-        if (DdRecord.isEmotionBackfilled()) {
+        // 三项限额统计只要有数据, 说明 status 未被重置, 无需回溯
+        if (!DdRecord.isEmotionStatsEmpty()) {
+            DdRecord.markEmotionBackfilled();
             return;
+        }
+        // 三项全为空: 扫描历史消息补齐(已回溯过仍为空说明统计被清/字段缺失)
+        if (DdRecord.isEmotionBackfilled()) {
+            DdRuntime.log("贴贴记录", "status贴贴限额统计为空, 重新从历史消息回溯补齐");
         }
         JSONArray operations = new JSONArray();
         Map<Long, Set<Long>> receiverGivers = new LinkedHashMap<>();
         Set<String> seen = new LinkedHashSet<>();
         Set<String> dateSuffixes = new LinkedHashSet<>();
-        for (String date : statDates()) {
+        for (String date : backfillDates()) {
             dateSuffixes.add("_" + date + ".txt");
         }
         File[] files = emotionDir().listFiles();
@@ -2800,7 +2801,7 @@ public final class DdEmotionJournal {
         }
         if (operations.length() > 0 || pairCount > 0) {
             DdRuntime.log("贴贴记录", "status首次回溯补写 我的贴贴=" + operations.length()
-                    + " 好友关系=" + pairCount + " 回溯天数=" + statLookbackDays());
+                    + " 好友关系=" + pairCount + " 回溯天数=" + backfillLookbackDays());
         }
     }
 
