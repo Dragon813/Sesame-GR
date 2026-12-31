@@ -21,7 +21,7 @@ import io.github.Dragon813.sesame.util.StringUtil;
  * accountSwitchEnabled                    是否开启自动切换登录账号
  * accountSwitchIntervalMinutes            切号间隔(分钟，0=任务完成立即切)
  * accountSwitchRoundIntervalMinutes       切号轮次间隔(分钟)
- * accountSwitchOvertimeLimitMinutes       到点延迟上限(分钟，默认5，0=到点立即强制切号；同时作用于单账号切号与轮次切换)
+ * accountSwitchOvertimeLimitMinutes       到点延迟上限(分钟，默认5，0=到点立即强制切号；同时作用于单账号切号与轮次切换；对应间隔为0时不生效，必须等任务执行完)
  * accountSwitchAccounts                   账号列表，顺序即切号顺序；未勾选(switchEnabled=false)的账号不参与切换
  * accountSwitchFinalAccountUid            切号最终保持账号（一轮结束后切换到该账号等待轮次间隔）
  * accountSwitchScheduleTimes              切换账号定时执行时间点，如 ["0800","2000"]
@@ -246,7 +246,7 @@ public final class AccountSwitchConfig {
         boolean ok = write(snapshot);
         // 两侧保活开关统一：支付宝侧开关变化时同步写入钉钉侧配置
         try {
-            io.github.Dragon813.sesame.dingtalk.DdAccountSwitchConfig.syncKeepAliveAlipayEnabled(enabled);
+            io.github.Dragon813.sesame.dingtalk.account.DdAccountSwitchConfig.syncKeepAliveAlipayEnabled(enabled);
         } catch (Throwable ignored) {
         }
         return ok;

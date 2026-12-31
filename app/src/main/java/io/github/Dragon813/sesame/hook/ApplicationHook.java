@@ -70,7 +70,7 @@ import io.github.Dragon813.sesame.data.TokenConfig;
 import io.github.Dragon813.sesame.data.ViewAppInfo;
 import io.github.Dragon813.sesame.data.task.BaseTask;
 import io.github.Dragon813.sesame.data.task.ModelTask;
-import io.github.Dragon813.sesame.dingtalk.DdHostEntry;
+import io.github.Dragon813.sesame.dingtalk.entry.DdHostEntry;
 import io.github.Dragon813.sesame.entity.AlipayVersion;
 import io.github.Dragon813.sesame.entity.FriendWatch;
 import io.github.Dragon813.sesame.entity.RpcEntity;

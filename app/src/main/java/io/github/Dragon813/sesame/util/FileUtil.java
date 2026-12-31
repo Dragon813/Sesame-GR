@@ -4,7 +4,7 @@ import static io.github.Dragon813.sesame.util.idMap.UserIdMap.getShowName;
 import android.os.Build;
 import android.os.Environment;
 import io.github.Dragon813.sesame.BuildConfig;
-import io.github.Dragon813.sesame.dingtalk.DdHostEntry;
+import io.github.Dragon813.sesame.dingtalk.entry.DdHostEntry;
 import io.github.Dragon813.sesame.hook.Toast;
 import io.github.Dragon813.sesame.model.normal.base.BaseModel;
 import java.io.*;

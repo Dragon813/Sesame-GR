@@ -39,7 +39,8 @@ import io.github.Dragon813.sesame.util.TimeUtil;
  * 登录失败：目标账号返回 1014（需要重新输入账号密码）时，跳过该账号并立即尝试它后面的账号，
  *          当前账号保持暂停、不启动任务；只有全部账号都需要手动登录时才恢复当前账号。
  * 到点延迟上限：切号间隔或轮次间隔到点但任务仍未结束时，最多再等配置的分钟数（默认5，0=立即），
- *          超时后参照定时切号先终止任务、有界等待收尾，再强制切号/进入下一轮，避免单个任务卡死导致永不切号。
+ *          超时后参照定时切号先终止任务、有界等待收尾，再强制切号/进入下一轮，避免单个任务卡死导致永不切号；
+ *          切号间隔或轮次间隔为0时该上限不生效，必须等任务执行完再切号/进入下一轮。
  * 任务校验：所有切号路径在真正调用支付宝切号前，都会等待同步/异步任务真正结束（最多等
  *          {@link #TASK_FINISH_WAIT_MILLIS} 毫秒）；未超过延迟上限且任务仍在执行（如还在偷能量）时取消本次切号、稍后重试。
  */
@@ -322,8 +323,9 @@ public final class AccountSwitchController {
                     String pendingUid = pendingSwitchUid;
                     boolean force = false;
                     if (!ModelTask.isAllTaskFinished()) {
-                        // 保持账号还在按自己的执行间隔跑任务，先等本轮跑完；超过到点延迟上限则强制进入下一轮
-                        if (now - waitEndAt < config.getAccountSwitchOvertimeLimitMinutes() * 60_000L) {
+                        // 保持账号还在按自己的执行间隔跑任务，先等本轮跑完；轮次间隔为0时不套用到点延迟上限，必须等任务执行完
+                        if (config.getAccountSwitchRoundIntervalMinutes() <= 0
+                                || now - waitEndAt < config.getAccountSwitchOvertimeLimitMinutes() * 60_000L) {
                             return;
                         }
                         force = true;
@@ -407,8 +409,10 @@ public final class AccountSwitchController {
             if (!ModelTask.isAllTaskFinished()) {
                 idleSince = 0;
                 intervalWaitLogged = false;
-                // 切号间隔已到点但任务迟迟不结束：超过延迟上限后参照定时切号收尾，强制切号
-                if (now - runStartTime >= intervalMillis
+                // 切号间隔为0时必须等任务执行完再切号，不套用到点延迟上限；
+                // 切号间隔不为0时到点仍未结束且超过延迟上限才参照定时切号收尾，强制切号
+                if (intervalMillis > 0
+                        && now - runStartTime >= intervalMillis
                         && now - runStartTime - intervalMillis
                         >= config.getAccountSwitchOvertimeLimitMinutes() * 60_000L
                         && nextAttemptAt <= now

@@ -8,7 +8,7 @@ import java.io.File;
 import java.util.Calendar;
 
 import io.github.Dragon813.sesame.R;
-import io.github.Dragon813.sesame.dingtalk.DdStatistics;
+import io.github.Dragon813.sesame.dingtalk.water.DdStatistics;
 import lombok.Data;
 
 @Data

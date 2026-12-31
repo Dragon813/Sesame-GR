@@ -100,7 +100,7 @@
             tools:targetApi="n" />
 
         <receiver
-            android:name="io.github.Dragon813.sesame.dingtalk.DdAutoRecoveryReceiver"
+            android:name="io.github.Dragon813.sesame.dingtalk.entry.DdAutoRecoveryReceiver"
             android:enabled="true"
             android:exported="true">
             <intent-filter>

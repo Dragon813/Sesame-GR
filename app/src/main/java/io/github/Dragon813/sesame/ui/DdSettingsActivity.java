@@ -90,22 +90,22 @@ import io.github.Dragon813.sesame.data.modelFieldExt.MultilineStringModelField;
 import io.github.Dragon813.sesame.data.modelFieldExt.StringModelField;
 import io.github.Dragon813.sesame.data.modelFieldExt.SelectAndCountModelField;
 import io.github.Dragon813.sesame.data.modelFieldExt.SelectModelField;
-import io.github.Dragon813.sesame.dingtalk.DdAccount;
-import io.github.Dragon813.sesame.dingtalk.DdAccountSwitchConfig;
-import io.github.Dragon813.sesame.dingtalk.DdAvatarLoader;
-import io.github.Dragon813.sesame.dingtalk.DdConfig;
-import io.github.Dragon813.sesame.dingtalk.DdCapture;
-import io.github.Dragon813.sesame.dingtalk.DdCommonBooleanField;
-import io.github.Dragon813.sesame.dingtalk.DdConfigV2;
-import io.github.Dragon813.sesame.dingtalk.DdEmotionJournal;
-import io.github.Dragon813.sesame.dingtalk.DdEnergyLogSync;
-import io.github.Dragon813.sesame.dingtalk.DdGroupCache;
-import io.github.Dragon813.sesame.dingtalk.DdHostEntry;
-import io.github.Dragon813.sesame.dingtalk.DdRecord;
-import io.github.Dragon813.sesame.dingtalk.DdRuntime;
-import io.github.Dragon813.sesame.dingtalk.DdVerifyStats;
-import io.github.Dragon813.sesame.dingtalk.DdWater;
-import io.github.Dragon813.sesame.dingtalk.DdWaterFeedStore;
+import io.github.Dragon813.sesame.dingtalk.account.DdAccount;
+import io.github.Dragon813.sesame.dingtalk.account.DdAccountSwitchConfig;
+import io.github.Dragon813.sesame.dingtalk.cache.DdAvatarLoader;
+import io.github.Dragon813.sesame.dingtalk.cache.DdGroupCache;
+import io.github.Dragon813.sesame.dingtalk.config.DdCommonBooleanField;
+import io.github.Dragon813.sesame.dingtalk.config.DdConfig;
+import io.github.Dragon813.sesame.dingtalk.config.DdConfigV2;
+import io.github.Dragon813.sesame.dingtalk.emotion.DdEmotionJournal;
+import io.github.Dragon813.sesame.dingtalk.emotion.DdEnergyLogSync;
+import io.github.Dragon813.sesame.dingtalk.emotion.DdVerifyStats;
+import io.github.Dragon813.sesame.dingtalk.entry.DdHostEntry;
+import io.github.Dragon813.sesame.dingtalk.host.DdCapture;
+import io.github.Dragon813.sesame.dingtalk.log.DdRecord;
+import io.github.Dragon813.sesame.dingtalk.log.DdRuntime;
+import io.github.Dragon813.sesame.dingtalk.water.DdWater;
+import io.github.Dragon813.sesame.dingtalk.water.DdWaterFeedStore;
 import io.github.Dragon813.sesame.entity.CooperateUser;
 import io.github.Dragon813.sesame.model.normal.base.BaseModel;
 import io.github.Dragon813.sesame.util.FileUtil;
@@ -7096,7 +7096,7 @@ public class DdSettingsActivity extends BaseActivity {
                 }));
 
         switchSectionContainer.addView(buildInlineInputRow(
-                "到点延迟上限(分钟, 0立即强切)",
+                "到点延迟上限(分钟, 0立即强切, 间隔0不生效)",
                 String.valueOf(DdAccountSwitchConfig.readFresh().getAccountSwitchOvertimeLimitMinutes()),
                 InputType.TYPE_CLASS_NUMBER, true, text -> {
                     int val = 5;

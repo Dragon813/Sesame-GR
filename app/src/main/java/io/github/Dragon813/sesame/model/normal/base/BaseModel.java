@@ -213,7 +213,7 @@ public class BaseModel extends Model {
         modelFields.addField(unlockAccountLimitEnabled = new AccountSwitchBooleanModelField("unlockAccountLimitEnabled", "解除登录账号数限制", true, AccountSwitchBooleanModelField.KIND_UNLOCK_ACCOUNT_LIMIT));
         modelFields.addField(accountSwitchEnabled = new AccountSwitchBooleanModelField("accountSwitchEnabled", "自动切换登录账号", false, AccountSwitchBooleanModelField.KIND_AUTO_SWITCH));
         modelFields.addField(accountSwitchIntervalMinutes = new AccountSwitchIntervalModelField("accountSwitchIntervalMinutes", "切号间隔(分钟,0任务完成立即切)", AccountSwitchIntervalModelField.KIND_SWITCH));
-        modelFields.addField(accountSwitchOvertimeLimitMinutes = new AccountSwitchIntervalModelField("accountSwitchOvertimeLimitMinutes", "切号、轮次到点延迟上限(分钟,0立即强切)", AccountSwitchIntervalModelField.KIND_OVERTIME));
+        modelFields.addField(accountSwitchOvertimeLimitMinutes = new AccountSwitchIntervalModelField("accountSwitchOvertimeLimitMinutes", "切号、轮次到点延迟上限(分钟,0立即强切,间隔0不生效)", AccountSwitchIntervalModelField.KIND_OVERTIME));
         modelFields.addField(accountSwitchRoundIntervalMinutes = new AccountSwitchIntervalModelField("accountSwitchRoundIntervalMinutes", "轮次间隔(分钟,0不等待)", AccountSwitchIntervalModelField.KIND_ROUND));
         modelFields.addField(accountSwitchAccounts = new AccountSwitchListModelField("accountSwitchAccounts", "账号顺序配置列表", new ArrayList<>()));
         modelFields.addField(accountSwitchFinalAccountUid = new AccountSwitchFinalAccountModelField("accountSwitchFinalAccountUid", "常态保持账号(轮完切入)"));

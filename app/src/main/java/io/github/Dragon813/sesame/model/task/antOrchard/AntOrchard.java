@@ -175,6 +175,9 @@ public class AntOrchard extends ModelTask {
     private String spreadStopReason = null;
     // 主场景最近一次 wateringLeftTimes / 已施次数，供施满判定
     private int lastMainLeftTimes = 200;
+    // 主场景最近一次施肥回包的剩余进度与单次增量（0.01% 单位），临近升级时避免批量多耗肥料
+    private int lastMainRemainPoint = -1;
+    private int lastMainSingleDeltaPoint = -1;
     private boolean breakthrough219TriedThisRun = false;
     /**
      * 常规施肥方式（仅控制常规/主场景，余额宝场景按设置值施肥）：设置值/常规200/超额204/超额219
@@ -703,7 +706,13 @@ public class AntOrchard extends ModelTask {
                 return false;
             }
             boolean captain = curIsCaptain || isTeamCaptainFromCache();
-            return OrchardChangeSeed.changeSeedIfNeeded(captain, curSeedLevel, curSeedTotalValue, curSeedPercent, curSeedPriceValue, curSeedPrice, curSeedName, curSeedCode, 10, curSeedCanChange);
+            boolean changed = OrchardChangeSeed.changeSeedIfNeeded(captain, curSeedLevel, curSeedTotalValue, curSeedPercent, curSeedPriceValue, curSeedPrice, curSeedName, curSeedCode, 10, curSeedCanChange);
+            if (changed) {
+                // 换种后进度与消耗档位都变了，旧的剩余进度/单次增量快照作废
+                lastMainRemainPoint = -1;
+                lastMainSingleDeltaPoint = -1;
+            }
+            return changed;
         } catch (Throwable t) {
             Log.i(TAG, "tryChangeSeed err(" + where + "):");
             Log.printStackTrace(TAG, t);
@@ -1139,6 +1148,8 @@ public class AntOrchard extends ModelTask {
     private void orchardSpreadManure() {
         spreadStopReason = null;
         breakthrough219TriedThisRun = false;
+        lastMainRemainPoint = -1;
+        lastMainSingleDeltaPoint = -1;
         try {
             // 硬上限兜底：服务端出现"响应成功却不返回进度"的形态时，外层不能变成无限施肥
             int maxRounds = 400;
@@ -1459,6 +1470,12 @@ public class AntOrchard extends ModelTask {
                 if (normalBatch && triggerPoint > 0 && mainUsed < triggerPoint && mainUsed + 5 > triggerPoint) {
                     normalBatch = false;
                 }
+                // 剩余进度不超过单次增量时，单次就能升级，避免批量多耗肥料
+                if (normalBatch && lastMainRemainPoint > 0 && lastMainSingleDeltaPoint > 0
+                        && lastMainRemainPoint <= lastMainSingleDeltaPoint) {
+                    normalBatch = false;
+                    Log.i(TAG, "主场景剩余进度" + formatPercent(lastMainRemainPoint) + "≤单次增量" + formatPercent(lastMainSingleDeltaPoint) + "，改为单次施肥");
+                }
                 if (mainTarget > 204) {
                     if (Status.hasFlagToday(FLAG_219_FAILED_TODAY)) {
                         batch = mainUsed >= MAIN_DAILY_WATER_LIMIT - 1 || normalBatch;
@@ -1502,6 +1519,15 @@ public class AntOrchard extends ModelTask {
             int dailySpreadCount = statistics == null ? -1 : statistics.optInt("dailyAppWateringCount", -1);
             String dailySpreadText = dailySpreadCount >= 0 ? "已施肥" + dailySpreadCount + "次" : "";
             String nameText = "#[" + UserIdMap.getShowName(UserIdMap.getCurrentUid()) + "]";
+            // 批量请求实际执行次数按消耗/单次消耗推算，服务端可能在升级/满级处提前截断
+            int actualTimes = 1;
+            String batchText = "";
+            if (batch) {
+                actualTimes = lastMainWateringCost > 0 && cost > 0
+                        ? Math.max(1, Math.round((float) cost / lastMainWateringCost))
+                        : 5;
+                batchText = "[一键5次实际" + actualTimes + "次]";
+            }
 
             // 检查施肥进度
             if (taobaoData.has("currentStage")) {
@@ -1530,18 +1556,33 @@ public class AntOrchard extends ModelTask {
                 // 跨等级/首次施肥等场景进度会回退成负数，负数直接忽略，不输出也不触发停止
                 String deltaText = delta < 0 ? "" : " 进度+" + formatPercent(delta);
                 if (currentProgress >= 0) {
-                    Log.farm("芭芭农场🌳" + scene.nickname() + "施肥#消耗[" + cost + "g]" + deltaText + " 升级还需" + formatPercent(totalProgress - currentProgress) + levelText + dailySpreadText + nameText);
+                    lastMainRemainPoint = Math.max(0, totalProgress - currentProgress);
+                    Log.farm("芭芭农场🌳" + scene.nickname() + "施肥#消耗[" + cost + "g]" + batchText + deltaText + " 升级还需" + formatPercent(lastMainRemainPoint) + levelText + dailySpreadText + nameText);
                 } else {
-                    Log.farm("芭芭农场🌳" + scene.nickname() + "施肥#消耗[" + cost + "g]" + levelText + dailySpreadText + nameText);
+                    lastMainRemainPoint = -1;
+                    Log.farm("芭芭农场🌳" + scene.nickname() + "施肥#消耗[" + cost + "g]" + batchText + levelText + dailySpreadText + nameText);
                 }
-                if (delta >= 0 && delta <= stopThresholdPoint()) {
-                    Log.record("施肥只加" + formatPercent(delta) + "进度今日停止施肥！");
-                    spreadStopReason = "进度只+" + formatPercent(delta);
-                    Status.flagToday("spreadManureLimit:" + sceneName, userId);
+                // 记录单次施肥增量基准（批量按实际次数折算），供下一轮判断是否临近升级
+                if (delta > 0) {
+                    int perTimesDelta = batch ? delta / Math.max(1, actualTimes) : delta;
+                    if (perTimesDelta > 0) {
+                        lastMainSingleDeltaPoint = perTimesDelta;
+                    }
+                }
+                // 缺 totalValue 时 newProgress 会回落为 fertilizerProgress，delta 假 0，不能当作停止依据
+                if (stage.has("totalValue") && delta >= 0) {
+                    int perTimesDelta = batch ? delta / Math.max(1, actualTimes) : delta;
+                    if (perTimesDelta <= stopThresholdPoint()) {
+                        String deltaLabel = formatPercent(perTimesDelta);
+                        Log.record("施肥只加" + deltaLabel + "进度今日停止施肥！");
+                        spreadStopReason = "进度只+" + deltaLabel;
+                        Status.flagToday("spreadManureLimit:" + sceneName, userId);
+                    }
                 }
                 fertilizerProgress = newProgress;
             } else {
-                Log.farm("芭芭农场🌳" + scene.nickname() + "施肥#消耗[" + cost + "g]" + dailySpreadText + nameText);
+                lastMainRemainPoint = -1;
+                Log.farm("芭芭农场🌳" + scene.nickname() + "施肥#消耗[" + cost + "g]" + batchText + dailySpreadText + nameText);
             }
             // 换种检测点 C（浇后）：覆盖「这一发刚好把进度送进窗口」的情况
             if (scene == PlantScene.main) {
@@ -1604,13 +1645,14 @@ public class AntOrchard extends ModelTask {
                 String leftText = levelLeftProgress >= 0 ? " 升级还需" + percentText(levelLeftProgress) : "";
                 String countText = spreadProgress >= 0 ? "已施肥" + spreadProgress + "次" : "";
                 Log.farm("芭芭农场🌳余额宝场景施肥#消耗[" + cost + "g] " + levelText + progressText + leftText + countText + nameText);
-                // 施肥增量不超过停止阈值：当日停止，避免一直白扣肥料
+                // 施肥增量不超过停止阈值：当日停止，避免一直白扣肥料；批量按本次次数折算单次增量比较
                 double thresholdPercent = stopThresholdPoint() / 100.0;
-                if (canCompare && delta <= thresholdPercent) {
+                double perTimesDelta = times > 0 ? delta / times : delta;
+                if (canCompare && perTimesDelta <= thresholdPercent) {
                     Status.flagToday("spreadManureLimit:yeb", userId);
-                    Log.record("余额宝场景施肥只加" + percentText(delta) + "进度今日停止施肥！");
+                    Log.record("余额宝场景施肥只加" + percentText(perTimesDelta) + "进度今日停止施肥！");
                     if (spreadStopReason == null) {
-                        spreadStopReason = "进度只+" + percentText(delta);
+                        spreadStopReason = "进度只+" + percentText(perTimesDelta);
                     }
                 }
                 lastYebLevel = level;
@@ -1637,7 +1679,14 @@ public class AntOrchard extends ModelTask {
 
     private static double parsePercent(String value) {
         try {
-            return Double.parseDouble(value);
+            if (value == null) {
+                return -1;
+            }
+            String text = value.trim();
+            if (text.endsWith("%")) {
+                text = text.substring(0, text.length() - 1).trim();
+            }
+            return Double.parseDouble(text);
         } catch (Throwable t) {
             return -1;
         }

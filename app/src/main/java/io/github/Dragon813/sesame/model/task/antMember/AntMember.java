@@ -70,6 +70,7 @@ public class AntMember extends ModelTask {
     private BooleanModelField signinCalendar;
     private BooleanModelField enableGoldTicket;
     private BooleanModelField enableGameCenter;
+    private BooleanModelField gameCenterCashExchange;
     private BooleanModelField parcelJourney;
     private BooleanModelField merchantSignIn;
     private BooleanModelField merchantKMDK;
@@ -117,6 +118,7 @@ public class AntMember extends ModelTask {
         modelFields.addField(promise = new BooleanModelField("promise", "生活记录 | 坚持做", false));
         modelFields.addField(promiseList = new SelectModelField("promiseList", "生活记录 | 坚持做列表", new LinkedHashSet<>(), PromiseSimpleTemplate::getList));
         modelFields.addField(enableGameCenter = new BooleanModelField("enableGameCenter", "游戏中心 | 得游戏金币", false));
+        modelFields.addField(gameCenterCashExchange = new BooleanModelField("gameCenterCashExchange", "游戏中心 | 兑换红包", false));
         modelFields.addField(parcelJourney = new BooleanModelField("parcelJourney", "我的快递 | 包裹游历裹粒橙", false));
         modelFields.addField(KuaiDiFuLiJia = new BooleanModelField("KuaiDiFuLiJia", "我的快递 | 福利加", false));
         modelFields.addField(signinCalendar = new BooleanModelField("signinCalendar", "消费金 | 签到", false));
@@ -133,6 +135,7 @@ public class AntMember extends ModelTask {
         modelFields.bindParent("zhuanGongFen", "zhuanGongFenSignIn", "zhuanGongFenInterval");
         modelFields.bindParent("jingTanBlessing", "jingTanBlessingTask", "jingTanBlessingPond",
                 "jingTanBlessingVisitFriend", "jingTanBlessingMeditation");
+        modelFields.bindParent("enableGameCenter", "gameCenterCashExchange");
 
         return modelFields;
     }
@@ -209,7 +212,7 @@ public class AntMember extends ModelTask {
                 signinCalendar();
             }
             if (enableGameCenter.getValue()) {
-                GameCenter.run();
+                GameCenter.run(Boolean.TRUE.equals(gameCenterCashExchange.getValue()));
             }
             if (parcelJourney.getValue()) {
                 ParcelJourney.runFromExtension();

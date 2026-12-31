@@ -96,11 +96,11 @@ public class GameCenter {
         return slot == null ? "" : slot;
     }
 
-    public static void run() {
-        runInternal();
+    public static void run(boolean cashExchangeEnabled) {
+        runInternal(cashExchangeEnabled);
     }
 
-    private static void runInternal() {
+    private static void runInternal(boolean cashExchangeEnabled) {
         String slot = currentTimeSlot();
         if (slot == null) {
             Log.i("游戏中心🎮[当前不在运行时间段(0-8/10-18/19-24点)，跳过]");
@@ -153,12 +153,13 @@ public class GameCenter {
                     return doP2eDrawGold();
                 }
             });
-            // 赚现金提现：按需求暂停，不自动提交
-            // allHandled &= step("p2eCashExchange", new Step() {
-            //     public boolean run() {
-            //         return doP2eCashExchange();
-            //     }
-            // });
+            if (cashExchangeEnabled) {
+                allHandled &= step("赚现金提现", new Step() {
+                    public boolean run() {
+                        return doP2eCashExchange();
+                    }
+                });
+            }
         } finally {
             if (slotFlag != null) {
                 Status.flagToday(slotFlag);
@@ -1088,14 +1089,15 @@ public class GameCenter {
             Log.i("游戏中心🎮[赚现金提现]#当前无现金兑换模块");
             return true;
         }
-        JSONObject prize = findTenYuanPrize(cashModule.optJSONArray("prizes"));
+        JSONObject prize = findSelectedPrize(cashModule.optJSONArray("prizes"));
         if (prize == null) {
-            Log.i("游戏中心🎮[赚现金提现]#当前无服务端选中的固定10元档");
+            Log.i("游戏中心🎮[赚现金提现]#当前无服务端选中的固定档位");
             return true;
         }
         String prizeStatus = upper(prize.optString("prizeStatus", ""));
         if (!"CAN_EXG".equals(prizeStatus)) {
-            Log.i("游戏中心🎮[赚现金提现]#固定10元档当前状态=" + (prizeStatus.isEmpty() ? "UNKNOWN" : prizeStatus));
+            Log.i("游戏中心🎮[赚现金提现]#服务器选中档位[" + prize.optString("prizeAmount", "")
+                    + "元]当前状态=" + (prizeStatus.isEmpty() ? "UNKNOWN" : prizeStatus));
             return true;
         }
         JSONObject asset = pageData.optJSONObject("assetModuleVO");
@@ -1141,7 +1143,7 @@ public class GameCenter {
         return false;
     }
 
-    private static JSONObject findTenYuanPrize(JSONArray prizes) {
+    private static JSONObject findSelectedPrize(JSONArray prizes) {
         if (prizes == null) {
             return null;
         }
@@ -1157,7 +1159,7 @@ public class GameCenter {
                 continue;
             }
             double amount = parseDouble(prize.optString("prizeAmount", ""));
-            if (Math.abs(amount - 10.0) < 0.001) {
+            if (amount > 0) {
                 return prize;
             }
         }
