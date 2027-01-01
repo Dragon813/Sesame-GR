@@ -201,12 +201,18 @@ public class GreenPlant extends ModelTask {
         }
     }
 
-    /** 逛任务：先拉商品流（模拟浏览），再领奖励 */
+    /** 逛任务：像真人一样翻 2~3 页商品流（页间随机停留），再领奖励 */
     private void doGuangTask(String title, int water) {
         try {
             Log.other(TAG + "🛒开始逛任务[" + title + "]");
-            GreenPlantRpcCall.queryFeedsItemList();
-            humanDelay(4, 10);
+            int pages = ThreadLocalRandom.current().nextInt(2, 4);
+            for (int page = 1; page <= pages; page++) {
+                String s = GreenPlantRpcCall.queryFeedsItemList(page);
+                if (s != null) {
+                    Log.other(TAG + "👀浏览商品流第" + page + "/" + pages + "页");
+                }
+                humanDelay(3, 8);
+            }
             claimAward("GUANG_TASK", title, water);
         } catch (Throwable t) {
             Log.printStackTrace(TAG + "#doGuangTask", t);

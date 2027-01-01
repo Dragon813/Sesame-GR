@@ -27,11 +27,11 @@ public class GreenPlantRpcCall {
         return ApplicationHook.requestString(PLANT + "queryPlantTaskList", data);
     }
 
-    /** 拉取商品流（模拟浏览任务入口） */
-    public static String queryFeedsItemList() {
+    /** 拉取商品流（模拟浏览任务入口），pageNum 从 1 开始 */
+    public static String queryFeedsItemList(int pageNum) {
         String data = "[{\"bizType\":\"forestMemberCorp\",\"blackItemIds\":[],\"chInfo\":\"" + CH_INFO
                 + "\",\"extInfo\":{\"productVersion\":\"12.12.68\",\"systemType\":\"android\",\"systemVersion\":\"14\"}"
-                + ",\"pageNum\":1,\"pageSize\":20,\"sessionId\":\"" + CH_INFO + "\",\"version\":\"forest_oasis_v4\"}]";
+                + ",\"pageNum\":" + pageNum + ",\"pageSize\":20,\"sessionId\":\"" + CH_INFO + "\",\"version\":\"forest_oasis_v4\"}]";
         return ApplicationHook.requestString(PLANT + "queryPlantFeedsItemList", data);
     }
 
