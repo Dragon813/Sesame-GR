@@ -54,7 +54,7 @@ public class GreenPlant extends ModelTask {
         modelFields.addField(enableSubscribeTask = new BooleanModelField("enableSubscribeTask", "做订阅任务领水滴(1500g)", true));
         modelFields.addField(enableAutoWater = new BooleanModelField("enableAutoWater", "自动浇完现有水滴", true));
         modelFields.addField(maxWaterTimes = new IntegerModelField("maxWaterTimes",
-                "浇水次数上限(手动设置；消耗水滴权限次数，浇满1次算10次)", 30, 1, 999));
+                "浇水次数上限(0=不限制；1次=浇10g)", 0, 0, 999));
         modelFields.addField(taskBlacklist = new StringModelField("taskBlacklist",
                 "任务黑名单(逗号分隔任务代码，命中一律不执行)", DEFAULT_BLACKLIST));
         return modelFields;
@@ -234,39 +234,53 @@ public class GreenPlant extends ModelTask {
         }
     }
 
-    /** 把现有浇水权限浇完（受手动设置的次数上限约束）：先 ten（100g/次耗10次）再 one（10g/次耗1次），随机间隔拟人化 */
+    /**
+     * 浇水（受手动设置的次数上限约束）：
+     * 上限 0 = 不限制，把现有权限浇完（先 ten 浇满 100g 再 one 浇零头）；
+     * 上限 N > 0 = 只浇 N 次，每次 10g。
+     */
     private void waterAll() {
         try {
-            int max = maxWaterTimes == null ? 30 : maxWaterTimes.getValue();
-            int budget = max;
-            int calls = 0;
+            int limit = maxWaterTimes == null ? 0 : maxWaterTimes.getValue();
             int total = 0;
-            // 先按 100g 一次浇（页面上的“浇满”按钮方式），每次消耗 10 次权限
-            while (budget >= 10) {
-                String s = GreenPlantRpcCall.plantWater("ten");
-                if (s == null || !new JSONObject(s).optBoolean("success")) {
-                    break;
+            int calls = 0;
+            if (limit <= 0) {
+                // 不限制：先按 100g 浇满（页面“浇满”按钮方式），再按 10g 浇零头
+                while (calls < 100) {
+                    String s = GreenPlantRpcCall.plantWater("ten");
+                    if (s == null || !new JSONObject(s).optBoolean("success")) {
+                        break;
+                    }
+                    calls++;
+                    total += 100;
+                    Log.other(TAG + "🚿浇满100g（累计" + total + "g）");
+                    humanDelay(2, 6);
                 }
-                calls++;
-                budget -= 10;
-                total += 100;
-                Log.other(TAG + "🚿浇水100g（剩余额度" + budget + "次）");
-                humanDelay(2, 6);
-            }
-            // 剩余零头按 10g 一次浇
-            while (budget >= 1) {
-                String s = GreenPlantRpcCall.plantWater("one");
-                if (s == null || !new JSONObject(s).optBoolean("success")) {
-                    break;
+                while (calls < 100) {
+                    String s = GreenPlantRpcCall.plantWater("one");
+                    if (s == null || !new JSONObject(s).optBoolean("success")) {
+                        break;
+                    }
+                    calls++;
+                    total += 10;
+                    Log.other(TAG + "🚿浇水10g（累计" + total + "g）");
+                    humanDelay(2, 6);
                 }
-                calls++;
-                budget -= 1;
-                total += 10;
-                Log.other(TAG + "🚿浇水10g（剩余额度" + budget + "次）");
-                humanDelay(2, 6);
+            } else {
+                // 限制 N 次：每次浇 10g
+                for (int i = 0; i < limit; i++) {
+                    String s = GreenPlantRpcCall.plantWater("one");
+                    if (s == null || !new JSONObject(s).optBoolean("success")) {
+                        break;
+                    }
+                    calls++;
+                    total += 10;
+                    Log.other(TAG + "🚿第" + calls + "/" + limit + "次浇水10g");
+                    humanDelay(2, 6);
+                }
             }
             if (total > 0) {
-                Log.other(TAG + "✅浇水完成: " + calls + "次调用共" + total + "g（额度上限" + max + "次）");
+                Log.other(TAG + "✅浇水完成: " + calls + "次共" + total + "g（上限" + (limit <= 0 ? "不限" : limit + "次") + "）");
             } else {
                 Log.other(TAG + "✅今天暂无可用浇水权限");
             }
