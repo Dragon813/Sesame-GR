@@ -26,6 +26,10 @@ public class GameCenterRpcCall {
      * 判成 CONFIGURATION_ERROR，任务永远停在 SIGNUP_COMPLETED。
      */
     public static final String GAME_CENTER_P2E_SOURCE = "ch_appcenter__chsub_9patch";
+    /** 会员页/外部链接进入赚现金页时，queryHomePage/queryTaskList 实际使用的 source。 */
+    public static final String GAME_CENTER_P2E_PAGE_SOURCE = "ch_outerUrl";
+    public static final String P2E_APP_ID = "2021003125685383";
+    public static final String P2E_FRONT_END_VERSION = "20260820";
     /** 赚现金平台任务活动号。 */
     public static final String ACTIVITY_ID = "P2E_PLATFORM_TASK";
 
@@ -41,15 +45,15 @@ public class GameCenterRpcCall {
         JSONObject args = new JSONObject();
         try {
             args.put("__git", GAME_CENTER_GIT);
-            args.put("appId", "2021003125685383");
-            args.put("deviceLevel", "high");
-            args.put("frontEndVersion", "20260820");
+            args.put("appId", P2E_APP_ID);
+            args.put("deviceLevel", "medium");
+            args.put("frontEndVersion", P2E_FRONT_END_VERSION);
             args.put("p2eVersion", "");
             args.put("sessionId", sessionId);
             args.put("setHeadPanelCheck", true);
             args.put("subscribePanelCheck", true);
             args.put("panelLaunchableCheckMap", new JSONObject().put("SET_HEAD_TASK", true));
-            args.put("unityDeviceLevel", "high");
+            args.put("unityDeviceLevel", "medium");
             args.put("source", source);
         } catch (Throwable ignored) {
         }
@@ -135,34 +139,23 @@ public class GameCenterRpcCall {
     public static String queryP2eHomePage(String source) {
         JSONObject args = new JSONObject();
         try {
+            args.put("appId", P2E_APP_ID);
             args.put("canAddHome", true);
-            args.put("deviceLevel", "high");
+            args.put("deviceLevel", "medium");
+            args.put("frontEndVersion", P2E_FRONT_END_VERSION);
+            args.put("p2eVersion", "");
             args.put("screenType", 10);
             args.put("source", source);
             args.put("subscribePanelCheck", true);
             args.put("__git", GAME_CENTER_GIT);
-            args.put("unityDeviceLevel", "high");
+            args.put("unityDeviceLevel", "medium");
         } catch (Throwable ignored) {
         }
         return request("com.alipay.gamecenteruprod.biz.rpc.p2e.queryHomePage", args);
     }
 
     public static String queryP2eTaskList(String sessionId) {
-        JSONObject args = new JSONObject();
-        try {
-            JSONObject panel = new JSONObject();
-            panel.put("SET_HEAD_TASK", true);
-            args.put("deviceLevel", "high");
-            args.put("panelLaunchableCheckMap", panel);
-            args.put("sessionId", sessionId);
-            args.put("setHeadPanelCheck", true);
-            args.put("source", GAME_CENTER_P2E_SOURCE);
-            args.put("subscribePanelCheck", true);
-            args.put("__git", GAME_CENTER_GIT);
-            args.put("unityDeviceLevel", "high");
-        } catch (Throwable ignored) {
-        }
-        return request("com.alipay.gamecenteruprod.biz.rpc.p2e.queryTaskList", args);
+        return queryP2eTaskListWithSource(GAME_CENTER_P2E_PAGE_SOURCE, sessionId);
     }
 
     public static String reportP2eExposedTasks(JSONArray exposedTaskList) {

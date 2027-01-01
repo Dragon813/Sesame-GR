@@ -968,6 +968,9 @@ public class ApplicationHook implements IXposedHookLoadPackage, IXposedHookZygot
                             protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
                                 Object[] args = param.args;
                                 Object object = args[15];
+                                if (object == null) {
+                                    return;
+                                }
                                 Object[] recordArray = new Object[4];
                                 recordArray[0] = System.currentTimeMillis();
                                 recordArray[1] = args[0];
@@ -979,6 +982,9 @@ public class ApplicationHook implements IXposedHookLoadPackage, IXposedHookZygot
                             @Override
                             protected void afterHookedMethod(MethodHookParam param) throws Throwable {
                                 Object object = param.args[15];
+                                if (object == null) {
+                                    return;
+                                }
                                 Object[] recordArray = rpcHookMap.remove(object);
                                 if (recordArray != null) {
                                     Log.debug("记录\n时间: " + recordArray[0] + "\n方法: " + recordArray[1] + "\n参数: " + recordArray[2] + "\n数据: " + recordArray[3] + "\n");
@@ -1000,6 +1006,9 @@ public class ApplicationHook implements IXposedHookLoadPackage, IXposedHookZygot
                             @Override
                             protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
                                 Object object = param.thisObject;
+                                if (object == null) {
+                                    return;
+                                }
                                 Object[] recordArray = rpcHookMap.get(object);
                                 if (recordArray != null) {
                                     recordArray[3] = String.valueOf(param.args[0]);

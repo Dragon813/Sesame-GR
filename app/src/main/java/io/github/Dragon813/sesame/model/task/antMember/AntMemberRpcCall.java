@@ -38,6 +38,15 @@ public class AntMemberRpcCall {
         return ApplicationHook.requestString("alipay.antmember.biz.rpc.membertask.h5.signPageTaskList", "[{\"sourceBusiness\":\"antmember\",\"spaceCode\":\"ant_member_xlight_task\"}]");
     }
 
+    /** 广告任务完成/领奖（赚积分页 LP 广告任务，bizId 取自 taskFinishAction） */
+    public static String adTaskFinish(String bizId) {
+        return ApplicationHook.requestString("com.alipay.adtask.biz.mobilegw.service.task.finish", "[{\"bizId\":\"" + bizId + "\"}]");
+    }
+
+    public static String adTaskQuery(String bizId) {
+        return ApplicationHook.requestString("com.alipay.adtask.biz.mobilegw.service.task.query", "[{\"bizId\":\"" + bizId + "\"}]");
+    }
+
     public static String applyTask(String darwinName, Long taskConfigId) {
         return ApplicationHook.requestString("alipay.antmember.biz.rpc.membertask.h5.applyTask", "[{\"darwinExpParams\":{\"darwinName\":\"" + darwinName + "\"},\"sourcePassMap\":{\"innerSource\":\"\",\"source\":\"myTab\",\"unid\":\"\"},\"taskConfigId\":" + taskConfigId + "}]");
     }

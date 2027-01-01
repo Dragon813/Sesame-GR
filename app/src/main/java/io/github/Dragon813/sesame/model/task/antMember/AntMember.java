@@ -20,6 +20,8 @@ import io.github.Dragon813.sesame.entity.AlipayAntMemberTaskList;
 import io.github.Dragon813.sesame.entity.AlipayMemberCreditSesameTaskList;
 import io.github.Dragon813.sesame.entity.MemberBenefit;
 import io.github.Dragon813.sesame.entity.PromiseSimpleTemplate;
+import io.github.Dragon813.sesame.model.task.antGame.MiniGameTaskTable;
+import io.github.Dragon813.sesame.model.task.antGame.MiniGameVendorReporter;
 import io.github.Dragon813.sesame.model.task.antGame.TaskAlternative;
 import io.github.Dragon813.sesame.model.base.TaskCommon;
 import io.github.Dragon813.sesame.model.extensions.ExtensionsHandle;
@@ -34,6 +36,7 @@ import io.github.Dragon813.sesame.util.idMap.UserIdMap;
 
 import java.util.HashSet;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 
@@ -165,6 +168,7 @@ public class AntMember extends ModelTask {
             if (AntMemberTask.getValue()) {
                 queryPointCert(1, 8);
                 queryAllStatusTaskList();
+                signPageTaskList();
             }
             
             if (memberPointExchangeBenefit.getValue()) {
@@ -555,29 +559,48 @@ public class AntMember extends ModelTask {
      */
     private void signPageTaskList() {
         try {
+            if (Status.hasFlagToday("AntMember::signPageTaskList")) {
+                Log.i(TAG, "会员任务⏭️今日赚积分任务已执行，跳过");
+                return;
+            }
+            Status.flagToday("AntMember::signPageTaskList");
+            boolean adTaskProcessed = false;
+            Set<String> attemptedBrowse = new HashSet<>();
+            int round = 0;
             do {
+                round++;
                 JSONObject jo = new JSONObject(AntMemberRpcCall.signPageTaskList());
                 TimeUtil.sleep(500);
                 boolean doubleCheck = false;
                 if (!MessageUtil.checkResultCode(TAG + " signPageTaskList", jo)) {
                     return;
                 }
+                if (!adTaskProcessed) {
+                    adTaskProcessed = true;
+                    JSONArray adTaskList = jo.optJSONArray("adTaskList");
+                    if (adTaskList != null) {
+                        doubleCheck = doAdTaskList(adTaskList);
+                    }
+                }
                 if (!jo.has("categoryTaskList")) {
                     return;
                 }
                 JSONArray categoryTaskList = jo.getJSONArray("categoryTaskList");
                 for (int i = 0; i < categoryTaskList.length(); i++) {
-                    jo = categoryTaskList.getJSONObject(i);
-                    JSONArray taskList = jo.getJSONArray("taskList");
-                    String type = jo.getString("type");
+                    JSONObject category = categoryTaskList.getJSONObject(i);
+                    JSONArray taskList = category.optJSONArray("taskList");
+                    if (taskList == null) {
+                        continue;
+                    }
+                    String type = category.optString("type");
                     if (Objects.equals("BROWSE", type)) {
-                        doubleCheck = doBrowseTask(taskList);
+                        doubleCheck = doBrowseTask(taskList, attemptedBrowse) || doubleCheck;
                     }
                     else {
-                        ExtensionsHandle.handleAlphaRequest("antMember", "doMoreTask", jo);
+                        ExtensionsHandle.handleAlphaRequest("antMember", "doMoreTask", category);
                     }
                 }
-                if (doubleCheck) {
+                if (doubleCheck && round < 3) {
                     continue;
                 }
                 break;
@@ -589,7 +612,201 @@ public class AntMember extends ModelTask {
             Log.printStackTrace(TAG, t);
         }
     }
-    
+
+    /**
+     * 赚积分页广告任务：普通广告/落地页任务直接完成，游戏类任务走厂商行为上报
+     */
+    private boolean doAdTaskList(JSONArray adTaskList) {
+        boolean doubleCheck = false;
+        for (int i = 0; i < adTaskList.length(); i++) {
+            try {
+                doubleCheck = doAdTask(adTaskList.getJSONObject(i)) || doubleCheck;
+            }
+            catch (Throwable itemErr) {
+                // 单个任务字段异常不中断整批广告任务
+                Log.error(TAG, "doAdTaskList item err:");
+                Log.printStackTrace(TAG, itemErr);
+            }
+        }
+        return doubleCheck;
+    }
+
+    private boolean doAdTask(JSONObject task) {
+        try {
+            JSONObject taskConfigInfo = task.optJSONObject("taskConfigInfo");
+            if (taskConfigInfo == null) {
+                return false;
+            }
+            String name = taskConfigInfo.optString("name");
+            if (name.isEmpty()) {
+                return false;
+            }
+            if (AntMemberTaskList.getValue().contains(name)) {
+                return false;
+            }
+            String status = task.optString("status");
+            if ("FINISH".equals(status) || "FINISHED".equals(status) || "RECEIVED".equals(status) || task.optBoolean("finished")) {
+                return false;
+            }
+            String bizId = "";
+            JSONObject taskFinishAction = taskConfigInfo.optJSONObject("taskFinishAction");
+            if (taskFinishAction != null) {
+                JSONObject finishActionParam = taskFinishAction.optJSONObject("finishActionParam");
+                if (finishActionParam != null) {
+                    bizId = finishActionParam.optString("bizId");
+                }
+            }
+            JSONObject lightsAdExtMap = task.optJSONObject("lightsAdExtMap");
+            if (bizId.isEmpty() && lightsAdExtMap != null) {
+                bizId = lightsAdExtMap.optString("bizId");
+            }
+            if (bizId.isEmpty()) {
+                return false;
+            }
+            String awardParamPoint = "";
+            JSONObject awardParam = taskConfigInfo.optJSONObject("awardParam");
+            if (awardParam != null) {
+                awardParamPoint = awardParam.optString("awardParamPoint");
+            }
+            String subName = taskConfigInfo.optString("subName");
+            String entityType = lightsAdExtMap == null ? "" : lightsAdExtMap.optString("entityType");
+            String entityOutId = lightsAdExtMap == null ? "" : lightsAdExtMap.optString("entityOutId");
+            if ("TINY_GAME".equals(entityType) && !entityOutId.isEmpty() && !"-1".equals(entityOutId)) {
+                return doAdGameTask(name, subName, entityOutId, bizId, awardParamPoint);
+            }
+            // 普通广告浏览/落地页任务：广告任务完成接口直接记账
+            JSONObject jo = new JSONObject(AntMemberRpcCall.adTaskFinish(bizId));
+            if (MessageUtil.checkSuccess(TAG, jo)) {
+                Log.other("会员任务🎖️完成[" + name + "]#获得[" + awardParamPoint + "积分]");
+                return true;
+            }
+            Log.other("会员任务⚠️未完成[" + name + "]#" + jo.optString("errMsg", "广告任务接口返回失败"));
+            return false;
+        }
+        catch (Throwable t) {
+            Log.error(TAG, "doAdTask err:");
+            Log.printStackTrace(TAG, t);
+            return false;
+        }
+    }
+
+    private boolean doAdGameTask(String name, String subName, String appId, String bizId, String awardParamPoint) {
+        try {
+            if (!MiniGameVendorReporter.supports(appId)) {
+                Log.other("会员任务⏭️跳过[" + name + "]#游戏[" + subName + "]暂未适配厂商行为上报，需真实玩游戏完成");
+                return false;
+            }
+            String flagKey = "MemberAdGame::" + bizId;
+            if (!Status.hasFlagToday(flagKey)) {
+                List<String> actions = MiniGameVendorReporter.matchActions(appId, name);
+                if (actions.isEmpty()) {
+                    actions = MiniGameVendorReporter.resolveActions(appId, name);
+                }
+                if (actions.isEmpty()) {
+                    Log.other("会员任务⏭️跳过[" + name + "]#游戏[" + subName + "]未匹配到行为动作码");
+                    return false;
+                }
+                int qty = extractMaxNumber(name);
+                boolean reported = false;
+                for (String action : actions) {
+                    int every = MiniGameTaskTable.everyOf(appId, action);
+                    int times = qty > 0 && every > 0 ? (qty + every - 1) / every : 1;
+                    times = Math.max(1, Math.min(30, times));
+                    Log.other("会员任务🎮上报[" + name + "]#游戏[" + subName + "]动作[" + action + "]次数[" + times + "]");
+                    reported = MiniGameVendorReporter.report(appId, name, "", action, times, "会员任务") || reported;
+                }
+                if (!reported) {
+                    Log.other("会员任务⚠️厂商上报失败[" + name + "]#游戏[" + subName + "]");
+                    return false;
+                }
+                Status.flagToday(flagKey);
+                TimeUtil.sleep(1000);
+            }
+            // 厂商上报后由平台记账，这里尝试完成/领取，失败则留待下一轮
+            for (int attempt = 1; attempt <= 3; attempt++) {
+                JSONObject jo = new JSONObject(AntMemberRpcCall.adTaskFinish(bizId));
+                if (MessageUtil.checkSuccess(TAG, jo)) {
+                    Log.other("会员任务🎖️完成[" + name + "]#获得[" + awardParamPoint + "积分]");
+                    return true;
+                }
+                if (attempt < 3) {
+                    TimeUtil.sleep(2000);
+                }
+            }
+            Log.other("会员任务⏳等待平台记账[" + name + "]#游戏[" + subName + "]");
+            return false;
+        }
+        catch (Throwable t) {
+            Log.error(TAG, "doAdGameTask err:");
+            Log.printStackTrace(TAG, t);
+            return false;
+        }
+    }
+
+    private static int extractMaxNumber(String text) {
+        if (text == null || text.isEmpty()) {
+            return 0;
+        }
+        int max = 0;
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("(\\d+)").matcher(text);
+        while (m.find()) {
+            try {
+                int n = Integer.parseInt(m.group(1));
+                if (n > max && n <= 30) {
+                    max = n;
+                }
+            }
+            catch (NumberFormatException ignored) {
+            }
+        }
+        return max;
+    }
+
+    /**
+     * 非浏览类（OTHERS）会员任务：第三方跳转/下载登录类任务无法自动完成，记录跳过原因
+     */
+    public static Boolean handleMoreTask(JSONObject category) {
+        try {
+            JSONArray taskList = category.optJSONArray("taskList");
+            if (taskList == null) {
+                return false;
+            }
+            for (int i = 0; i < taskList.length(); i++) {
+                try {
+                    JSONObject taskConfigInfo = taskList.getJSONObject(i).optJSONObject("taskConfigInfo");
+                    if (taskConfigInfo == null) {
+                        continue;
+                    }
+                    String name = taskConfigInfo.optString("name");
+                    if (name.isEmpty()) {
+                        continue;
+                    }
+                    JSONArray targetBusiness = taskConfigInfo.optJSONArray("targetBusiness");
+                    String target = targetBusiness == null || targetBusiness.length() == 0 ? "" : targetBusiness.optString(0);
+                    String reason;
+                    if (target.startsWith("CALL_APP#")) {
+                        reason = "需跳转第三方应用";
+                    }
+                    else if (target.startsWith("YILIAO#")) {
+                        reason = "需下载并登录应用";
+                    }
+                    else {
+                        reason = "非浏览类会员任务暂未适配";
+                    }
+                    Log.i(TAG, "会员任务⏭️跳过[" + name + "]#" + reason + "#目标[" + target + "]");
+                }
+                catch (Throwable itemErr) {
+                    Log.error(TAG, "handleMoreTask item err:");
+                    Log.printStackTrace(TAG, itemErr);
+                }
+            }
+        }
+        catch (Throwable t) {
+            Log.error(TAG, "handleMoreTask err:");
+            Log.printStackTrace(TAG, t);
+        }
+        return true;
+    }
     /**
      * 查询所有状态任务列表
      */
@@ -719,11 +936,22 @@ public class AntMember extends ModelTask {
     
     // 蚂蚁积分-做浏览任务
     private Boolean doBrowseTask(JSONArray taskList) {
+        return doBrowseTask(taskList, null);
+    }
+
+    private Boolean doBrowseTask(JSONArray taskList, Set<String> attempted) {
         boolean doubleCheck = false;
         try {
             for (int i = 0; i < taskList.length(); i++) {
                 try {
                     JSONObject task = taskList.getJSONObject(i);
+                    if (attempted != null) {
+                        JSONObject cfg = task.optJSONObject("taskConfigInfo");
+                        String taskName = cfg == null ? "" : cfg.optString("name");
+                        if (!taskName.isEmpty() && !attempted.add(taskName)) {
+                            continue;
+                        }
+                    }
                     if (task.getBoolean("hybrid")) {
                         int periodCurrentCount = Integer.parseInt(task.getJSONObject("extInfo").getString("PERIOD_CURRENT_COUNT"));
                         int periodTargetCount = Integer.parseInt(task.getJSONObject("extInfo").getString("PERIOD_TARGET_COUNT"));
