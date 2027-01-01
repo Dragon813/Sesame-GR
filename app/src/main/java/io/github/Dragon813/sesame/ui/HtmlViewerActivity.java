@@ -4,32 +4,34 @@ import android.annotation.SuppressLint;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.TextUtils;
 import android.view.Menu;
 import android.view.MenuItem;
 import android.view.View;
-import android.view.inputmethod.EditorInfo;
-import android.view.inputmethod.InputMethodManager;
 import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
+import android.widget.CompoundButton;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
+import android.widget.Switch;
 import android.widget.TextView;
 
 import androidx.core.content.ContextCompat;
 
-import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.File;
 import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.Locale;
 
 import io.github.Dragon813.sesame.R;
 import io.github.Dragon813.sesame.data.ConfigV2;
@@ -37,77 +39,37 @@ import io.github.Dragon813.sesame.data.Model;
 import io.github.Dragon813.sesame.data.modelFieldExt.IntegerModelField;
 import io.github.Dragon813.sesame.model.normal.base.BaseModel;
 import io.github.Dragon813.sesame.util.FileUtil;
-import io.github.Dragon813.sesame.util.LanguageUtil;
 import io.github.Dragon813.sesame.util.Log;
 import io.github.Dragon813.sesame.util.ToastUtil;
 import io.github.Dragon813.sesame.util.idMap.UserIdMap;
 
 public class HtmlViewerActivity extends BaseActivity {
+    private static final String PREFS_NAME = "html_viewer_prefs";
+    private static final String KEY_AUTO_REFRESH = "auto_refresh_enabled";
+
     MyWebView mWebView;
     ProgressBar pgb;
     Uri uri;
     Boolean canClear;
 
+    /** 是否为本地日志文件（日志增强功能仅对本地日志启用） */
+    private boolean isLocalLogFile;
+    /** 自动刷新开关（工具栏复选框控制） */
+    private boolean autoRefreshEnabled;
+    /** 当前查询关键字 */
+    private String searchKeyword = "";
+
+    private LinearLayout logToolbar;
+    private EditText etLogSearch;
+    private Switch cbAutoRefresh;
+
     /** 记录详情自动追加滚动定时任务 */
     private final Handler autoScrollHandler = new Handler(Looper.getMainLooper());
     private Runnable autoScrollRunnable;
-    private boolean autoScrollToBottom;
     /** 已展示到文件中的字节位置，-1=尚未就绪 */
     private long logReadOffset = -1;
     /** 文件末尾不足一行的字节，等待下次追加 */
     private byte[] logPendingBytes;
-    /** 当前字体缩放百分比，0=尚未初始化 */
-    private int textZoom;
-    private static final int TEXT_ZOOM_STEP = 10;
-    private static final int TEXT_ZOOM_MIN = 50;
-    private static final int TEXT_ZOOM_MAX = 200;
-
-    /** 日志筛选条与状态提示 */
-    private LinearLayout layoutLogFilter;
-    private EditText etLogFilter;
-    private TextView tvLogFilterStatus;
-    private TextView btnLogFilterMode;
-    private String filterKeyword = "";
-    private boolean filterMatchAll = false;
-    private boolean filterScriptReady;
-
-    private static final String FILTER_INIT_JS =
-            "(function(){"
-                    + "if(window.__logFilter){return;}"
-                    + "var pre=null,raw='',kw='',kws=[],matchAll=false,total=0,matched=0,rendered=false;"
-                    + "function esc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}"
-                    + "function q(){var p=document.querySelector('pre');if(p)return p;"
-                    + "p=document.createElement('pre');p.style.whiteSpace='pre-wrap';p.style.wordBreak='break-word';"
-                    + "var t=document.body?document.body.innerText:'';if(document.body){document.body.innerHTML='';document.body.appendChild(p);}"
-                    + "p.textContent=t;return p;}"
-                    + "function count(s){if(!s)return 0;var a=s.split('\\n');return a.length-(a[a.length-1]===''?1:0);}"
-                    + "function parse(){kw=(kw||'').trim();kws=kw?kw.toLowerCase().split(/\\s+/):[];}"
-                    + "function ok(line){if(!kws.length)return true;var low=line.toLowerCase();"
-                    + "if(matchAll){for(var i=0;i<kws.length;i++){if(low.indexOf(kws[i])<0)return false;}return true;}"
-                    + "for(var j=0;j<kws.length;j++){if(low.indexOf(kws[j])>=0)return true;}return false;}"
-                    + "function mark(line){"
-                    + "if(!kws.length)return esc(line);"
-                    + "var low=line.toLowerCase(),pos=0,out='';"
-                    + "while(pos<line.length){var best=-1,bl=0;"
-                    + "for(var i=0;i<kws.length;i++){var idx=low.indexOf(kws[i],pos);if(idx>=0&&(best<0||idx<best||(idx===best&&kws[i].length>bl))){best=idx;bl=kws[i].length;}}"
-                    + "if(best<0){out+=esc(line.substring(pos));break;}"
-                    + "if(best>pos)out+=esc(line.substring(pos,best));"
-                    + "out+='<mark style=\"background:#FFE58F;color:#1F2937;border-radius:2px;padding:0 1px\">'+esc(line.substring(best,best+bl))+'</mark>';"
-                    + "pos=best+bl;}"
-                    + "return out;}"
-                    + "function init(){if(rendered)return;rendered=true;pre=q();raw=pre.textContent||'';total=count(raw);matched=total;}"
-                    + "function render(){init();var lines=raw.split('\\n');if(lines.length&&lines[lines.length-1]==='')lines.pop();total=lines.length;"
-                    + "if(!kws.length){pre.innerHTML=esc(raw);matched=total;return matched+'|'+total;}"
-                    + "var h='';matched=0;"
-                    + "for(var i=0;i<lines.length;i++){var line=lines[i];if(ok(line)){matched++;h+='<div>'+mark(line)+'</div>';}}"
-                    + "pre.innerHTML=h;return matched+'|'+total;}"
-                    + "function setKw(v,all){init();kw=(v||'');matchAll=(all!==false);parse();return render();}"
-                    + "function append(t){init();raw+=t;var lines=t.split('\\n');if(lines.length&&lines[lines.length-1]==='')lines.pop();total+=lines.length;"
-                    + "if(!kws.length){pre.insertAdjacentHTML('beforeend',esc(t));matched=total;}"
-                    + "else{var h='';for(var i=0;i<lines.length;i++){var line=lines[i];if(ok(line)){matched++;h+='<div>'+mark(line)+'</div>';}}pre.insertAdjacentHTML('beforeend',h);}"
-                    + "return matched+'|'+total;}"
-                    + "window.__logFilter={init:init,setKw:setKw,append:append};"
-                    + "})()";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -117,24 +79,11 @@ public class HtmlViewerActivity extends BaseActivity {
 
         mWebView = findViewById(R.id.mwv_webview);
         pgb = findViewById(R.id.pgb_webview);
-        layoutLogFilter = findViewById(R.id.layout_log_filter);
-        etLogFilter = findViewById(R.id.et_log_filter);
-        tvLogFilterStatus = findViewById(R.id.tv_log_filter_status);
-        btnLogFilterMode = findViewById(R.id.btn_log_filter_mode);
-        findViewById(R.id.btn_log_filter).setOnClickListener(v -> applyFilterFromInput());
-        findViewById(R.id.btn_log_filter_clear).setOnClickListener(v -> clearFilter());
-        btnLogFilterMode.setOnClickListener(v -> {
-            filterMatchAll = !filterMatchAll;
-            updateFilterModeView();
-            applyFilterKeyword();
-        });
-        etLogFilter.setOnEditorActionListener((v, actionId, event) -> {
-            if (actionId == EditorInfo.IME_ACTION_SEARCH) {
-                applyFilterFromInput();
-                return true;
-            }
-            return false;
-        });
+        logToolbar = findViewById(R.id.log_toolbar);
+        etLogSearch = findViewById(R.id.et_log_search);
+        cbAutoRefresh = findViewById(R.id.cb_log_auto_refresh);
+
+        setupToolbar();
 
         mWebView.setWebChromeClient(
                 new WebChromeClient() {
@@ -148,15 +97,30 @@ public class HtmlViewerActivity extends BaseActivity {
                         } else {
                             setBaseSubtitle(mWebView.getTitle());
                             pgb.setVisibility(View.GONE);
-                            if (autoScrollToBottom) {
+                            if (isLocalLogFile) {
                                 // 整页加载完成：以此为追加基线，后续只追加新增内容
                                 resetLogReadOffset();
+                                // 首次渲染日志：时间着色 + 高亮已有查询词 + 注入样式
+                                evaluateJs(buildRenderInitJs(searchKeyword));
                             }
-                            mWebView.postDelayed(HtmlViewerActivity.this::injectFilterScriptAndApply, 50);
                         }
                     }
                 }
         );
+    }
+
+    private void setupToolbar() {
+        findViewById(R.id.btn_log_search).setOnClickListener(v -> doSearch());
+        cbAutoRefresh.setOnCheckedChangeListener((CompoundButton buttonView, boolean isChecked) -> {
+            autoRefreshEnabled = isChecked;
+            getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit()
+                    .putBoolean(KEY_AUTO_REFRESH, isChecked).apply();
+            if (isChecked) {
+                startAutoScroll();
+            } else {
+                stopAutoScroll();
+            }
+        });
     }
 
     @Override
@@ -165,45 +129,42 @@ public class HtmlViewerActivity extends BaseActivity {
         Intent intent = getIntent();
         WebSettings settings = mWebView.getSettings();
         if (intent != null) {
-            boolean nextLine = intent.getBooleanExtra("nextLine", true);
-            if (textZoom <= 0) {
-                int savedZoom = getSavedTextZoom();
-                textZoom = savedZoom > 0 ? savedZoom : 100;
+            if (intent.getBooleanExtra("nextLine", true)) {
+                settings.setTextZoom(85);
+                settings.setUseWideViewPort(false);
+            } else {
+                settings.setTextZoom(100);
+                settings.setUseWideViewPort(true);
             }
-            applyTextZoom();
-            settings.setUseWideViewPort(!nextLine);
             uri = intent.getData();
             canClear = intent.getBooleanExtra("canClear", false);
-            autoScrollToBottom = intent.getBooleanExtra("autoScrollToBottom", false);
-            // 追加日志与筛选都依赖 evaluateJavascript，统一开启 JS
-            settings.setJavaScriptEnabled(true);
-            // 筛选每次从空白开始，不保留上次关键字
-            filterKeyword = "";
-            filterMatchAll = false;
-            etLogFilter.setText("");
-            updateFilterModeView();
-            layoutLogFilter.setVisibility(View.GONE);
-            tvLogFilterStatus.setText("");
-            filterScriptReady = false;
+            isLocalLogFile = uri != null
+                    && "file".equalsIgnoreCase(uri.getScheme())
+                    && uri.getPath() != null
+                    && uri.getPath().toLowerCase(Locale.getDefault()).endsWith(".log");
+
+            if (isLocalLogFile) {
+                // 日志增强（时间着色/查询/流行动画）依赖 JS
+                settings.setJavaScriptEnabled(true);
+                logToolbar.setVisibility(View.VISIBLE);
+                // 自动刷新状态持久化：沿用用户上次的开关；从未设置过时沿用调用方传入的 autoScrollToBottom
+                SharedPreferences refreshPrefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+                autoRefreshEnabled = refreshPrefs.contains(KEY_AUTO_REFRESH)
+                        ? refreshPrefs.getBoolean(KEY_AUTO_REFRESH, false)
+                        : intent.getBooleanExtra("autoScrollToBottom", false);
+                cbAutoRefresh.setChecked(autoRefreshEnabled);
+            } else {
+                logToolbar.setVisibility(View.GONE);
+                autoRefreshEnabled = false;
+            }
             if (uri != null) {
                 mWebView.loadUrl(uri.toString());
             }
             startAutoScroll();
             return;
         }
-        if (textZoom <= 0) {
-            textZoom = 100;
-        }
-        applyTextZoom();
+        settings.setTextZoom(100);
         settings.setUseWideViewPort(true);
-    }
-
-    /** 调小记录页 WebView 实际字体，设置 100% 时约为原先 90% 的字号 */
-    private void applyTextZoom() {
-        WebSettings settings = mWebView.getSettings();
-        settings.setDefaultFontSize(14);
-        settings.setDefaultFixedFontSize(12);
-        settings.setTextZoom(textZoom);
     }
 
     @Override
@@ -218,18 +179,58 @@ public class HtmlViewerActivity extends BaseActivity {
         super.onDestroy();
     }
 
+    private void evaluateJs(String script) {
+        try {
+            mWebView.evaluateJavascript(script, null);
+        } catch (Throwable t) {
+            Log.printStackTrace(t);
+        }
+    }
+
+    /* ============================ 查询 ============================ */
+
+    private void doSearch() {
+        if (!isLocalLogFile) {
+            return;
+        }
+        String input = etLogSearch.getText() == null ? "" : etLogSearch.getText().toString();
+        searchKeyword = input.trim();
+        evaluateJs(buildHighlightJs(searchKeyword));
+        if (TextUtils.isEmpty(searchKeyword)) {
+            ToastUtil.show(this, "已显示全部");
+        } else {
+            ToastUtil.show(this, "仅显示包含「" + searchKeyword + "」的行");
+        }
+    }
+
+    /**
+     * 查询过滤：设置关键字后只显示匹配行，其余隐藏；关键字为空则恢复全部。
+     */
+    private String buildHighlightJs(String keyword) {
+        String kw = JSONObject.quote(keyword == null ? "" : keyword);
+        return "(function(){"
+                + "window.__sesameKw=" + kw + ";"
+                + "if(window.__sesameApplyFilter){window.__sesameApplyFilter();}"
+                + "var root=document.getElementById('sesame-log-root');"
+                + "if(root){var lines=root.querySelectorAll('.log-line');"
+                + "for(var i=0;i<lines.length;i++){"
+                + "if(lines[i].style.display!=='none'){lines[i].scrollIntoView({block:'start'});break;}}}"
+                + "})()";
+    }
+
+    /* ============================ 自动刷新 ============================ */
+
     private void startAutoScroll() {
         stopAutoScroll();
         logReadOffset = -1;
         logPendingBytes = null;
-        if (!autoScrollToBottom) {
+        if (!isLocalLogFile || !autoRefreshEnabled) {
             return;
         }
         int seconds = getAutoScrollSeconds();
         if (seconds <= 0) {
             return;
         }
-        // 定时只把新增的完整日志行追加到页面末尾，不再整页重刷
         autoScrollRunnable = new Runnable() {
             @Override
             public void run() {
@@ -261,7 +262,7 @@ public class HtmlViewerActivity extends BaseActivity {
         logReadOffset = file.exists() ? file.length() : -1;
     }
 
-    /** 读取并追加文件新增的完整日志行 */
+    /** 读取并追加文件新增的完整日志行（流式淡入 + 自动滚动） */
     private void appendNewLogContent() {
         if (uri == null) {
             return;
@@ -271,159 +272,119 @@ public class HtmlViewerActivity extends BaseActivity {
             resetLogReadOffset();
             return;
         }
-        File file = new File(uri.getPath());
+        final File file = new File(uri.getPath());
         long length = file.exists() ? file.length() : 0;
-        // 文件被清空或截断（如手动清空记录）：回到整页刷新
         if (length < logReadOffset) {
+            // 文件被清空或截断（如手动清空记录）：整页重载重建渲染
             logReadOffset = -1;
             logPendingBytes = null;
             mWebView.reload();
-            return;
-        }
-        if (length == logReadOffset) {
             return;
         }
         String text = readNewCompleteLines(file, length);
         if (text.isEmpty()) {
             return;
         }
-        // 追加前先判断页面是否停留在最后一行，只有用户正看最新记录时才滚到底部
-        String script = "(function(){var t=" + JSONObject.quote(text)
-                + ";var se=document.scrollingElement||document.documentElement||document.body;"
-                + "var atBottom=(se.scrollTop+window.innerHeight>=se.scrollHeight-4);"
-                + "var r='';"
-                + "if(window.__logFilter){r=window.__logFilter.append(t);}"
-                + "else{var p=document.querySelector('pre');"
-                + "if(!p){p=document.createElement('pre');document.body.appendChild(p);}"
-                + "p.appendChild(document.createTextNode(t));}"
-                + "return r+'|'+(atBottom?1:0);})()";
-        mWebView.evaluateJavascript(script, value -> {
-            String result = decodeJsString(value);
-            boolean atBottom = result.endsWith("|1");
-            if (result.endsWith("|1") || result.endsWith("|0")) {
-                result = result.substring(0, result.length() - 2);
-            }
-            handleFilterStatusText(result);
-            if (atBottom) {
-                // 文本追加后布局延后生效，稍后再滚动到底部
-                autoScrollHandler.postDelayed(mWebView::scrollToBottom, 100);
-            }
-        });
+        String script = buildAppendLinesJs(text);
+        evaluateJs(script);
     }
 
-    /** 页面加载完成后注入筛选脚本并恢复当前关键字。 */
-    private void injectFilterScriptAndApply() {
-        if (isFinishing() || isDestroyed()) {
-            return;
-        }
-        filterScriptReady = false;
-        mWebView.evaluateJavascript(FILTER_INIT_JS, value -> {
-            filterScriptReady = true;
-            applyFilterKeyword();
-        });
+    private String buildAppendLinesJs(String text) {
+        // 只把新行推入 JS 队列，由 __sesameFlush 每 120ms 追加一行，形成逐条流出的效果
+        return "(function(){"
+                + "if(window.__sesamePushLines){window.__sesamePushLines(" + JSONObject.quote(text) + ");}"
+                + "})()";
     }
 
-    /** 把当前 filterKeyword 应用到页面并刷新状态提示。 */
-    private void applyFilterKeyword() {
-        if (!filterScriptReady) {
-            return;
-        }
-        String script = "(function(){var f=window.__logFilter;if(!f)return '';return f.setKw("
-                + JSONObject.quote(filterKeyword) + "," + filterMatchAll + ");})()";
-        mWebView.evaluateJavascript(script, this::handleFilterStatusResult);
-    }
-
-    private void updateFilterModeView() {
-        if (btnLogFilterMode != null) {
-            btnLogFilterMode.setText(filterMatchAll ? R.string.log_filter_mode_all : R.string.log_filter_mode_any);
-        }
-    }
-
-    private void handleFilterStatusResult(String value) {
-        handleFilterStatusText(decodeJsString(value));
-    }
-
-    private void handleFilterStatusText(String text) {
-        if (text == null || !text.contains("|")) {
-            return;
-        }
-        String[] parts = text.split("\\|", 2);
-        if (filterKeyword == null || filterKeyword.isEmpty()) {
-            tvLogFilterStatus.setText("");
-        } else {
-            tvLogFilterStatus.setText(getString(R.string.log_filter_count, parts[0], parts[1]));
-        }
-    }
-
-    private static String decodeJsString(String value) {
-        if (value == null) {
-            return "";
-        }
-        try {
-            return new JSONArray("[" + value + "]").optString(0);
-        } catch (Throwable t) {
-            return value;
-        }
-    }
-
-    private void applyFilterFromInput() {
-        if (etLogFilter == null) {
-            return;
-        }
-        String keyword = etLogFilter.getText().toString().trim();
-        etLogFilter.setText(keyword);
-        etLogFilter.setSelection(keyword.length());
-        filterKeyword = keyword;
-        applyFilterKeyword();
-        hideKeyboard();
-    }
-
-    private void clearFilter() {
-        if (etLogFilter != null) {
-            etLogFilter.setText("");
-        }
-        filterKeyword = "";
-        filterMatchAll = false;
-        updateFilterModeView();
-        if (layoutLogFilter != null) {
-            layoutLogFilter.setVisibility(View.GONE);
-        }
-        if (tvLogFilterStatus != null) {
-            tvLogFilterStatus.setText("");
-        }
-        applyFilterKeyword();
-        hideKeyboard();
-    }
-
-    private void toggleFilterBar() {
-        if (layoutLogFilter == null) {
-            return;
-        }
-        if (layoutLogFilter.getVisibility() == View.VISIBLE) {
-            layoutLogFilter.setVisibility(View.GONE);
-            hideKeyboard();
-            return;
-        }
-        layoutLogFilter.setVisibility(View.VISIBLE);
-        etLogFilter.setText(filterKeyword);
-        etLogFilter.requestFocus();
-        etLogFilter.postDelayed(() -> {
-            InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
-            if (imm != null) {
-                imm.showSoftInput(etLogFilter, InputMethodManager.SHOW_IMPLICIT);
-            }
-        }, 150);
-    }
-
-    private void hideKeyboard() {
-        if (etLogFilter == null) {
-            return;
-        }
-        InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
-        if (imm != null) {
-            imm.hideSoftInputFromWindow(etLogFilter.getWindowToken(), 0);
-        }
-        etLogFilter.clearFocus();
+    /**
+     * 把纯文本 <pre> 重渲染为带样式行，时间着色，关键字高亮，并定义后续追加用的格式化函数。
+     */
+    private String buildRenderInitJs(String keyword) {
+        String kw = JSONObject.quote(keyword == null ? "" : keyword);
+        return "(function(){"
+                // 注入样式：时间戳蓝色、命中黄色、新日志淡入上移（流体）
+                + "if(!document.getElementById('sesame-log-style')){"
+                + "var st=document.createElement('style');st.id='sesame-log-style';"
+                + "st.textContent='body{margin:6px 8px;color:#222;font-size:14px;}'"
+                + "+'.log-line{white-space:pre-wrap;word-break:break-all;line-height:1.6em;margin-bottom:2px;}'"
+                + "+'.log-time{color:#E91E63;font-weight:bold;margin-right:6px;}'"
+                + "+'mark.log-hit{background:#FFEB3B;color:#000;}'"
+                + "+'.log-enter{animation:sesameIn .3s ease-out;}'"
+                + "+'@keyframes sesameIn{from{opacity:0;transform:translateY(10px);}to{opacity:1;transform:none;}}';"
+                + "document.head.appendChild(st);}"
+                // 查询过滤：只显示匹配行，其余隐藏；清洗查询词时恢复全部
+                + "window.__sesameLineMatches=function(raw){"
+                + "var kw=window.__sesameKw||'';"
+                + "if(!kw){return true;}"
+                + "return String(raw).toLowerCase().indexOf(kw.toLowerCase())>=0;};"
+                + "window.__sesameApplyFilter=function(){"
+                + "var root=document.getElementById('sesame-log-root');"
+                + "if(!root){return 0;}"
+                + "var lines=root.querySelectorAll('.log-line');var n=0;"
+                + "for(var i=0;i<lines.length;i++){"
+                + "var raw=lines[i].getAttribute('data-raw');"
+                + "if(raw===null){raw=lines[i].textContent;lines[i].setAttribute('data-raw',raw);}"
+                + "var show=window.__sesameLineMatches(raw);"
+                + "lines[i].style.display=show?'':'none';"
+                + "if(show){lines[i].innerHTML=window.__sesameFmtLine?window.__sesameFmtLine(raw):raw;n++;}"
+                + "}return n;};"
+                // 逐条流出队列：每次只取一行追加，避免一次性出现一大片
+                + "window.__sesameQueue=[];"
+                + "window.__sesameFlushing=false;"
+                + "window.__sesameFlushDelay=120;"
+                + "window.__sesamePushLines=function(raw){"
+                + "var parts=String(raw).split('\\n');"
+                + "for(var i=0;i<parts.length;i++){"
+                + "if(parts[i].length===0&&i===parts.length-1){break;}"
+                + "window.__sesameQueue.push(parts[i]);}"
+                + "window.__sesameFlushDelay=120;"
+                + "if(!window.__sesameFlushing){window.__sesameFlushing=true;window.__sesameFlush();}};"
+                + "window.__sesameFlush=function(){"
+                + "var root=document.getElementById('sesame-log-root');"
+                + "if(!root){window.__sesameFlushing=false;return;}"
+                + "if(window.__sesameQueue.length===0){window.__sesameFlushing=false;return;}"
+                + "var line=window.__sesameQueue.shift();"
+                + "var d=document.createElement('div');d.className='log-line log-enter';"
+                + "d.setAttribute('data-raw',line);"
+                + "d.innerHTML=window.__sesameFmtLine?window.__sesameFmtLine(line):line;"
+                + "if(window.__sesameLineMatches&&!window.__sesameLineMatches(line)){d.style.display='none';}"
+                + "root.appendChild(d);"
+                + "window.scrollTo(0,document.body.scrollHeight);"
+                + "setTimeout(window.__sesameFlush,window.__sesameFlushDelay);};"
+                // 行格式化函数：2026-12-12 10:00:00.000 或 12-12 10:00:00.000 形式的时间着色 + 关键字高亮
+                + "window.__sesameFmtLine=function(raw){"
+                + "var s=String(raw==null?'':raw);"
+                + "var kw=window.__sesameKw||'';"
+                + "var m=s.match(/^(\\d{2}:\\d{2}:\\d{2}\\.\\d{3})(.*)$/);"
+                + "var time=m?m[1]:'';var body=m?m[2]:s;"
+                + "var outHtml=time?('<span class=\"log-time\">'+time+'</span>'):'';"
+                + "if(kw){"
+                + "var lowerBody=body.toLowerCase();var lowerKw=kw.toLowerCase();var pos=0;var idx;"
+                + "while((idx=lowerBody.indexOf(lowerKw,pos))>=0){"
+                + "outHtml+=escapeHtml(body.substring(pos,idx));"
+                + "outHtml+='<mark class=\"log-hit\">'+escapeHtml(body.substring(idx,idx+kw.length))+'</mark>';"
+                + "pos=idx+kw.length;}"
+                + "outHtml+=escapeHtml(body.substring(pos));"
+                + "}else{outHtml+=escapeHtml(body);}"
+                + "return outHtml;};"
+                + "function escapeHtml(t){return String(t).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}"
+                + "window.__sesameKw=" + kw + ";"
+                // 读取原始 <pre> 文本并按行重建
+                + "var pre=document.querySelector('pre');"
+                + "var rawText=pre?pre.textContent:'';"
+                + "var root=document.getElementById('sesame-log-root');"
+                + "if(!root){root=document.createElement('div');root.id='sesame-log-root';"
+                + "document.body.appendChild(root);}"
+                + "root.innerHTML='';"
+                + "pre.style.display='none';"
+                + "var lines=rawText.split('\\n');"
+                + "while(lines.length>0&&lines[lines.length-1].length===0){lines.pop();}"
+                + "for(var i=0;i<lines.length;i++){var d=document.createElement('div');"
+                + "d.className='log-line';d.setAttribute('data-raw',lines[i]);"
+                + "d.innerHTML=window.__sesameFmtLine(lines[i]);root.appendChild(d);}"
+                // 打开直接定位到底部（最新日志）
+                + "window.scrollTo(0,document.body.scrollHeight);"
+                + "})()";
     }
 
     /**
@@ -469,41 +430,25 @@ public class HtmlViewerActivity extends BaseActivity {
      * 尚未加载过配置时（例如刚启动就直接查看记录），仅在已有当前账号的情况下按账号加载一次。
      */
     private int getAutoScrollSeconds() {
-        ensureBaseConfigLoaded();
         IntegerModelField field = BaseModel.getLogAutoScrollSeconds();
+        if (field == null) {
+            String uid = UserIdMap.getCurrentUid();
+            try {
+                Model.initAllModel();
+                // 没有当前账号时跳过加载，避免记录页产生误导性的“加载配置: 默认”日志
+                if (uid != null && !uid.isEmpty()) {
+                    ConfigV2.load(uid);
+                }
+            } catch (Throwable ignored) {
+            }
+            field = BaseModel.getLogAutoScrollSeconds();
+        }
         Integer value = field == null ? null : field.getValue();
         return value == null ? 0 : Math.max(0, value);
     }
 
-    /** 读取账号配置里的记录页字体缩放，0=未设置。 */
-    private int getSavedTextZoom() {
-        ensureBaseConfigLoaded();
-        IntegerModelField field = BaseModel.getLogViewerTextZoom();
-        Integer value = field == null ? null : field.getValue();
-        return value == null ? 0 : value;
-    }
-
-    /** 尚未加载配置时按当前账号初始化一次模型与配置。 */
-    private void ensureBaseConfigLoaded() {
-        if (BaseModel.getLogAutoScrollSeconds() != null && BaseModel.getLogViewerTextZoom() != null) {
-            return;
-        }
-        String uid = UserIdMap.getCurrentUid();
-        try {
-            Model.initAllModel();
-            // 没有当前账号时跳过加载，避免记录页产生误导性的“加载配置: 默认”日志
-            if (uid != null && !uid.isEmpty()) {
-                ConfigV2.load(uid);
-            }
-        } catch (Throwable ignored) {
-        }
-    }
-
     @Override
     public boolean onCreateOptionsMenu(Menu menu) {
-        MenuItem filterItem = menu.add(0, 9, 0, R.string.log_filter);
-        filterItem.setIcon(R.drawable.ic_menu_search);
-        filterItem.setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS);
         menu.add(0, 1, 1, getString(R.string.export_file));
         if (canClear) {
             menu.add(0, 2, 2, getString(R.string.clear_file));
@@ -512,8 +457,6 @@ public class HtmlViewerActivity extends BaseActivity {
         menu.add(0, 4, 4, getString(R.string.copy_the_url));
         menu.add(0, 5, 5, getString(R.string.scroll_to_top));
         menu.add(0, 6, 6, getString(R.string.scroll_to_bottom));
-        menu.add(0, 7, 7, getString(R.string.zoom_out_font));
-        menu.add(0, 8, 8, getString(R.string.zoom_in_font));
         return super.onCreateOptionsMenu(menu);
     }
 
@@ -539,6 +482,9 @@ public class HtmlViewerActivity extends BaseActivity {
                         File file = new File(path);
                         if (FileUtil.clearFile(file)) {
                             ToastUtil.show(this, "文件已清空");
+                            // 清空后重建渲染基线，让 JS 端重新渲染空内容
+                            logReadOffset = -1;
+                            logPendingBytes = null;
                             mWebView.reload();
                         }
                     }
@@ -572,41 +518,7 @@ public class HtmlViewerActivity extends BaseActivity {
             case 6:
                 mWebView.scrollToBottom();
                 break;
-
-            case 7:
-                changeTextZoom(-TEXT_ZOOM_STEP);
-                break;
-
-            case 8:
-                changeTextZoom(TEXT_ZOOM_STEP);
-                break;
-
-            case 9:
-                toggleFilterBar();
-                break;
         }
         return true;
-    }
-
-    private void changeTextZoom(int delta) {
-        if (textZoom <= 0) {
-            int saved = getSavedTextZoom();
-            textZoom = saved > 0 ? saved : 100;
-        }
-        int next = Math.max(TEXT_ZOOM_MIN, Math.min(TEXT_ZOOM_MAX, textZoom + delta));
-        if (next == textZoom) {
-            return;
-        }
-        textZoom = next;
-        applyTextZoom();
-        ensureBaseConfigLoaded();
-        IntegerModelField field = BaseModel.getLogViewerTextZoom();
-        if (field != null) {
-            field.setValue(textZoom);
-            String uid = UserIdMap.getCurrentUid();
-            if (uid != null && !uid.isEmpty()) {
-                ConfigV2.save(uid, false);
-            }
-        }
     }
 }

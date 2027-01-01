@@ -1,0 +1,9 @@
+# 自定义 UI 锁定规则
+# 同步上游（git merge）时，以下文件若与上游同时被修改，自动保留本分支(custom)的版本，不产生冲突。
+# 生效前提：本机执行过 git config merge.keepui.driver true（sync-upstream 脚本会自动设置）。
+# 注意：只在 merge 同步方式下方向正确；不要用 rebase 同步（rebase 时 ours/theirs 会反过来）。
+app/src/main/java/io/github/Dragon813/sesame/ui/HtmlViewerActivity.java merge=keepui
+app/src/main/res/layout/activity_html_viewer.xml merge=keepui
+app/src/main/res/drawable/log_search_bg.xml merge=keepui
+app/src/main/res/drawable/log_switch_bg.xml merge=keepui
+app/src/main/res/drawable/log_toolbar_button_bg.xml merge=keepui

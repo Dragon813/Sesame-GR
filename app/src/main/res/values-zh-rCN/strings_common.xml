@@ -29,6 +29,12 @@
     <string name="unactivated">未激活</string>
     <string name="tips">提示</string>
     <string name="btn_understood">我知道了</string>
+    <string name="btn_no_remind">不再提示</string>
+    <string name="search_log">搜索日志</string>
+    <string name="btn_search">查询</string>
+    <string name="btn_top">顶部</string>
+    <string name="btn_bottom">底部</string>
+    <string name="auto_refresh">自动刷新</string>
     <string name="hide_the_application_icon">隐藏图标</string>
     <string name="language_simplified_chinese">始终使用中文</string>
     <string name="view_error_log_file">查看异常日志</string>

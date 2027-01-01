@@ -7,6 +7,7 @@ import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Paint;
 import android.net.Uri;
@@ -90,6 +91,16 @@ public class MainActivity extends BaseActivity {
     private volatile String latestReleaseUrl;
 
     private volatile String latestApkUrl;
+
+    private static final String PREFS_NAME = "main_activity_prefs";
+
+    /** 记录已在哪个版本点了「不再提示」；版本更新后标识变化，提示会重新弹出 */
+    private static final String KEY_START_MESSAGE_SHOWN_VERSION = "start_message_shown_version";
+
+    /** 启动提示用的版本标识：versionName + versionCode，用于判断是否为新版本/新安装 */
+    private String startMessageVersionTag() {
+        return BuildConfig.VERSION_NAME + "(" + BuildConfig.VERSION_CODE + ")";
+    }
 
     private static final String LATEST_RELEASE_API = "https://api.github.com/repos/Dragon813/Sesame-GR/releases/latest";
 
@@ -187,16 +198,30 @@ public class MainActivity extends BaseActivity {
         } else {
             registerReceiver(broadcastReceiver, intentFilter);
         }
-        AlertDialog.Builder builder = new AlertDialog.Builder(this);
-        builder.setTitle(R.string.tips);
-        // 启动提示（含更新日志）内容较大，放在 res/raw/start_message.txt，避免 strings.xml 超大字符串触发 STRING_TOO_LARGE
-        builder.setMessage(readRawText(R.raw.start_message));
-        builder.setPositiveButton(R.string.btn_understood, (dialog, which) -> dialog.dismiss());
-        AlertDialog alertDialog = builder.create();
-        alertDialog.show();
-        Button positiveButton = alertDialog.getButton(DialogInterface.BUTTON_POSITIVE);
-        if (positiveButton != null) {
-            positiveButton.setTextColor(ContextCompat.getColor(this, R.color.button));
+        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        String shownVersion = prefs.getString(KEY_START_MESSAGE_SHOWN_VERSION, "");
+        final String versionTag = startMessageVersionTag();
+        // 仅当当前版本已点过「不再提示」时跳过；版本更新或重新安装后重新弹出
+        if (!versionTag.equals(shownVersion)) {
+            AlertDialog.Builder builder = new AlertDialog.Builder(this);
+            builder.setTitle(R.string.tips);
+            // 启动提示（含更新日志）内容较大，放在 res/raw/start_message.txt，避免 strings.xml 超大字符串触发 STRING_TOO_LARGE
+            builder.setMessage(readRawText(R.raw.start_message));
+            builder.setNegativeButton(R.string.btn_no_remind, (dialog, which) -> {
+                prefs.edit().putString(KEY_START_MESSAGE_SHOWN_VERSION, versionTag).apply();
+                dialog.dismiss();
+            });
+            builder.setPositiveButton(R.string.btn_understood, (dialog, which) -> dialog.dismiss());
+            AlertDialog alertDialog = builder.create();
+            alertDialog.show();
+            Button negativeButton = alertDialog.getButton(DialogInterface.BUTTON_NEGATIVE);
+            if (negativeButton != null) {
+                negativeButton.setTextColor(ContextCompat.getColor(this, R.color.button));
+            }
+            Button positiveButton = alertDialog.getButton(DialogInterface.BUTTON_POSITIVE);
+            if (positiveButton != null) {
+                positiveButton.setTextColor(ContextCompat.getColor(this, R.color.button));
+            }
         }
         prewarmWebView();
         checkUpdate();
