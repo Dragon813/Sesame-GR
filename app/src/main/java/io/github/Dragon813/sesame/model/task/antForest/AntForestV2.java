@@ -194,6 +194,9 @@ public class AntForestV2 extends ModelTask {
     private BooleanModelField collectWateringBubble;
     private BooleanModelField batchRobEnergy;
     private BooleanModelField balanceNetworkDelay;
+    // 自定义：拟人化节奏（防受限）
+    private ChoiceModelField humanizeMode;
+    private int humanizeFriendCount = 0;
     //PK能量
     private BooleanModelField pkEnergy;
     private ChoiceModelField whackModeName;
@@ -335,10 +338,11 @@ public class AntForestV2 extends ModelTask {
         modelFields.addField(collectInterval = new StringModelField("collectInterval", "收取间隔" + "(毫秒或毫秒范围)", "1000" + "-1500"));
         modelFields.addField(doubleCollectInterval = new StringModelField("doubleCollectInterval", "双击间隔(毫秒或毫秒范围)", "50-150"));
         modelFields.addField(balanceNetworkDelay = new BooleanModelField("balanceNetworkDelay", "平衡网络延迟", true));
+        modelFields.addField(humanizeMode = new ChoiceModelField("humanizeMode", "拟人化 | 节奏(防受限)", HumanizeMode.GENTLE, HumanizeMode.nickNames));
         modelFields.addField(advanceTime = new IntegerModelField("advanceTime", "提前时间(毫秒)", 0, Integer.MIN_VALUE, 500));
         modelFields.addField(tryCount = new IntegerModelField("tryCount", "尝试收取(次数)", 1, 0, 10));
         modelFields.addField(retryInterval = new IntegerModelField("retryInterval", "重试间隔(毫秒)", 1000, 0, 10000));
-        modelFields.addField(drawGameCenterAward = new BooleanModelField("drawGameCenterAward", "森林乐园 | 游戏宝箱", false));
+        modelFields.addField(drawGameCenterAward = new BooleanModelField("drawGameCenterAward", "森林乐园 | 游戏宝箱", true));
         modelFields.addField(CollectBombEnergyLimit = new IntegerModelField("CollectBombEnergyLimit", "单个炸弹能量大于该值收取", 0, 0, 100000));
         modelFields.addField(continuousUseDoubleClick = new BooleanModelField("continuousUseDoubleClick", "连续兑换使用 | 双击卡", false));
         modelFields.addField(continuousUseStealthCard = new BooleanModelField("continuousUseStealthCard", "连续兑换使用 | 隐身卡", false));
@@ -471,6 +475,7 @@ public class AntForestV2 extends ModelTask {
             taskCount.set(0);
             selfId = UserIdMap.getCurrentUid();
             hasErrorWait = false;
+            humanizeFriendCount = 0;
 
             if (waterFriendEnergyFirst.getValue()) {
                 waterFriendEnergy();
@@ -1789,6 +1794,41 @@ public class AntForestV2 extends ModelTask {
         return null;
     }
 
+    /** 拟人化节奏：模拟真人收能量的停顿，降低被风控识别为脚本的概率。 */
+    public static class HumanizeMode {
+        public static final int OFF = 0;
+        public static final int GENTLE = 1;
+        public static final int CONSERVATIVE = 2;
+        public static final String[] nickNames = {"关闭", "温和(每20-30人休息5-15秒)", "保守(每10-15人休息15-40秒)"};
+    }
+
+    /**
+     * 拟人化节流：累计处理若干好友后随机休息一段时间。
+     * 账号受限或出现异常等待时不再休息，避免无谓耗时。
+     */
+    private void humanizePauseIfNeeded() {
+        try {
+            int mode = humanizeMode == null ? HumanizeMode.OFF : humanizeMode.getValue();
+            if (mode == HumanizeMode.OFF || hasErrorWait || isForestRestricted()) {
+                return;
+            }
+            humanizeFriendCount++;
+            int batch = mode == HumanizeMode.CONSERVATIVE
+                    ? RandomUtil.nextInt(10, 16)
+                    : RandomUtil.nextInt(20, 31);
+            if (humanizeFriendCount < batch) {
+                return;
+            }
+            humanizeFriendCount = 0;
+            int sleepMs = mode == HumanizeMode.CONSERVATIVE
+                    ? RandomUtil.nextInt(15000, 40001)
+                    : RandomUtil.nextInt(5000, 15001);
+            Log.record("蚂蚁森林🐢拟人化休息" + (sleepMs / 1000) + "秒");
+            TimeUtil.sleep(sleepMs);
+        } catch (Throwable ignored) {
+        }
+    }
+
     private void collectFriendsEnergy(List<String> idList, String getType) {
         collectFriendsEnergy(idList, getType, null);
     }
@@ -1835,6 +1875,11 @@ public class AntForestV2 extends ModelTask {
             }
             for (int i = 0, len = jaFriendRanking.length(); i < len; i++) {
                 try {
+                    // 自定义：拟人化节奏，按批次随机停顿
+                    humanizePauseIfNeeded();
+                    if (hasErrorWait || isForestRestricted()) {
+                        break;
+                    }
                     JSONObject friendObject = jaFriendRanking.getJSONObject(i);
                     String userId = friendObject.getString("userId");
                     if (Objects.equals(userId, selfId)) {

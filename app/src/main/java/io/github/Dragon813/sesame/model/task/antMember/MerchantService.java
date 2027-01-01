@@ -3,11 +3,14 @@ package io.github.Dragon813.sesame.model.task.antMember;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.util.Calendar;
 import java.util.Objects;
 
+import io.github.Dragon813.sesame.data.RuntimeInfo;
 import io.github.Dragon813.sesame.model.extensions.ExtensionsHandle;
 import io.github.Dragon813.sesame.util.Log;
 import io.github.Dragon813.sesame.util.MessageUtil;
+import io.github.Dragon813.sesame.util.RandomUtil;
 import io.github.Dragon813.sesame.util.Status;
 import io.github.Dragon813.sesame.util.TimeUtil;
 
@@ -15,9 +18,17 @@ public class MerchantService {
     private static final String TAG = MerchantService.class.getSimpleName();
 
     public static Boolean transcodeCheck() {
+        // 1009 访问被拒绝（账号无商家权限/未开通）当天只提示一次，避免每轮重复请求
+        if (Status.hasFlagToday("merchant::transcodeRejected")) {
+            return false;
+        }
         try {
             JSONObject jo = new JSONObject(MerchantServiceRpcCall.transcodeCheck());
             if (!MessageUtil.checkSuccess(TAG, jo)) {
+                if (jo.optInt("error") == 1009 || "1009".equals(jo.optString("errorTip"))) {
+                    Status.flagToday("merchant::transcodeRejected");
+                    Log.record("商家服务🏪访问被拒绝(1009)，当前账号无商家权限或未开通，今日不再重试");
+                }
                 return false;
             } jo = jo.getJSONObject("data"); if (jo.optBoolean("isOpened")) {
                 return true;
@@ -30,7 +41,12 @@ public class MerchantService {
     private static void zcjSignIn() {
         if (Status.hasFlagToday("zcj::signIn")) {
             return;
-        } try {
+        }
+        // 拟人化：每天在 08:00-22:00 内随机挑一个时刻签到，避免固定时间点触发风控
+        if (!inRandomSignWindow()) {
+            return;
+        }
+        try {
             JSONObject jo = new JSONObject(MerchantServiceRpcCall.zcjSignInQuery());
             if (!MessageUtil.checkSuccess(TAG, jo)) {
                 return;
@@ -50,6 +66,39 @@ public class MerchantService {
         } catch (Throwable t) {
             Log.error(TAG, "zcjSignIn err:"); Log.printStackTrace(TAG, t);
         }
+    }
+
+    /** 今天是否已到随机签到时刻（08:00-22:00 内随机，22:00 后兜底直接签）。 */
+    private static boolean inRandomSignWindow() {
+        long now = System.currentTimeMillis();
+        Calendar nowCal = Calendar.getInstance();
+        if (nowCal.get(Calendar.HOUR_OF_DAY) >= 22) {
+            return true;
+        }
+        long target = RuntimeInfo.getInstance().getLong("zcjSignTarget", 0);
+        if (!isSameDay(target, now)) {
+            Calendar startCal = Calendar.getInstance();
+            startCal.set(Calendar.HOUR_OF_DAY, 8);
+            startCal.set(Calendar.MINUTE, 0);
+            startCal.set(Calendar.SECOND, 0);
+            startCal.set(Calendar.MILLISECOND, 0);
+            // 08:00 起随机 0~14 小时
+            target = startCal.getTimeInMillis() + RandomUtil.nextInt(0, 14 * 60 * 60 * 1000);
+            RuntimeInfo.getInstance().put("zcjSignTarget", target);
+        }
+        return now >= target;
+    }
+
+    private static boolean isSameDay(long a, long b) {
+        if (a <= 0) {
+            return false;
+        }
+        Calendar ca = Calendar.getInstance();
+        ca.setTimeInMillis(a);
+        Calendar cb = Calendar.getInstance();
+        cb.setTimeInMillis(b);
+        return ca.get(Calendar.YEAR) == cb.get(Calendar.YEAR)
+                && ca.get(Calendar.DAY_OF_YEAR) == cb.get(Calendar.DAY_OF_YEAR);
     }
 
     public static void taskListQueryV2() {
