@@ -120,6 +120,24 @@ public class NewRpcBridge implements RpcBridge {
     }
 
     /* 已知良性响应不记错误日志：广告SDK(xlightPlugin)无success字段属其协议常态(流量风控) */
+    /**
+     * Proxy 的 hashCode/equals/toString 会以 args==null 或 length==0 调用 InvocationHandler，
+     * 直接读 args.length 会抛 NPE（debugMode 抓包把回调代理当 map key 时必现）。
+     */
+    private static Object handleObjectMethod(Object proxy, Method method, Object[] args) {
+        String name = method.getName();
+        if ((args == null || args.length == 0) && "hashCode".equals(name)) {
+            return System.identityHashCode(proxy);
+        }
+        if ((args == null || args.length == 0) && "toString".equals(name)) {
+            return "SesameRpcCallback@" + Integer.toHexString(System.identityHashCode(proxy));
+        }
+        if (args != null && args.length == 1 && "equals".equals(name)) {
+            return proxy == args[0];
+        }
+        return null;
+    }
+
     private static boolean isSilencedRpcError(String method) {
         return "com.alipay.adexchange.ad.facade.xlightPlugin".equals(method);
     }
@@ -146,6 +164,10 @@ public class NewRpcBridge implements RpcBridge {
                         Proxy.newProxyInstance(loader, bridgeCallbackClazzArray, new InvocationHandler() {
                             @Override
                             public Object invoke(Object proxy, Method innerMethod, Object[] args) {
+                                Object objectResult = handleObjectMethod(proxy, innerMethod, args);
+                                if (objectResult != null) {
+                                    return objectResult;
+                                }
                                 if (args != null && args.length == 1 && "sendJSONResponse".equals(innerMethod.getName())) {
                                     try {
                                         result[0] = (String) XposedHelpers.callMethod(args[0], "toJSONString");
@@ -187,7 +209,11 @@ public class NewRpcBridge implements RpcBridge {
                                 newRpcInstance, method, false, false, "json", parseObjectMethod.invoke(null, "{\"__apiCallStartTime\":" + System.currentTimeMillis() + ",\"apiCallLink\":\"XRiverNotFound\",\"execEngine\":\"XRiver\",\"operationType\":\"" + method + "\",\"requestData\":" + data + (relation == null ? "" : ",\"relationLocal\":" + relation) + "}"), "", null, true, false, 0, false, "", null, null, null, Proxy.newProxyInstance(loader, bridgeCallbackClazzArray, new InvocationHandler() {
                                     @Override
                                     public Object invoke(Object proxy, Method innerMethod, Object[] args) {
-                                        if (args.length == 1 && "sendJSONResponse".equals(innerMethod.getName())) {
+                                        Object objectResult = handleObjectMethod(proxy, innerMethod, args);
+                                        if (objectResult != null) {
+                                            return objectResult;
+                                        }
+                                        if (args != null && args.length == 1 && "sendJSONResponse".equals(innerMethod.getName())) {
                                             try {
                                                 Object obj = args[0];
                                                 rpcEntity.setResponseObject(obj, (String) XposedHelpers.callMethod(obj, "toJSONString"));
@@ -292,7 +318,11 @@ public class NewRpcBridge implements RpcBridge {
                                     newRpcInstance, method, false, false, "json", parseObjectMethod.invoke(null, "{\"__apiCallStartTime\":" + System.currentTimeMillis() + ",\"apiCallLink\":\"XRiverNotFound\",\"execEngine\":\"XRiver\",\"operationType\":\"" + method + "\",\"requestData\":" + args + "}"), "", null, true, false, 0, false, "", null, null, null, Proxy.newProxyInstance(loader, bridgeCallbackClazzArray, new InvocationHandler() {
                                         @Override
                                         public Object invoke(Object proxy, Method innerMethod, Object[] innerArgs) {
-                                            if (innerArgs.length == 1 && "sendJSONResponse".equals(innerMethod.getName())) {
+                                            Object objectResult = handleObjectMethod(proxy, innerMethod, innerArgs);
+                                            if (objectResult != null) {
+                                                return objectResult;
+                                            }
+                                            if (innerArgs != null && innerArgs.length == 1 && "sendJSONResponse".equals(innerMethod.getName())) {
                                                 try {
                                                     synchronized (rpcEntity) {
                                                         Object obj = innerArgs[0];

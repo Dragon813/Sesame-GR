@@ -407,7 +407,7 @@ public class GameCenter {
             if (round > 1) {
                 TimeUtil.sleep(500 + (long) (Math.random() * 1500));
             }
-            JSONObject home = json(GameCenterRpcCall.queryP2eHomePage());
+            JSONObject home = json(GameCenterRpcCall.queryP2eHomePage(GameCenterRpcCall.GAME_CENTER_P2E_PAGE_SOURCE));
             JSONObject taskPage = json(GameCenterRpcCall.queryP2eTaskList(sessionId));
             boolean homeOk = ok(home);
             boolean taskOk = ok(taskPage);
@@ -450,6 +450,10 @@ public class GameCenter {
             if (round == 1 && tasks.isEmpty()) {
                 Log.i("游戏中心🎮[赚现金暂无任务模块]");
                 return true;
+            }
+            if (round == 1) {
+                Log.i("游戏中心🎮赚现金任务列表[来源=" + GameCenterRpcCall.GAME_CENTER_P2E_PAGE_SOURCE
+                        + "][任务数=" + tasks.size() + "]");
             }
 
             int completed = 0;
@@ -1441,7 +1445,7 @@ public class GameCenter {
                 return fromLink;
             }
         }
-        return GameCenterRpcCall.GAME_CENTER_P2E_SOURCE;
+        return GameCenterRpcCall.GAME_CENTER_P2E_PAGE_SOURCE;
     }
 
     private static String oriChInfoOf(JSONObject task) {
@@ -1449,7 +1453,7 @@ public class GameCenter {
         if (info.isEmpty() || "null".equals(info)) {
             info = task.optString("oriChInfo", "");
         }
-        return info.isEmpty() || "null".equals(info) ? "ch_appcenter__chsub_9patch" : info;
+        return info.isEmpty() || "null".equals(info) ? GameCenterRpcCall.GAME_CENTER_P2E_PAGE_SOURCE : info;
     }
 
     private static JSONObject json(String text) {
