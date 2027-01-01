@@ -18,6 +18,7 @@ import io.github.Dragon813.sesame.model.task.antStall.AntStall;
 import io.github.Dragon813.sesame.model.task.friend.FriendModel;
 import io.github.Dragon813.sesame.model.task.greenFinance.GreenFinance;
 import io.github.Dragon813.sesame.model.task.greenplant.GreenPlant;
+import io.github.Dragon813.sesame.model.task.digcash.DigCash;
 import io.github.Dragon813.sesame.model.task.protectEcology.ProtectEcology;
 import io.github.Dragon813.sesame.model.task.wanzhuan.WanzhuanAlipay;
 import lombok.Getter;
@@ -43,6 +44,7 @@ public class ModelOrder {
         clazzList.add(AnswerAI.class);
         clazzList.add(WanzhuanAlipay.class);
         clazzList.add(GreenPlant.class);
+        clazzList.add(DigCash.class);
 
         ExtensionsHandle.handleAlphaRequest("ModelOrder", "addExtensionsClass", clazzList);
     }
