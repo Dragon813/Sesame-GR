@@ -35,6 +35,7 @@ public class GreenPlant extends ModelTask {
     private static BooleanModelField enableAutoWater;
     private static BooleanModelField enableGuangTask;
     private static BooleanModelField enableSubscribeTask;
+    private static BooleanModelField enableLottery;
     private static IntegerModelField maxWaterTimes;
     /** 任务黑名单：界面按任务名字多选，保存任务代码（与神奇物种/庄园同款设计） */
     private static SelectModelField greenPlantTaskBlacklist;
@@ -54,6 +55,7 @@ public class GreenPlant extends ModelTask {
         ModelFields modelFields = new ModelFields();
         modelFields.addField(enableGuangTask = new BooleanModelField("enableGuangTask", "做逛任务领水滴(浏览商品200g)", true));
         modelFields.addField(enableSubscribeTask = new BooleanModelField("enableSubscribeTask", "做订阅任务领水滴(1500g)", true));
+        modelFields.addField(enableLottery = new BooleanModelField("enableLottery", "自动抽奖领水滴(每次+50g)", true));
         modelFields.addField(enableAutoWater = new BooleanModelField("enableAutoWater", "自动浇完现有水滴", true));
         modelFields.addField(maxWaterTimes = new IntegerModelField("maxWaterTimes",
                 "浇水次数上限(0=不限制；1次=浇10g)", 0, 0, 999));
@@ -93,6 +95,9 @@ public class GreenPlant extends ModelTask {
 
             // 做任务赚水滴
             doTasks();
+
+            // 抽奖领水滴（先抽再浇，抽到的水滴直接进浇水额度）
+            doLottery();
 
             // 浇水
             if (enableAutoWater == null || !Boolean.FALSE.equals(enableAutoWater.getValue())) {
@@ -244,9 +249,47 @@ public class GreenPlant extends ModelTask {
         }
     }
 
+    /** 抽奖领水滴：每次+50g，失败（次数用完）即停 */
+    private void doLottery() {
+        try {
+            if (enableLottery != null && Boolean.FALSE.equals(enableLottery.getValue())) {
+                return;
+            }
+            int drawn = 0;
+            int total = 0;
+            for (int i = 0; i < 10; i++) {
+                humanDelay(2, 6);
+                String s = GreenPlantRpcCall.plantAward("LOTTERY");
+                if (s == null) {
+                    break;
+                }
+                JSONObject jo = new JSONObject(s);
+                if (!jo.optBoolean("success")) {
+                    if (drawn > 0) {
+                        Log.other(TAG + "🎰抽奖结束: " + jo.optString("resultDesc", jo.optString("resultCode")));
+                    }
+                    break;
+                }
+                int got = 0;
+                try {
+                    got = Integer.parseInt(jo.optString("awardWater", "0"));
+                } catch (NumberFormatException ignored) {
+                }
+                if (got <= 0) {
+                    break;
+                }
+                drawn++;
+                total += got;
+                Log.other(TAG + "🎰抽奖第" + drawn + "次 +" + got + "g水滴（累计" + total + "g）");
+            }
+        } catch (Throwable t) {
+            Log.printStackTrace(TAG + "#doLottery", t);
+        }
+    }
+
     /**
      * 浇水（受手动设置的次数上限约束）：
-     * 上限 0 = 不限制，把现有权限浇完（先 ten 浇满 100g 再 one 浇零头）；
+     * 上限 0 = 不限制，按 500g/100g/50g/10g 从大到小把现有水滴浇完；
      * 上限 N > 0 = 只浇 N 次，每次 10g。
      */
     private void waterAll() {
@@ -255,26 +298,32 @@ public class GreenPlant extends ModelTask {
             int total = 0;
             int calls = 0;
             if (limit <= 0) {
-                // 不限制：先按 100g 浇满（页面“浇满”按钮方式），再按 10g 浇零头
-                while (calls < 100) {
-                    String s = GreenPlantRpcCall.plantWater("ten");
-                    if (s == null || !new JSONObject(s).optBoolean("success")) {
-                        break;
+                // 不限制：从大到小把水滴浇完
+                String[][] speeds = {
+                        {"fifty", "500g"},
+                        {"ten", "100g"},
+                        {"five", "50g"},
+                        {"one", "10g"}
+                };
+                for (String[] sp : speeds) {
+                    while (calls < 100) {
+                        String s = GreenPlantRpcCall.plantWater(sp[0]);
+                        if (s == null || !new JSONObject(s).optBoolean("success")) {
+                            break;
+                        }
+                        calls++;
+                        int got = 0;
+                        try {
+                            got = Integer.parseInt(new JSONObject(s).optString("awardWater", "0"));
+                        } catch (NumberFormatException ignored) {
+                        }
+                        if (got <= 0) {
+                            break;
+                        }
+                        total += got;
+                        Log.other(TAG + "🚿浇水" + sp[1] + "（累计" + total + "g）");
+                        humanDelay(2, 6);
                     }
-                    calls++;
-                    total += 100;
-                    Log.other(TAG + "🚿浇满100g（累计" + total + "g）");
-                    humanDelay(2, 6);
-                }
-                while (calls < 100) {
-                    String s = GreenPlantRpcCall.plantWater("one");
-                    if (s == null || !new JSONObject(s).optBoolean("success")) {
-                        break;
-                    }
-                    calls++;
-                    total += 10;
-                    Log.other(TAG + "🚿浇水10g（累计" + total + "g）");
-                    humanDelay(2, 6);
                 }
             } else {
                 // 限制 N 次：每次浇 10g

@@ -35,13 +35,16 @@ public class GreenPlantRpcCall {
         return ApplicationHook.requestString(PLANT + "queryPlantFeedsItemList", data);
     }
 
-    /** 领任务奖励水滴：awardType 如 GUANG_TASK（逛任务 200g） */
+    /** 领任务奖励水滴：awardType 如 GUANG_TASK（逛任务 200g）、LOTTERY（抽奖，每次+50g） */
     public static String plantAward(String awardType) {
         String data = "[{\"awardType\":\"" + awardType + "\",\"source\":\"" + CH_INFO + "\"}]";
         return ApplicationHook.requestString(PLANT + "plantAward", data);
     }
 
-    /** 浇水：awardSpeed=one（一次10g）或 ten（一次100g，消耗10个权限） */
+    /**
+     * 浇水：awardSpeed 决定单次水量（抓包确认）：
+     * one=10g / five=50g / ten=100g / fifty=500g
+     */
     public static String plantWater(String awardSpeed) {
         String data = "[{\"awardSpeed\":\"" + awardSpeed + "\",\"awardType\":\"WATER\",\"source\":\"" + CH_INFO + "\"}]";
         return ApplicationHook.requestString(PLANT + "plantAward", data);
