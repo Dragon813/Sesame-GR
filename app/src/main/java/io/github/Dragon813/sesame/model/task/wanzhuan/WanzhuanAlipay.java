@@ -8,7 +8,6 @@ import org.json.JSONObject;
 
 import io.github.Dragon813.sesame.data.ModelFields;
 import io.github.Dragon813.sesame.data.ModelGroup;
-import io.github.Dragon813.sesame.data.RuntimeInfo;
 import io.github.Dragon813.sesame.data.modelFieldExt.BooleanModelField;
 import io.github.Dragon813.sesame.data.task.ModelTask;
 import io.github.Dragon813.sesame.hook.ApplicationHook;
@@ -55,27 +54,14 @@ public class WanzhuanAlipay extends ModelTask {
 
     @Override
     public Boolean check() {
-        // 今日已成功签到则不再执行（一天一次）
-        if (Status.hasFlagToday("Wanzhuan::sign")) {
-            return false;
-        }
-        // 兜底接口被安全校验拦截（需真人拼图）时当天不再尝试，避免反复触发风控
-        if (Status.hasFlagToday("Wanzhuan::captchaBlock")) {
-            return false;
-        }
-        // 失败时至少间隔 1 小时再重试，避免每轮都打接口
-        long last = RuntimeInfo.getInstance().getLong("wanzhuanAlipay", 0);
-        boolean ready = System.currentTimeMillis() - last >= 60 * 60 * 1000L;
-        if (ready) {
-            Log.other(TAG + "▶签到模块触发执行");
-        }
-        return ready;
+        // 一天只运行一次：当天已执行过（无论成败）就不再触发
+        return !Status.hasFlagToday("Wanzhuan::ran");
     }
 
     @Override
     public void run() {
         try {
-            RuntimeInfo.getInstance().put("wanzhuanAlipay", System.currentTimeMillis());
+            Status.flagToday("Wanzhuan::ran");
             Log.other(TAG + "⌛开始查询签到状态");
 
             Boolean needSign = querySignStatus(true);
