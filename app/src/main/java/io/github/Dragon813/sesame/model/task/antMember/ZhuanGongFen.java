@@ -4,6 +4,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.util.Calendar;
+import java.util.concurrent.ThreadLocalRandom;
 
 import io.github.Dragon813.sesame.data.ModelFields;
 import io.github.Dragon813.sesame.data.modelFieldExt.BooleanModelField;
@@ -41,7 +42,7 @@ public class ZhuanGongFen {
     public ZhuanGongFen() {
         enabled = new BooleanModelField("zhuanGongFen", "赚工分", false);
         signIn = new BooleanModelField("zhuanGongFenSignIn", "赚工分 | 每日签到", false);
-        interval = new IntegerModelField("zhuanGongFenInterval", "赚工分 | 任务间隔(毫秒)", 1500, 1500, 3000);
+        interval = new IntegerModelField("zhuanGongFenInterval", "赚工分 | 任务基础间隔(毫秒,另加随机延时)", 1500, 1500, 3000);
     }
 
     /** 把配置项按顺序挂到会员模块的配置页。 */
@@ -61,6 +62,8 @@ public class ZhuanGongFen {
         if (Boolean.TRUE.equals(signIn.getValue())
                 && !Status.hasFlagToday(FLAG_SIGN_IN)) {
             try {
+                // 拟人化：签到前随机停留，避免固定时刻直发请求
+                humanDelay(3000, 8000);
                 String signResp = AntMemberRpcCall.jiaoFeiCardSignIn();
                 if (signResp == null || signResp.isEmpty()) {
                     Log.record("赚工分: 签到失败：无响应");
@@ -134,7 +137,9 @@ public class ZhuanGongFen {
                     // 本轮撞到验证：立刻停止，不再继续做后面的任务
                     break;
                 }
-                TimeUtil.sleep(sleepMs == null ? 1500 : sleepMs);
+                // 拟人化：在设置的基础间隔上叠加随机抖动，避免固定节奏
+                int baseMs = sleepMs == null ? 1500 : sleepMs;
+                humanDelay(baseMs + 1000, baseMs + 4000);
             }
             if (pending == 0) {
                 // 列表里没有任何待办 ⇒ 当天的活干完了，后续轮次不必再请求
@@ -180,6 +185,8 @@ public class ZhuanGongFen {
             if (recordNo == null || recordNo.isEmpty()) {
                 return false;
             }
+            // 拟人化：apply 与 process 之间停顿一下，像真人点完再看结果
+            humanDelay(1000, 2500);
             String processResp = AntMemberRpcCall.jiaoFeiCardProcessTask(code, recordNo);
             if (processResp == null || processResp.isEmpty()) {
                 return false;
@@ -222,6 +229,14 @@ public class ZhuanGongFen {
             return true;
         }
         return false;
+    }
+
+    /** 拟人化随机延时（毫秒） */
+    private static void humanDelay(int minMs, int maxMs) {
+        try {
+            TimeUtil.sleep(ThreadLocalRandom.current().nextInt(minMs, maxMs + 1));
+        } catch (Throwable ignore) {
+        }
     }
 
     /** 从签到响应里抠出某个计数字段的值，取不到返回 -1 */
