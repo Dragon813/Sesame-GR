@@ -55,9 +55,14 @@ public class MessageUtil {
 
     public static void printErrorMessage(String tag, JSONObject jo, String errorMessageField) {
         try {
-            String errMsg = tag + " error:";
-            Log.record(errMsg + jo.getString(errorMessageField));
-            Log.error(jo.getString(errorMessageField), jo.toString());
+            String errMsg = jo.getString(errorMessageField);
+            // 394「任务未完成,无法领取!」表示任务尚未达成领奖条件，属于正常的业务反馈，
+            // 每轮调度都会触发，写进 error/record 会造成刷屏；静默忽略，不影响方法返回值
+            if ("394".equals(jo.optString("resultCode")) && "任务未完成,无法领取!".equals(errMsg)) {
+                return;
+            }
+            Log.record(tag + " error:" + errMsg);
+            Log.error(errMsg, jo.toString());
         } catch (Throwable t) {
             Log.error(TAG, "printErrorMessage err:");
             Log.printStackTrace(TAG, t);

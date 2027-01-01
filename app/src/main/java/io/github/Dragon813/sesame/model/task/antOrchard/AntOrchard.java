@@ -2427,11 +2427,12 @@ public class AntOrchard extends ModelTask {
                         MessageUtil.checkResultCodeAndMarkTaskBlackList("AntOrchardDrawTaskList", taskName, joFinishTaskantorchard);
                         if (MessageUtil.checkSuccess(TAG, joFinishTaskantorchard)) {
                             Log.farm("农场寻宝🧾完成[" + taskName + "]" + TaskAlternative.rightsProgressText(rightsTimes, rightsTimesLimit, j));
-                        }
-                        JSONObject joReceiveTaskAwardantorchard = new JSONObject(AntOrchardRpcCall.receiveTaskAwardantorchard(taskType, taskSceneCode));
-                        if (MessageUtil.checkSuccess(TAG, joReceiveTaskAwardantorchard)) {
-                            int incAwardCount = joReceiveTaskAwardantorchard.getInt("incAwardCount");
-                            Log.farm("农场寻宝🎖️领取[" + taskName + "]获得抽奖*" + incAwardCount);
+                            // 只有 finishTask 真正成功才领奖，否则服务端必返394「任务未完成,无法领取!」
+                            JSONObject joReceiveTaskAwardantorchard = new JSONObject(AntOrchardRpcCall.receiveTaskAwardantorchard(taskType, taskSceneCode));
+                            if (MessageUtil.checkSuccess(TAG, joReceiveTaskAwardantorchard)) {
+                                int incAwardCount = joReceiveTaskAwardantorchard.getInt("incAwardCount");
+                                Log.farm("农场寻宝🎖️领取[" + taskName + "]获得抽奖*" + incAwardCount);
+                            }
                         }
                         TimeUtil.sleep(1000);
                     }
