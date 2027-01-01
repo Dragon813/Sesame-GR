@@ -51,7 +51,7 @@ public class MerchantService {
         if (Status.hasFlagToday("zcj::signIn")) {
             return;
         }
-        // 拟人化：每天在 08:00-22:00 内随机挑一个时刻签到，避免固定时间点触发风控
+        // 拟人化：每天在 08:00-21:00 内随机挑一个时刻签到，避免固定时间点触发风控
         if (!inRandomSignWindow()) {
             return;
         }
@@ -79,13 +79,9 @@ public class MerchantService {
         }
     }
 
-    /** 今天是否已到随机签到时刻（08:00-22:00 内随机，22:00 后兜底直接签）。 */
+    /** 今天是否已到随机签到时刻（08:00-21:00 内随机，落在执行窗口内）。 */
     private static boolean inRandomSignWindow() {
         long now = System.currentTimeMillis();
-        Calendar nowCal = Calendar.getInstance();
-        if (nowCal.get(Calendar.HOUR_OF_DAY) >= 22) {
-            return true;
-        }
         long target = RuntimeInfo.getInstance().getLong("zcjSignTarget", 0);
         if (!isSameDay(target, now)) {
             Calendar startCal = Calendar.getInstance();
@@ -93,8 +89,8 @@ public class MerchantService {
             startCal.set(Calendar.MINUTE, 0);
             startCal.set(Calendar.SECOND, 0);
             startCal.set(Calendar.MILLISECOND, 0);
-            // 08:00 起随机 0~14 小时
-            target = startCal.getTimeInMillis() + RandomUtil.nextInt(0, 14 * 60 * 60 * 1000);
+            // 08:00 起随机 0~13 小时，确保签到时刻落在 08:00-21:00 窗口内
+            target = startCal.getTimeInMillis() + RandomUtil.nextInt(0, 13 * 60 * 60 * 1000);
             RuntimeInfo.getInstance().put("zcjSignTarget", target);
         }
         return now >= target;
@@ -112,7 +108,24 @@ public class MerchantService {
                 && ca.get(Calendar.DAY_OF_YEAR) == cb.get(Calendar.DAY_OF_YEAR);
     }
 
+    /** 每日执行窗口：08:00-21:00，窗口外商家服务一律不执行 */
+    private static boolean inRunWindow() {
+        return TimeUtil.isNowAfterTimeStr("0800") && TimeUtil.isNowBeforeTimeStr("2100");
+    }
+
+    /** 窗口外跳过提示，一天只记一次避免刷屏 */
+    private static void logOutOfWindowOnce() {
+        if (!Status.hasFlagToday("merchant::outOfWindow")) {
+            Status.flagToday("merchant::outOfWindow");
+            Log.record("商家服务🏪当前不在执行窗口(08:00-21:00)，跳过本轮");
+        }
+    }
+
     public static void taskListQueryV2() {
+        if (!inRunWindow()) {
+            logOutOfWindowOnce();
+            return;
+        }
         zcjSignIn();
         // 拟人化：签完到停留几秒再逛任务列表
         humanDelay(3000, 6000);
@@ -264,7 +277,11 @@ public class MerchantService {
     }
 
     public static void merchantKMDK() {
-        if (TimeUtil.isNowAfterTimeStr("0600") && TimeUtil.isNowBeforeTimeStr("1200")) {
+        if (!inRunWindow()) {
+            logOutOfWindowOnce();
+            return;
+        }
+        if (TimeUtil.isNowAfterTimeStr("0800") && TimeUtil.isNowBeforeTimeStr("1200")) {
             merchantKMDKSignIn();
         } merchantKMDKSignUp();
     }
