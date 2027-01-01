@@ -17,6 +17,15 @@ import io.github.Dragon813.sesame.util.TimeUtil;
 public class MerchantService {
     private static final String TAG = MerchantService.class.getSimpleName();
 
+    /** 拟人化随机延时（毫秒）：模拟真人浏览/点击间隔，避免请求过快触发风控 */
+    private static void humanDelay(long minMs, long maxMs) {
+        try {
+            Thread.sleep(RandomUtil.nextInt((int) minMs, (int) maxMs));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
     public static Boolean transcodeCheck() {
         // 1009 访问被拒绝（账号无商家权限/未开通）当天只提示一次，避免每轮重复请求
         if (Status.hasFlagToday("merchant::transcodeRejected")) {
@@ -53,6 +62,8 @@ public class MerchantService {
             } jo = jo.getJSONObject("data").getJSONObject("button");
             // status: UNRECEIVED RECEIVED
             boolean signed = Objects.equals("RECEIVED", jo.getString("status")); if (!signed) {
+                // 拟人化：查询后停留几秒再点签到，模拟真人看页面再操作
+                humanDelay(3000, 8000);
                 jo = new JSONObject(MerchantServiceRpcCall.zcjSignInExecute());
                 if (MessageUtil.checkSuccess(TAG, jo)) {
                     jo = jo.getJSONObject("data"); int todayReward = jo.getInt("todayReward");
@@ -102,7 +113,10 @@ public class MerchantService {
     }
 
     public static void taskListQueryV2() {
-        zcjSignIn(); ExtensionsHandle.handleAlphaRequest("merchantService", "doHideTask", null);
+        zcjSignIn();
+        // 拟人化：签完到停留几秒再逛任务列表
+        humanDelay(3000, 6000);
+        ExtensionsHandle.handleAlphaRequest("merchantService", "doHideTask", null);
         try {
             JSONObject jo = new JSONObject(MerchantServiceRpcCall.taskListQueryV2());
             if (!MessageUtil.checkSuccess(TAG, jo)) {
@@ -116,7 +130,10 @@ public class MerchantService {
             }
         } catch (Throwable t) {
             Log.error(TAG, "taskListQueryV2 err:"); Log.printStackTrace(TAG, t);
-        } ballQueryV1();
+        }
+        // 拟人化：任务列表处理完，停留几秒再领积分球
+        humanDelay(2000, 5000);
+        ballQueryV1();
     }
 
     private static void taskListProcessing(JSONArray taskList) {
@@ -141,6 +158,8 @@ public class MerchantService {
                     // PROCESSING
                     taskActionProduce(task, actionCode);
                 }
+                // 拟人化：每个任务之间停留几秒
+                humanDelay(2000, 5000);
             }
         } catch (Throwable t) {
             Log.error(TAG, "taskListProcessing err:"); Log.printStackTrace(TAG, t);
@@ -204,7 +223,9 @@ public class MerchantService {
                     int target = task.getInt("target");
                     Log.other("商家服务🏪完成[" + title + "]"
                             + (target > 1 ? "（" + Math.min(target, task.getInt("current") + i + 1) + "/" + target + "）" : ""));
-                } TimeUtil.sleep(5000);
+                }
+                // 拟人化：随机间隔代替固定 5 秒
+                humanDelay(4000, 9000);
             }
         } catch (Throwable t) {
             Log.error(TAG, "taskActionProduce err:"); Log.printStackTrace(TAG, t);
@@ -218,9 +239,11 @@ public class MerchantService {
                 return;
             } jo = jo.getJSONObject("data"); if (!jo.has("pointBalls")) {
                 return;
-            } JSONArray pointBalls = jo.getJSONArray("pointBalls");
+            }             JSONArray pointBalls = jo.getJSONArray("pointBalls");
             for (int i = 0; i < pointBalls.length(); i++) {
                 jo = pointBalls.getJSONObject(i);
+                // 拟人化：逐个领取，间隔随机
+                humanDelay(1000, 3000);
                 ballReceive(jo.getString("id"), jo.getString("name"));
             }
         } catch (Throwable t) {
@@ -253,6 +276,8 @@ public class MerchantService {
                 return;
             } if (Objects.equals("SIGN_IN_ENABLE", jo.getString("signInStatus"))) {
                 String activityNo = jo.getString("activityNo");
+                // 拟人化：查询后停留几秒再签到
+                humanDelay(3000, 6000);
                 jo = new JSONObject(MerchantServiceRpcCall.KMDKSignIn(activityNo));
                 if (MessageUtil.checkResultCode(TAG, jo)) {
                     Log.other("商家服务🏪[开门打卡签到成功]");
@@ -278,12 +303,16 @@ public class MerchantService {
                     Log.record("开门打卡今日已报名！"); hasSignUp = true; break;
                 } else if (Objects.equals("UN_SIGN_UP", jo.getString("signUpStatus"))) {
                     String activityPeriodName = jo.getString("activityPeriodName");
+                    // 拟人化：报名前停留几秒
+                    humanDelay(2000, 5000);
                     jo = new JSONObject(MerchantServiceRpcCall.KMDKSignUp(activityNo));
                     if (MessageUtil.checkSuccess(TAG, jo)) {
                         Log.other("商家服务🏪报名[" + activityPeriodName + "开门打卡]");
                         hasSignUp = true; break;
                     }
-                } TimeUtil.sleep(500);
+                }
+                // 拟人化：随机间隔代替固定 500 毫秒
+                humanDelay(2000, 4000);
             } if (hasSignUp) {
                 Status.flagToday("kmdk::signUp");
             }
