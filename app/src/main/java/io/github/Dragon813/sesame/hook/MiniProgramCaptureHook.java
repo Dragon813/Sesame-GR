@@ -2050,20 +2050,10 @@ public final class MiniProgramCaptureHook {
     }
 
     private static void writeRecord(String time, String methodLine, String params, String data) {
-        // 自定义：捕获玩赚支付宝签到 doSign 的完整 requestData（含过拼图后生成的 token），供主进程签到复用
-        if (methodLine != null && methodLine.contains("newtaskcenter.doSign")
-                && params != null && params.contains("\"token\"")) {
-            try {
-                JSONObject jo = new JSONObject(params);
-                JSONArray requestData = jo.optJSONArray("requestData");
-                if (requestData != null && requestData.length() > 0) {
-                    JSONObject first = requestData.optJSONObject(0);
-                    if (first != null && !first.optString("token").isEmpty()) {
-                        WanzhuanTokenStore.save(requestData.toString());
-                    }
-                }
-            } catch (Throwable ignored) {
-            }
+        // 自定义：捕获玩赚支付宝签到 doSign 的完整 requestData（含过拼图后生成的 token），供主进程兜底复用
+        try {
+            WanzhuanTokenStore.captureFromRpc(methodLine, params);
+        } catch (Throwable ignored) {
         }
         Log.debug("记录\n时间: " + time
                 + "\n方法: " + (methodLine == null ? "" : methodLine)

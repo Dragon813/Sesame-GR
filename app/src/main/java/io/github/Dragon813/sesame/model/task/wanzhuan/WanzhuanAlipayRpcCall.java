@@ -11,8 +11,9 @@ public class WanzhuanAlipayRpcCall {
 
     private static final String PREFIX = "alipay.membertangram.biz.rpc.newtaskcenter.";
     private static final String ACTIVITY_ID = "SIGN_TASK_CENTER";
-    private static final String SOURCE = "ch_android_widget_wanzhuan";
-    private static final String SCENE = "wanzhuan_widget";
+    // 与真实小程序页面请求保持一致（2027-01 抓包：source=ch_appcenter__chsub_commonapp，taskCenterSceneName 为空）
+    private static final String SOURCE = "ch_appcenter__chsub_commonapp";
+    private static final String SCENE = "";
 
     /** 查询签到状态：判断今日是否已签到、累计签到天数 */
     public static String signStatusQuery() {

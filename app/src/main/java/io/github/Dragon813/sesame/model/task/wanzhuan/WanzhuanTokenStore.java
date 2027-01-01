@@ -82,4 +82,82 @@ public final class WanzhuanTokenStore {
         String data = load();
         return data != null && data.contains("\"token\"") && !data.contains("\\\"token\\\":\\\"\\\"");
     }
+
+    /**
+     * 从 RPC 抓包记录（方法名 + 参数原文）中提取 doSign 的 requestData（含 token）并缓存。
+     * 参数原文可能是完整信封 JSON，也可能是 "[H] 头 | 体" 等混合文本，这里直接按括号配对定位
+     * "requestData":[...] 数组，不要求整段是合法 JSON。
+     */
+    public static synchronized void captureFromRpc(String methodLine, String params) {
+        try {
+            if (methodLine == null || params == null) {
+                return;
+            }
+            if (!methodLine.contains("doSign")) {
+                return;
+            }
+            String requestData = extractRequestData(params);
+            if (requestData != null) {
+                save(requestData);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static String extractRequestData(String text) {
+        String key = "\"requestData\"";
+        int keyIdx = text.indexOf(key);
+        if (keyIdx < 0) {
+            return null;
+        }
+        int arrStart = text.indexOf('[', keyIdx + key.length());
+        if (arrStart < 0) {
+            return null;
+        }
+        int depth = 0;
+        boolean inStr = false;
+        boolean esc = false;
+        int end = -1;
+        for (int i = arrStart; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (inStr) {
+                if (esc) {
+                    esc = false;
+                } else if (c == '\\') {
+                    esc = true;
+                } else if (c == '"') {
+                    inStr = false;
+                }
+                continue;
+            }
+            if (c == '"') {
+                inStr = true;
+            } else if (c == '[') {
+                depth++;
+            } else if (c == ']') {
+                depth--;
+                if (depth == 0) {
+                    end = i;
+                    break;
+                }
+            }
+        }
+        if (end < 0) {
+            return null;
+        }
+        String arr = text.substring(arrStart, end + 1);
+        try {
+            org.json.JSONArray ja = new org.json.JSONArray(arr);
+            if (ja.length() == 0) {
+                return null;
+            }
+            org.json.JSONObject first = ja.optJSONObject(0);
+            if (first == null || first.optString("token").isEmpty()) {
+                return null;
+            }
+            return arr;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
 }

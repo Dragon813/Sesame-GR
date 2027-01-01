@@ -973,6 +973,13 @@ public class ApplicationHook implements IXposedHookLoadPackage, IXposedHookZygot
                                 recordArray[1] = args[0];
                                 recordArray[2] = args[4];
                                 rpcHookMap.put(object, recordArray);
+                                // 顺手捕获玩赚签到 doSign 的 requestData（含 antcaptcha token）供模块兜底复用
+                                if (args[0] instanceof String && args[4] instanceof String) {
+                                    try {
+                                        io.github.Dragon813.sesame.model.task.wanzhuan.WanzhuanTokenStore.captureFromRpc((String) args[0], (String) args[4]);
+                                    } catch (Throwable ignored) {
+                                    }
+                                }
                             }
 
                             @SuppressLint("WakelockTimeout")
