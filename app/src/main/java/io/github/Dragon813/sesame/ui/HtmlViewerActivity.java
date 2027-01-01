@@ -61,6 +61,8 @@ public class HtmlViewerActivity extends BaseActivity {
     private static final int TEXT_ZOOM_STEP = 10;
     private static final int TEXT_ZOOM_MIN = 50;
     private static final int TEXT_ZOOM_MAX = 200;
+    /** 判定页面停留在底部的容差(px), 避免初始滚动/字体缩放后差几像素被误判为用户在看历史记录 */
+    private static final int LOG_BOTTOM_TOLERANCE_PX = 48;
 
     /** 日志筛选条与状态提示 */
     private LinearLayout layoutLogFilter;
@@ -153,6 +155,9 @@ public class HtmlViewerActivity extends BaseActivity {
                                 resetLogReadOffset();
                             }
                             mWebView.postDelayed(HtmlViewerActivity.this::injectFilterScriptAndApply, 50);
+                            if (autoScrollToBottom) {
+                                autoScrollHandler.postDelayed(HtmlViewerActivity.this::scrollLogToBottomJs, 200);
+                            }
                         }
                     }
                 }
@@ -287,16 +292,23 @@ public class HtmlViewerActivity extends BaseActivity {
         if (text.isEmpty()) {
             return;
         }
-        // 追加前先判断页面是否停留在最后一行，只有用户正看最新记录时才滚到底部
+        // 追加前先判断页面是否停留在底部：在底部则跟随滚动到最新日志，否则定住当前位置只追加
         String script = "(function(){var t=" + JSONObject.quote(text)
                 + ";var se=document.scrollingElement||document.documentElement||document.body;"
-                + "var atBottom=(se.scrollTop+window.innerHeight>=se.scrollHeight-4);"
+                + "var vh=window.innerHeight||se.clientHeight||0;"
+                + "var gap=se.scrollHeight-vh-se.scrollTop;"
+                + "var follow=gap<=" + LOG_BOTTOM_TOLERANCE_PX + ";"
                 + "var r='';"
                 + "if(window.__logFilter){r=window.__logFilter.append(t);}"
                 + "else{var p=document.querySelector('pre');"
                 + "if(!p){p=document.createElement('pre');document.body.appendChild(p);}"
                 + "p.appendChild(document.createTextNode(t));}"
-                + "return r+'|'+(atBottom?1:0);})()";
+                + "if(follow){var stick=function(){var sc=document.scrollingElement||document.documentElement||document.body;"
+                + "if(sc){sc.scrollTop=sc.scrollHeight;}};"
+                + "stick();"
+                + "if(window.requestAnimationFrame){window.requestAnimationFrame(function(){stick();window.requestAnimationFrame(stick);});}"
+                + "setTimeout(stick,80);}"
+                + "return r+'|'+(follow?1:0);})()";
         mWebView.evaluateJavascript(script, value -> {
             String result = decodeJsString(value);
             boolean atBottom = result.endsWith("|1");
@@ -305,10 +317,19 @@ public class HtmlViewerActivity extends BaseActivity {
             }
             handleFilterStatusText(result);
             if (atBottom) {
-                // 文本追加后布局延后生效，稍后再滚动到底部
-                autoScrollHandler.postDelayed(mWebView::scrollToBottom, 100);
+                // 文本追加后布局可能延后完成，稍后再补一次滚动兜底
+                autoScrollHandler.postDelayed(this::scrollLogToBottomJs, 150);
             }
         });
+    }
+
+    /** 仅在跟随最新日志时用 JS 滚动到底部，避免 WebView 原生滚动在追加后停在半行位置 */
+    private void scrollLogToBottomJs() {
+        if (isFinishing() || isDestroyed()) {
+            return;
+        }
+        mWebView.evaluateJavascript("(function(){var sc=document.scrollingElement||document.documentElement||document.body;"
+                + "if(sc){sc.scrollTop=sc.scrollHeight;}})()", null);
     }
 
     /** 页面加载完成后注入筛选脚本并恢复当前关键字。 */

@@ -94,6 +94,15 @@ public final class JingTanBlessingRpcCall {
     /** 烧香（data[0] 仅通用字段，无业务入参；写操作需 jsonUa） */
     public static final String BLESS_BURN_INCENSE =
             "com.antgroup.antchain.mymobileprod.common.service.facade.scope.newinteract.blessBurnIncense";
+    /** 静心室冥想配置列表（读，无业务入参，无需 jsonUa） */
+    public static final String FETCH_MEDITATION_CONFIG_LIST =
+            "com.antgroup.antchain.myqube.common.mpaas.scope.newinteract.fetchMeditationConfigList";
+    /** 开始冥想（入参 meditationId；写操作需 jsonUa，响应 meditationRecord.initHash/recordId/startTime） */
+    public static final String START_MEDITATION =
+            "com.antgroup.antchain.myqube.common.mpaas.scope.newinteract.startMeditation";
+    /** 完成冥想（入参 recordId/trackTime/finalHash；写操作需 jsonUa，响应 goodwillIncr） */
+    public static final String COMPLETED_MEDITATION =
+            "com.antgroup.antchain.myqube.common.mpaas.scope.newinteract.completedMeditation";
     /** 放生鱼（入参待补抓包） */
     public static final String BLESS_FREE_FISH =
             "com.antgroup.antchain.mymobileprod.common.service.facade.scope.newinteract.blessFreeFish";
@@ -192,6 +201,9 @@ public final class JingTanBlessingRpcCall {
     /** 聚宝阁供位领取善念（12-28 19:41 手动抓包成功：claimSlotList=[{shelfId,slotIndex}]，无需 jsonUa/ap-token） */
     public static final String BATCH_CLAIM_SLOTS_GOODWILL =
             "com.antgroup.antchain.myqube.common.mpaas.scope.newtreasureroom.MpaasTreasureRoomService.batchClaimSlotsGoodWill";
+    /** 藏宝阁供位摆放/取下藏品（2027-01-01 手动抓包：operateType=PLACE/REMOVE，写操作需 jsonUa） */
+    public static final String OPERATE_TREASURE_ROOM_SHELF_SLOT_ASSET =
+            "com.antgroup.antchain.myqube.common.mpaas.scope.newtreasureroom.MpaasTreasureRoomService.operateTreasureRoomShelfSlotAsset";
     /** 祈福道场（好友列表，含 friendUid） */
     public static final String QUERY_BLESS_DOJO =
             "com.antgroup.antchain.mymobileprod.common.service.facade.scope.newfriend.queryBlessDojo";
@@ -2138,6 +2150,55 @@ public final class JingTanBlessingRpcCall {
     }
 
     /**
+     * 藏宝阁背包（可摆放藏品，2027-01-01 手动抓包）：scene=SUBORDINATE /
+     * subCategory=QIFU_TREASURE_BLESSING_GIFT / needShowSubCategoryList=0 /
+     * needSubCategoryAssetQuantity=1 / pageNum=1 / pageSize=18，无需 jsonUa。
+     * 响应 backpackAssetPage.backpackAssetList[]（assetId/assetName/assetLevel/assetType/
+     * backpackButton.clickStatus/statusLabel，clickStatus=true 且 statusLabel 非 SHOW_ING 即可摆放）。
+     */
+    public static String pageQueryBlessTreasureBackpack() {
+        JSONObject biz = new JSONObject();
+        try {
+            biz.put("scene", "SUBORDINATE");
+            biz.put("subCategory", "QIFU_TREASURE_BLESSING_GIFT");
+            biz.put("needShowSubCategoryList", 0);
+            biz.put("needSubCategoryAssetQuantity", 1);
+            biz.put("pageNum", 1);
+            biz.put("pageSize", 18);
+        } catch (Throwable ignored) {
+        }
+        return request(PAGE_QUERY_BLESS_BACKPACK, biz, false);
+    }
+
+    /**
+     * 藏宝阁供位摆放/取下藏品（2027-01-01 手动抓包）：
+     * PLACE 入参 {treasureShelfId,slotIndex,assetId,assetType,slotType,operateType=PLACE,jsonUa}；
+     * REMOVE 入参额外带 slotAssetId（slotAssetId 传 null 时不带该字段）；
+     * 响应 {"bizStatusCode":10000,"bizStatusMessage":"","goodwillIncr":0}，写操作需 jsonUa。
+     */
+    public static String operateTreasureRoomShelfSlotAsset(int treasureShelfId, int slotIndex, String assetId,
+                                                           String assetType, String slotType, String operateType,
+                                                           String slotAssetId) {
+        if (slotIndex <= 0 || assetId == null || assetId.isEmpty() || operateType == null || operateType.isEmpty()) {
+            return null;
+        }
+        JSONObject biz = new JSONObject();
+        try {
+            biz.put("treasureShelfId", treasureShelfId);
+            biz.put("slotIndex", slotIndex);
+            biz.put("assetId", assetId);
+            biz.put("assetType", assetType == null || assetType.isEmpty() ? "NFT" : assetType);
+            if (slotAssetId != null && !slotAssetId.isEmpty()) {
+                biz.put("slotAssetId", slotAssetId);
+            }
+            biz.put("slotType", slotType == null || slotType.isEmpty() ? "BLESSING_SLOT" : slotType);
+            biz.put("operateType", operateType);
+        } catch (Throwable ignored) {
+        }
+        return request(OPERATE_TREASURE_ROOM_SHELF_SLOT_ASSET, biz, true);
+    }
+
+    /**
      * 祈福藏品/池塘信息（含 growInfo.nftId、feedFishInfo、freeFishInfo、interactionRule）。
      * 入参（抓包确认）：artifactType=POND / nftId=池塘 nftId；不传会返回 bizStatusCode=10001 信息非法。
      */
@@ -2453,6 +2514,70 @@ public final class JingTanBlessingRpcCall {
     /** 烧香。抓包确认 data[0] 仅含通用字段，无业务入参。写操作需 jsonUa。 */
     public static String blessBurnIncense() {
         return request(BLESS_BURN_INCENSE, null, true, null, false);
+    }
+
+    /**
+     * 静心室冥想配置列表（2027-01-01 手动抓包）：data[0] 仅通用字段，无需 jsonUa；
+     * 响应 meditationConfigList[].meditationType/optionList[].{meditationId,durationTime}。
+     */
+    public static String fetchMeditationConfigList() {
+        return request(FETCH_MEDITATION_CONFIG_LIST, null, false);
+    }
+
+    /**
+     * 开始冥想（2027-01-01 手动抓包）：入参 {meditationId}，需 jsonUa；
+     * 响应 meditationRecord{initHash,recordId,startTime}。
+     */
+    public static String startMeditation(String meditationId) {
+        if (meditationId == null || meditationId.isEmpty()) {
+            return null;
+        }
+        JSONObject biz = new JSONObject();
+        try {
+            biz.put("meditationId", meditationId);
+        } catch (Throwable ignored) {
+        }
+        return request(START_MEDITATION, biz, true);
+    }
+
+    /**
+     * 完成冥想（2027-01-01 手动抓包）：入参 {recordId,trackTime,finalHash}，需 jsonUa；
+     * 响应 {"goodwillIncr":10}。finalHash 见 {@link #meditationFinalHash}。
+     */
+    public static String completedMeditation(String recordId, long trackTime, String finalHash) {
+        if (recordId == null || recordId.isEmpty() || finalHash == null || finalHash.isEmpty()) {
+            return null;
+        }
+        JSONObject biz = new JSONObject();
+        try {
+            biz.put("recordId", recordId);
+            biz.put("trackTime", trackTime);
+            biz.put("finalHash", finalHash);
+        } catch (Throwable ignored) {
+        }
+        return request(COMPLETED_MEDITATION, biz, true);
+    }
+
+    /**
+     * 冥想完成校验串 finalHash = sha256(initHash + recordId + trackTime) 小写 hex。
+     * 2027-01-01 抓包实测：initHash=f1787c49...，recordId=2701010620613640448，
+     * trackTime=1798784288635，拼接后 SHA-256 与抓包 finalHash 242b11e1... 完全一致。
+     */
+    public static String meditationFinalHash(String initHash, String recordId, long trackTime) {
+        String raw = (initHash == null ? "" : initHash) + (recordId == null ? "" : recordId) + trackTime;
+        try {
+            java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+            byte[] digest = md.digest(raw.getBytes("UTF-8"));
+            StringBuilder sb = new StringBuilder(digest.length * 2);
+            for (byte b : digest) {
+                sb.append(Character.forDigit((b >> 4) & 0xF, 16));
+                sb.append(Character.forDigit(b & 0xF, 16));
+            }
+            return sb.toString();
+        } catch (Throwable t) {
+            Log.i(TAG + " 计算冥想finalHash失败: " + t);
+            return "";
+        }
     }
 
     /**

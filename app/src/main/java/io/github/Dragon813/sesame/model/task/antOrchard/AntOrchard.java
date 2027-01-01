@@ -2944,9 +2944,11 @@ public class AntOrchard extends ModelTask {
                 return;
             }
 
+            // orchardSyncIndex 只带 syncIndexTypes=QUERY_MAIN_ACCOUNT_INFO，响应仅返回 farmMainAccountInfo，
+            // 不含 limitedTimeChallenge；该字段缺失属于当前无进行中的限时挑战，写入 runtime 即可，避免污染记录日志。
             JSONObject challenge = root.optJSONObject("limitedTimeChallenge");
             if (challenge == null) {
-                Log.record("limitedTimeChallenge 字段不存在或为 null");
+                Log.i("芭芭农场限时挑战当前无进行中的活动，跳过");
                 return;
             }
 

@@ -189,19 +189,10 @@ public final class DdEmotionJournal {
                 JSONObject record = buildRecord(messageId, createdAt,
                         adapter.senderId(message), adapter.senderName(message), interaction, text);
                 if (!todayMessage) {
-                    // 历史消息按历史事件追加全部贴手记录(切号后其它账号可能复用);
-                    // 非本账号的历史贴贴用消息创建时间, 避免被误统计成当天的贴贴动作
+                    // 历史消息上的贴贴沿用已记录的旧时间或消息创建时间, 不能用当前时间,
+                    // 否则旧消息上的历史贴贴会被误统计成当天动作并写入 status 的今日底账
                     long historyTime = createdAt > 0L ? createdAt : System.currentTimeMillis();
-                    JSONArray historyGivers = record.optJSONArray("givers");
-                    if (historyGivers != null) {
-                        for (int i = 0; i < historyGivers.length(); i++) {
-                            JSONObject event = historyGivers.optJSONObject(i);
-                            if (event != null && (selfUid <= 0L
-                                    || event.optLong("uid", 0L) != selfUid)) {
-                                event.put("updatedAt", historyTime);
-                            }
-                        }
-                    }
+                    stampHistoricalEvents(cid, record, historyTime);
                 }
                 JSONArray givers = record.optJSONArray("givers");
                 if (givers == null || givers.length() == 0) {
@@ -1228,6 +1219,12 @@ public final class DdEmotionJournal {
         }
         long created = resolveCreatedAt(createdAt, interaction);
         JSONObject record = buildRecord(messageId, created, senderUid, senderName, interaction, messageText);
+        // 历史消息(非当天)上的贴贴不能按当前时间记: 已记录的旧贴贴沿用原时间,
+        // 否则旧消息上的历史贴贴会被当成当天动作统计/写入 status 的今日底账
+        boolean historical = created > 0L && !isToday(created);
+        if (historical) {
+            stampHistoricalEvents(cid, record, created);
+        }
         List<JSONObject> added = new ArrayList<>();
         mergeMessage(cid, today(), record, added);
         if (!added.isEmpty()) {
@@ -1242,11 +1239,78 @@ public final class DdEmotionJournal {
                         senderUid, event.optString("emotionId", ""))) {
                     continue;
                 }
+                // 历史消息上的旧贴贴(事件时间不是今天)只合并明细, 不作为今天动作输出日志
+                long eventTime = giverTime(event);
+                if (historical && eventTime > 0L && !isToday(eventTime)) {
+                    continue;
+                }
                 logGift(cid, messageId, senderUid, senderName, event, selfUid, null, messageText);
                 if (selfEvent) {
                     // 实时观察到自己的贴贴也算当天一次成功贴出
                     DdRecord.markEmotionSent(messageId, senderUid);
                 }
+            }
+        }
+    }
+
+    /**
+     * 历史消息(非当天)上的贴贴事件时间修正:
+     * 已在历史文件里记录过的贴贴沿用原更新时间, 未记录过的按消息时间兜底,
+     * 避免旧消息上的历史贴贴被误统计成当天动作并写入 status。
+     */
+    private static void stampHistoricalEvents(String cid, JSONObject record, long messageTime) {
+        if (record == null) {
+            return;
+        }
+        JSONArray givers = record.optJSONArray("givers");
+        if (givers == null || givers.length() == 0) {
+            return;
+        }
+        Map<String, Long> recorded = new LinkedHashMap<>();
+        boolean hasBaseline = false;
+        long messageId = record.optLong("messageId", 0L);
+        if (cid != null && !cid.isEmpty() && messageId > 0L) {
+            String prefix = safe(cid) + "_";
+            for (File file : messageFiles(emotionDir(), prefix)) {
+                JSONArray messages = readMessages(file);
+                for (int i = 0; i < messages.length(); i++) {
+                    JSONObject item = messages.optJSONObject(i);
+                    if (item == null || item.optLong("messageId", 0L) != messageId) {
+                        continue;
+                    }
+                    hasBaseline = true;
+                    JSONArray storedGivers = item.optJSONArray("givers");
+                    if (storedGivers == null) {
+                        continue;
+                    }
+                    for (int j = 0; j < storedGivers.length(); j++) {
+                        JSONObject event = storedGivers.optJSONObject(j);
+                        if (event == null) {
+                            continue;
+                        }
+                        long time = giverTime(event);
+                        if (time > 0L) {
+                            recorded.put(event.optLong("uid", 0L) + "|"
+                                    + event.optString("emotionId", ""), time);
+                        }
+                    }
+                }
+            }
+        }
+        for (int i = 0; i < givers.length(); i++) {
+            JSONObject event = givers.optJSONObject(i);
+            if (event == null) {
+                continue;
+            }
+            Long old = recorded.get(event.optLong("uid", 0L) + "|"
+                    + event.optString("emotionId", ""));
+            // 已记录过的旧贴贴沿用原时间; 有历史底账时未记录的事件视为今天新贴的, 保留当前时间;
+            // 完全没有历史底账时统一按消息时间兜底, 避免旧贴贴被当成今天
+            long time = old != null && old > 0L ? old
+                    : (hasBaseline ? event.optLong("updatedAt", 0L) : Math.max(0L, messageTime));
+            try {
+                event.put("updatedAt", time > 0L ? time : Math.max(0L, messageTime));
+            } catch (Throwable ignored) {
             }
         }
     }
