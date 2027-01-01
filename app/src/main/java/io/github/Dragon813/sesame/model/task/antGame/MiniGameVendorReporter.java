@@ -80,7 +80,7 @@ import io.github.Dragon813.sesame.util.idMap.UserIdMap;
  * <p>已实现协议的 SDK 族：haligame、dianwanshidai、cpchxapi、yyxxgame、nebula737、hnycgames、
  * dianli100、d3games、flysheeep、tomato、aslk2018、raiyantway、flourish、devourad、microfun、qufang、
  * qmhd87、lumosfun、mmhygame、trueplay、igame58、soulgame、qxygame、yigomob、moyangmoyang、
- * landintheair、maoyumeng；
+ * landintheair、maoyumeng、modyoo（动物叠高高）；
  * 族内差异参数（{@code bgid / gcid / oid / appKey}）从 {@link MiniGameTaskTable} 取；
  * d3games 其余游戏的密钥虽有静态表但算法只验证过森林环游记/泡泡龙王国，暂不启用；
  * qmhd87 请求体按 GameTask.js 使用 eData 整包加密，请求头按 {@code Sa/W} 补 accept/lang/plat。
@@ -113,7 +113,7 @@ public final class MiniGameVendorReporter {
         TRUEPLAY, IGAME58, SOULGAME, QXYGAME, BKGAME, TUYOO, YXMNYS, MIHUANGAME, SHRYOU, FLYSHEEP,
         XWZ, MOXIGAME, SHEEP, VIGAME, YIGOMOB, MOYANGMOYANG, LANDINTHEAIR, MAOYUMENG,
         ASKB48, ZUIQIANG, ZYSDK, TGPAX, MANYOU, JYSDK, MSQYJ, AIDALAN, MG, CKPPX, EWAN,
-        NEBULAMY, TANWAN, AWSDK, HUANYOU7, ZHANGWAN
+        NEBULAMY, TANWAN, AWSDK, HUANYOU7, ZHANGWAN, MODYOO
     }
 
     /** d3games 仅在同时具备 appKey 与 gameId 的游戏上启用。 */
@@ -249,6 +249,8 @@ public final class MiniGameVendorReporter {
         SDK_VENDORS.put("tanwan", Vendor.TANWAN);
         SDK_VENDORS.put("awsdk", Vendor.AWSDK);
         SDK_VENDORS.put("huanyou7", Vendor.HUANYOU7);
+        // modyoo（动物叠高高）：game/user/login 换 openId → game/user/report 上报 actionCode
+        SDK_VENDORS.put("modyoo", Vendor.MODYOO);
         SDK_VENDORS.put("askb48", Vendor.ASKB48);
         SDK_VENDORS.put("nebulamy", Vendor.NEBULAMY);
         SDK_VENDORS.put("ewan", Vendor.EWAN);
@@ -413,6 +415,7 @@ public final class MiniGameVendorReporter {
             case MG:
             case AIDALAN:
             case TANWAN:
+            case MODYOO:
                 channel = FOREST_CHANNEL;
                 break;
             case NEBULAMY:
@@ -755,6 +758,14 @@ public final class MiniGameVendorReporter {
                         + MessageUtil.getTaskListName(listTitle) + "]，厂商=" + meta.vendor + "，次数=" + n
                         + "，开始登录并提交");
                 return reportZhw(meta, appId, action, authCode, headers);
+            }
+            // modyoo（动物叠高高）：game/user/login 一次性消费 authCode 换 openId，
+            // 随后复用 openId 循环 n 次调用 game/user/report（成功返回空响应体）
+            if (meta.vendor == Vendor.MODYOO) {
+                Log.i("游戏任务💥厂商上报[" + meta.name + "]任务列表["
+                        + MessageUtil.getTaskListName(listTitle) + "]，厂商=" + meta.vendor + "，次数=" + n
+                        + (every > 1 ? "（每次上报=" + every + "次游戏行为）" : "") + "，开始登录并提交");
+                return reportModyooBatch(meta, appId, action, authCode, headers, n, listTitle);
             }
             Log.i("游戏任务💥厂商上报[" + meta.name + "]任务列表["
                     + MessageUtil.getTaskListName(listTitle) + "]，厂商=" + meta.vendor + "，次数=" + n
@@ -4585,6 +4596,80 @@ public final class MiniGameVendorReporter {
             }
             return text;
         }
+    }
+
+    /**
+     * modyoo（动物叠高高）：game/user/login 一次性消费 authCode 换 openId 与 token，
+     * 随后复用 openId 循环 n 次调用 game/user/report 提交 actionCode。
+     * 登录体 {code,state,type,platform,game}；上报体 {openId,actionCode,channel}；上报成功返回空响应体。
+     */
+    private static boolean reportModyooBatch(Meta meta, String appId, String action, String authCode,
+                                             Map<String, String> headers, int n, String listTitle) throws Exception {
+        if (authCode == null || authCode.isEmpty()) {
+            return false;
+        }
+        String loginUrl = tableUrl(appId, "login", 0, "https://ddl.topnod.modyoo.com/game/user/login");
+        String submitUrl = tableUrl(appId, "submit", 0, "https://ddl.topnod.modyoo.com/game/user/report");
+        String game = paramOr(appId, "game", "k1042");
+        String channel = meta.channel == null || meta.channel.isEmpty() ? GAME_TASK_CHANNEL : meta.channel;
+        Map<String, String> jsonHeaders = new LinkedHashMap<>(headers);
+        jsonHeaders.put("content-type", "application/json; charset=utf-8");
+
+        JSONObject login = new JSONObject();
+        login.put("code", authCode);
+        login.put("state", "0." + String.format(Locale.US, "%.16f", RANDOM.nextDouble()).substring(2));
+        login.put("type", "zfb");
+        login.put("platform", "Android");
+        login.put("game", game);
+        String loginResp = post(loginUrl, login.toString(), jsonHeaders);
+        JSONObject loginJson = new JSONObject(loginResp);
+        JSONObject loginData = loginJson.optJSONObject("data");
+        JSONObject gameUser = loginData == null ? null : loginData.optJSONObject("gameUser");
+        String openId = gameUser == null ? "" : gameUser.optString("openId", "");
+        if (loginJson.optInt("code", -1) != 0 || openId.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#modyoo 登录失败，响应=" + shorten(loginResp));
+            return false;
+        }
+        int okCount = 0;
+        for (int i = 0; i < n; i++) {
+            JSONObject report = new JSONObject();
+            report.put("openId", openId);
+            report.put("actionCode", action);
+            report.put("channel", channel);
+            String resp = post(submitUrl, report.toString(), jsonHeaders);
+            String trimmed = resp == null ? "" : resp.trim();
+            boolean once;
+            if (trimmed.isEmpty()) {
+                // 抓包确认成功响应为空体（HTTP-JS-RESP len=0）
+                once = true;
+            } else {
+                boolean codeOk = false;
+                try {
+                    codeOk = new JSONObject(trimmed).optInt("code", -1) == 0;
+                } catch (Throwable ignored) {
+                }
+                once = codeOk;
+            }
+            Log.i("游戏任务💥厂商上报[" + meta.name + "]#" + action
+                    + (n > 1 ? " 第" + (i + 1) + "/" + n + "次" : "")
+                    + " 结果=" + (once ? "成功" : "失败，响应=" + shorten(trimmed)));
+            if (!once) {
+                logReportResult(meta, false);
+                break;
+            }
+            okCount++;
+            if (!listTitle.isEmpty()) {
+                MessageUtil.logByTaskList(listTitle, "游戏任务💥厂商上报[" + meta.name + "]"
+                        + (n > 1 ? " 第" + (i + 1) + "/" + n + "次" : "") + " 成功");
+            }
+            if (i + 1 < n) {
+                Thread.sleep(500);
+            }
+        }
+        if (okCount > 0) {
+            logReportResult(meta, true);
+        }
+        return okCount == n;
     }
 
     /** d3games 家族（msqyj/农场泡泡龙）：login 换 uid/openid/token → 动作提交；域名与接口由表 param 指定。 */

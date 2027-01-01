@@ -134,7 +134,8 @@ public class AntMember extends ModelTask {
                 "sesameLeYouJiDoTask", "sesameLeYouJiMaxForward");
         modelFields.bindParent("zhuanGongFen", "zhuanGongFenSignIn", "zhuanGongFenInterval");
         modelFields.bindParent("jingTanBlessing", "jingTanBlessingTask", "jingTanBlessingPond",
-                "jingTanBlessingVisitFriend", "jingTanBlessingMeditation");
+                "jingTanBlessingVisitFriend", "jingTanBlessingMeditation", "jingTanBlessingTreasure",
+                "jingTanBlessingIncense");
         modelFields.bindParent("enableGameCenter", "gameCenterCashExchange");
 
         return modelFields;

@@ -50,9 +50,16 @@ import io.github.Dragon813.sesame.util.idMap.UserIdMap;
  *       cottageMediationRoom.artifactList 法器（MUYU 敲一敲 / ROSARY 盘一盘），按
  *       queryBlessArtifactInfo.interactionRule 的 curGoodwill/goodwillLimit/curTimes/goodWillTimes
  *       计算到下一奖励档的次数后按 H5 抓包调 blessPlayArtifact(type=HEARTBEAT, playTimes=差值,
- *       goodwillScore=1) 得善念，再用 type=END_UP, playTimes=0 收尾；
- *       并按 cottageCenter.hasBurnIncense 与烧香时段调 blessBurnIncense 烧香（善念+3）。
- *       冥想方法未抓到包暂不执行。</li>
+ *       goodwillScore=1) 得善念，再用 type=END_UP, playTimes=0 收尾（敲木鱼/转念珠尚未完成，暂未启用）；
+ *       另完成静心室冥想（2027-01-01 抓包）：fetchMeditationConfigList 取服务端返回的第一个 →
+ *       startMeditation 取 meditationRecord{initHash,recordId} → 等待时长后
+ *       completedMeditation(recordId,trackTime,finalHash=sha256(initHash+recordId+trackTime))
+ *       每日每账号完成一次（善念+10），同时推进任务「进入小筑参与冥想」。</li>
+ *   <li><b>藏宝阁(聚宝阁)</b>（开关 {@code jingTanBlessingTreasure}）：queryCottageRoom 取
+ *       cottageTreasureRoom.treasureShelves[].shelfSlots[] 中 unclaimedGoodwill&gt;0 的供位，
+ *       组成 claimSlotList 调 batchClaimSlotsGoodWill 收善念（不需要 jsonUa）。</li>
+ *   <li><b>中堂(烧香)</b>（开关 {@code jingTanBlessingIncense}）：queryCottageRoom 取
+ *       cottageCenter.hasBurnIncense 与烧香时段，调 blessBurnIncense 烧香（善念+3）。</li>
  * </ol>
  *
  * <p>写操作（喂鱼/玩藏品/好友互动/触发任务/领奖等）依赖 {@code jsonUa} 动态行为指纹（H5 UA SDK 混淆脚本生成），
@@ -107,6 +114,15 @@ public class JingTanBlessing {
      */
     private static final int DEFAULT_MEDITATION_MUYU_PLAY_TIMES = 45;
     private static final int DEFAULT_MEDITATION_ROSARY_PLAY_TIMES = 1;
+
+    /** 静心室冥想每日一次标记：SharedPreferences 键前缀（后接支付宝账号 uid），值为 yyyy-MM-dd。 */
+    private static final String MEDITATION_DONE_PREFIX = "jingtan_meditation_done_";
+    /** 冥想等待时长余量（毫秒）：确保 completedMeditation 的 trackTime - startTime 覆盖音频时长。 */
+    private static final long MEDITATION_WAIT_BUFFER_MS = 2000L;
+    /** 参与静心室冥想的最低善念门槛：善念未满 1000 的账号无法冥想（服务端触发任务返回 31814）。 */
+    private static final int MEDITATION_MIN_GOODWILL = 1000;
+    /** 藏宝阁 1 号柜供位数量：藏宝阁界面共 5 个供位（slotIndex 1~5）。 */
+    private static final int TREASURE_SHELF_SLOT_MAX = 5;
     
 
     /**
@@ -117,6 +133,8 @@ public class JingTanBlessing {
 
     /** 本轮探测到的池塘 nftId（queryCottageOutside 返回的 growInfo.nftId）。 */
     private volatile String pondNftId = "";
+    /** 本轮主页查询到的总善念（-1 表示未取到），用于判断是否满足静心室冥想 1000 善念门槛。 */
+    private volatile int mainTotalGoodwill = -1;
 
     /** 已确认领过奖的 taskId 缓存（按天清理，避免每轮对同一批 COMPLETED 任务重复调 getTaskReward）。 */
     private final Set<String> claimedTaskIds = new HashSet<>();
@@ -148,18 +166,22 @@ public class JingTanBlessing {
 
     private final BooleanModelField enabled;
 
-    // 祈福任务 / 放生池 / 去拜访好友 / 静心室开关
+    // 祈福任务 / 放生池 / 去拜访好友 / 静心室 / 藏宝阁(聚宝阁) / 中堂(烧香)开关
     private final BooleanModelField doBlessTask;
     private final BooleanModelField doPond;
     private final BooleanModelField doVisitFriend;
-    //private final BooleanModelField doMeditation;
+    private final BooleanModelField doMeditation;
+    private final BooleanModelField doTreasure;
+    private final BooleanModelField doIncense;
 
     public JingTanBlessing() {
         enabled = new BooleanModelField("jingTanBlessing", "鲸探祈福", false);
         doBlessTask = new BooleanModelField("jingTanBlessingTask", "鲸探祈福 | 祈福任务(签到/任务列表/收气泡/好友交互)", false);
         doPond = new BooleanModelField("jingTanBlessingPond", "鲸探祈福 | 放生池(喂鱼)", false);
         doVisitFriend = new BooleanModelField("jingTanBlessingVisitFriend", "鲸探祈福 | 去拜访好友(清扫)", false);
-        //doMeditation = new BooleanModelField("jingTanBlessingMeditation", "鲸探祈福 | 静心室(敲一敲、盘一盘、烧香)", false);
+        doMeditation = new BooleanModelField("jingTanBlessingMeditation", "鲸探祈福 | 静心室(敲木鱼、转念珠、冥想)", false);
+        doTreasure = new BooleanModelField("jingTanBlessingTreasure", "鲸探祈福 | 藏宝阁(聚宝阁收善念)", false);
+        doIncense = new BooleanModelField("jingTanBlessingIncense", "鲸探祈福 | 中堂(烧香)", false);
     }
 
     /** 把配置项挂到会员模块配置页（由 AntMember 在「赚工分」之前调用，保证开关显示在其上方）。 */
@@ -168,7 +190,9 @@ public class JingTanBlessing {
         modelFields.addField(doBlessTask);
         modelFields.addField(doPond);
         modelFields.addField(doVisitFriend);
-        //modelFields.addField(doMeditation);
+        modelFields.addField(doMeditation);
+        modelFields.addField(doTreasure);
+        modelFields.addField(doIncense);
     }
 
     public BooleanModelField getEnabledField() {
@@ -224,8 +248,8 @@ public class JingTanBlessing {
                 return;
             }
         }
-        int totalGoodwill = main.optInt("totalGoodwill", -1);
-        Log.record("鲸探祈福🎏通道就绪，总善念=" + totalGoodwill);
+        mainTotalGoodwill = main.optInt("totalGoodwill", -1);
+        Log.record("鲸探祈福🎏通道就绪，总善念=" + mainTotalGoodwill);
 
         // 新号首次进入需先选守护兽（NPC），否则家园新用户引导与后续状态不完整。
         ensureNpcChosen();
@@ -263,14 +287,30 @@ public class JingTanBlessing {
                 Log.printStackTrace(TAG, t);
             }
         }
-        /*if (Boolean.TRUE.equals(doMeditation.getValue())) {
+        if (Boolean.TRUE.equals(doMeditation.getValue())) {
             try {
                 doMeditation();
             } catch (Throwable t) {
                 Log.error(TAG, "doMeditation err:");
                 Log.printStackTrace(TAG, t);
             }
-        }*/
+        }
+        if (Boolean.TRUE.equals(doTreasure.getValue())) {
+            try {
+                doTreasureRoom();
+            } catch (Throwable t) {
+                Log.error(TAG, "doTreasureRoom err:");
+                Log.printStackTrace(TAG, t);
+            }
+        }
+        if (Boolean.TRUE.equals(doIncense.getValue())) {
+            try {
+                doIncenseActivity();
+            } catch (Throwable t) {
+                Log.error(TAG, "doIncenseActivity err:");
+                Log.printStackTrace(TAG, t);
+            }
+        }
     }
 
     private static boolean isBizSuccess(JSONObject jo) {
@@ -366,7 +406,7 @@ public class JingTanBlessing {
      * 拉取 getInteractiveTasks，遍历 mainTaskList：
      * <ul>
      *   <li>可领奖状态（REWARDING/COMPLETED/FINISHED/REWARD）→ getTaskReward</li>
-     *   <li>购买类（PURCHASE_NFT / trade_commodity / anchor=gift）→ 不做</li>
+     *   <li>购买类（PURCHASE_NFT / trade_commodity / anchor=gift）→ 不做；但 COMMON_JUMP_URL 浏览商品页（TRIGGER）除外</li>
      *   <li>需授权 / 礼赠（SUBSCRIBE_* / GIFT_GIVING_TASK）→ 不做</li>
      *   <li>INIT 未接受 → acceptTask(taskDepId) 后下轮再处理</li>
      *   <li>TRIGGER / JUMP 非购买 → 后台直接 userTriggerTask（不开前台页面，避免弹会员/游戏中心等页面）</li>
@@ -457,6 +497,32 @@ public class JingTanBlessing {
                 if ("VISIT_BLESS_DOJO".equals(taskType)) {
                     if (doGuideDojo()) {
                         guideActionDone = true;
+                    }
+                    continue;
+                }
+                // 进入小筑参与冥想（2027-01-01 抓包 taskType=FINISH_MEDIATION，actionValue=unity://scene/meditationScene）：
+                // 归属「静心室」开关，打开后每日完成一次冥想（startMeditation → 等待时长 → completedMeditation），
+                // 完成后刷新任务列表领取该任务奖励。
+                if ("FINISH_MEDIATION".equals(taskType) || actionValue.startsWith("unity://scene/meditationScene")) {
+                    if ("INIT".equals(status) && !bAccept && !taskDepId.isEmpty()) {
+                        JingTanBlessingRpcCall.acceptTask(taskDepId);
+                        Log.other("鲸探祈福🎏接受任务[" + title + "]");
+                        TimeUtil.sleep(400);
+                    }
+                    if (Boolean.TRUE.equals(doMeditation.getValue())) {
+                        // 对齐 H5 抓包：进入静心室前先触发任务（userTriggerTask），再开始冥想
+                        if (!taskId.isEmpty()) {
+                            String tr = JingTanBlessingRpcCall.userTriggerTask(taskId, System.currentTimeMillis());
+                            if (!isBizSuccess(tr)) {
+                                Log.i("鲸探祈福🎏触发任务[" + title + "]失败: " + clipValue(tr));
+                            }
+                            TimeUtil.sleep(400);
+                        }
+                        if (doMeditationPractice()) {
+                            guideActionDone = true;
+                        }
+                    } else {
+                        Log.i("鲸探祈福🎏[" + title + "]静心室开关未开启，跳过");
                     }
                     continue;
                 }
@@ -618,6 +684,11 @@ public class JingTanBlessing {
     private static boolean isPurchaseTask(String taskType, String actionValue) {
         if ("PURCHASE_NFT".equals(taskType)) {
             return true;
+        }
+        // 2027-01-01 jia 手动抓包：COMMON_JUMP_URL 跳商品页属于“浏览”类任务（如 看专属新人锦鲤迎新年财运），
+        // 手动点任务时 H5 直接调 userTriggerTask(taskId, bizNo=当前时间) 即变可领奖，不属于购买任务
+        if ("COMMON_JUMP_URL".equals(taskType)) {
+            return false;
         }
         if (actionValue == null) {
             return false;
@@ -1999,25 +2070,29 @@ public class JingTanBlessing {
      * 按 H5 抓包先调 blessPlayArtifact(type=HEARTBEAT, playTimes=差值, goodwillScore=1)（跨过奖励档时
      * H5 传 goodwillScore=1，响应 goodwillIncr=1），成功后再调 blessPlayArtifact(type=END_UP, playTimes=0)
      * 收尾。
-     * 另根据 cottageCenter.hasBurnIncense / burnIncenseStartTime~EndTime 调 blessBurnIncense 烧香（+3 善念）。
-     * 冥想（startMeditation/completedMeditation）gyr/jia 抓包均无请求记录，暂不执行。
+     * 冥想（startMeditation/completedMeditation）：2027-01-01 手动抓包补齐，由 {@link #doMeditationPractice()}
+     * 每日每账号完成一次，并推进任务「进入小筑参与冥想」（FINISH_MEDIATION）。
+     * 注：烧香已拆到「中堂」开关（{@link #doIncenseActivity()}），聚宝阁收善念已拆到「藏宝阁」开关（{@link #doTreasureRoom()}）。
      */
     private boolean doMeditation() {
+        // 冥想不依赖 queryCottageRoom，静心室信息查询失败也尝试完成每日冥想
+        boolean practiced = false;
+        try {
+            practiced = doMeditationPractice();
+        } catch (Throwable t) {
+            Log.printStackTrace(TAG, t);
+        }
         String roomResp = JingTanBlessingRpcCall.queryCottageRoom();
         if (!isBizSuccess(roomResp)) {
             Log.record("鲸探祈福🎐静心室信息查询失败: " + clipValue(roomResp));
-            return false;
+            return practiced;
         }
         JSONObject jo = parseObj(roomResp);
-        // 聚宝阁供位领取善念（jia 12-28 实测成功，恢复启用）
-        int treasureClaimed = doTreasureRoomClaim(jo);
-        // 烧香（小屋正厅，queryCottageRoom.cottageCenter 下发今日是否已烧香与可烧香时段）
-        boolean burned = doBurnIncense(jo);
         JSONObject room = jo != null ? jo.optJSONObject("cottageMediationRoom") : null;
         JSONArray artifacts = room != null ? room.optJSONArray("artifactList") : null;
         if (artifacts == null || artifacts.length() == 0) {
             Log.record("鲸探祈福🎐静心室无可用法器，跳过");
-            return burned || treasureClaimed > 0;
+            return practiced;
         }
         int ok = 0;
         // 敲木鱼/转念珠 blessPlayArtifact 在 12-28 中午前 record 中全部失败/未完成，按未实现先停用。
@@ -2097,9 +2172,360 @@ public class JingTanBlessing {
             TimeUtil.sleep(1500);
         }
         if (ok == 0) {
-            Log.i("鲸探祈福🎐静心室法器互动未实现，已跳过（仅烧香）");
+            Log.i("鲸探祈福🎐静心室法器互动(敲木鱼/转念珠)未启用，跳过（仅冥想）");
         }
-        return ok > 0 || burned || treasureClaimed > 0;
+        return ok > 0 || practiced;
+    }
+
+    /**
+     * 藏宝阁(聚宝阁)收善念（独立开关 jingTanBlessingTreasure）：
+     * queryCottageRoom.cottageTreasureRoom.treasureShelves 中 unclaimedGoodwill>0 的供位调 batchClaimSlotsGoodWill。
+     */
+    private void doTreasureRoom() {
+        String roomResp = JingTanBlessingRpcCall.queryCottageRoom();
+        if (!isBizSuccess(roomResp)) {
+            Log.record("鲸探祈福🏺藏宝阁信息查询失败: " + clipValue(roomResp));
+            return;
+        }
+        JSONObject jo = parseObj(roomResp);
+        doTreasureRoomClaim(jo);
+        // 前 5 个空置供位自动摆放背包里可摆放的藏品（2027-01-01 手动抓包补齐）
+        int placed = doTreasureRoomAutoPlace(jo);
+        // 摆放完成后重新查询一次藏宝阁，输出摆放后的藏品情况记录
+        if (placed > 0) {
+            String afterResp = JingTanBlessingRpcCall.queryCottageRoom();
+            if (isBizSuccess(afterResp)) {
+                logTreasureSlotsRecord(parseObj(afterResp));
+                return;
+            }
+        }
+        logTreasureSlotsRecord(jo);
+    }
+
+    /**
+     * 藏宝阁前 5 个空置供位自动摆放可摆放藏品（2027-01-01 手动抓包）：
+     * 1) queryCottageRoom.cottageTreasureRoom.treasureShelves 中 1 号柜已占用的 slotIndex；
+     * 2) 在 slotIndex 1~5 中取未占用的空位（升序，即前五个空置位置）；
+     * 3) pageQueryBlessBackpack(subCategory=QIFU_TREASURE_BLESSING_GIFT) 取背包藏品，
+     *    backpackButton.clickStatus=true 且 statusLabel!=SHOW_ING 视为可摆放；
+     * 4) 按空位顺序调 operateTreasureRoomShelfSlotAsset(operateType=PLACE，需 jsonUa) 摆放，
+     *    响应 bizStatusCode=10000 即成功（goodwillIncr=0）。
+     *
+     * @return 本次成功摆放数量
+     */
+    private int doTreasureRoomAutoPlace(JSONObject roomResp) {
+        JSONObject treasure = roomResp != null ? roomResp.optJSONObject("cottageTreasureRoom") : null;
+        JSONArray shelves = treasure != null ? treasure.optJSONArray("treasureShelves") : null;
+        int shelfId = 1;
+        Set<Integer> occupied = new HashSet<>();
+        if (shelves != null) {
+            for (int i = 0; i < shelves.length(); i++) {
+                JSONObject shelf = shelves.optJSONObject(i);
+                if (shelf == null) {
+                    continue;
+                }
+                String sid = shelf.optString("shelfId", "");
+                if (!sid.isEmpty()) {
+                    try {
+                        shelfId = Integer.parseInt(sid);
+                    } catch (Throwable ignored) {
+                    }
+                }
+                JSONArray slots = shelf.optJSONArray("shelfSlots");
+                if (slots == null) {
+                    continue;
+                }
+                for (int j = 0; j < slots.length(); j++) {
+                    JSONObject slot = slots.optJSONObject(j);
+                    if (slot != null && !slot.optString("assetId", "").isEmpty()) {
+                        occupied.add(slot.optInt("slotIndex", j + 1));
+                    }
+                }
+                break;
+            }
+        }
+        List<Integer> emptySlots = new ArrayList<>();
+        for (int i = 1; i <= TREASURE_SHELF_SLOT_MAX; i++) {
+            if (!occupied.contains(i)) {
+                emptySlots.add(i);
+            }
+        }
+        if (emptySlots.isEmpty()) {
+            Log.i("鲸探祈福🏺藏宝阁前" + TREASURE_SHELF_SLOT_MAX + "个供位已放满，跳过自动摆放");
+            return 0;
+        }
+        String packResp = JingTanBlessingRpcCall.pageQueryBlessTreasureBackpack();
+        JSONObject pack = parseObj(packResp);
+        if (!isBizSuccess(pack)) {
+            Log.i("鲸探祈福🏺藏宝阁背包查询失败: " + clipValue(packResp));
+            return 0;
+        }
+        JSONObject page = pack != null ? pack.optJSONObject("backpackAssetPage") : null;
+        JSONArray assetList = page != null ? page.optJSONArray("backpackAssetList") : null;
+        List<JSONObject> placeable = new ArrayList<>();
+        if (assetList != null) {
+            for (int i = 0; i < assetList.length(); i++) {
+                JSONObject asset = assetList.optJSONObject(i);
+                if (asset == null || asset.optString("assetId", "").isEmpty()) {
+                    continue;
+                }
+                JSONObject btn = asset.optJSONObject("backpackButton");
+                boolean clickable = btn != null && btn.optBoolean("clickStatus", false);
+                String statusLabel = asset.optString("statusLabel", "");
+                if (clickable && !"SHOW_ING".equals(statusLabel)) {
+                    placeable.add(asset);
+                }
+            }
+        }
+        if (placeable.isEmpty()) {
+            Log.i("鲸探祈福🏺藏宝阁暂无可摆放藏品，跳过自动摆放");
+            return 0;
+        }
+        int ok = 0;
+        for (int k = 0; k < emptySlots.size() && k < placeable.size(); k++) {
+            int slotIndex = emptySlots.get(k);
+            JSONObject asset = placeable.get(k);
+            String assetId = asset.optString("assetId", "");
+            String assetType = asset.optString("assetType", "NFT");
+            String assetName = asset.optString("assetName", "");
+            String resp = JingTanBlessingRpcCall.operateTreasureRoomShelfSlotAsset(
+                    shelfId, slotIndex, assetId, assetType, "BLESSING_SLOT", "PLACE", null);
+            if (isBizSuccess(resp)) {
+                ok++;
+                Log.other("鲸探祈福🏺藏宝阁自动摆放成功：供位" + slotIndex + "「" + assetName + "」");
+            } else {
+                Log.i("鲸探祈福🏺藏宝阁自动摆放失败(供位" + slotIndex + "「" + assetName + "」): " + clipValue(resp));
+            }
+            TimeUtil.sleep(700);
+        }
+        if (ok > 0) {
+            Log.record("鲸探祈福🏺藏宝阁自动摆放完成，共摆放" + ok + "个藏品");
+        }
+        return ok;
+    }
+
+    /**
+     * 藏宝阁供位藏品的善念累积周期（毫秒）。
+     * 抓包样本（12-27~01-01，GRAY「“吉寿康宁”马」）：assetPlacedBeginTime 起每满 24 小时可收 1 善念
+     * （12-27 13:01:50 放置 → 12-28 17:57 unclaimed=1；12-29 13:01:50 → 01-01 14:14 unclaimed=3）。
+     * 其它评级尚未抓到样本，暂按 24 小时处理，后续按实际抓包调整。
+     */
+    private static long treasureGoodwillCycleMs(String acLevel) {
+        return 24L * 60 * 60 * 1000;
+    }
+
+    /** 输出藏宝阁供位藏品情况记录：藏品名称/评级/已放置时长/当前可收善念/距下次可收善念等待时间。 */
+    private void logTreasureSlotsRecord(JSONObject roomResp) {
+        JSONObject treasure = roomResp != null ? roomResp.optJSONObject("cottageTreasureRoom") : null;
+        JSONArray shelves = treasure != null ? treasure.optJSONArray("treasureShelves") : null;
+        if (shelves == null || shelves.length() == 0) {
+            Log.record("鲸探祈福🏺藏宝阁暂无已放置藏品");
+            return;
+        }
+        long now = System.currentTimeMillis();
+        // 按供位顺序收集藏品名称，并取所有藏品中最近一次可收善念的等待时间
+        Map<Integer, String> namesBySlot = new java.util.TreeMap<>();
+        long minWait = Long.MAX_VALUE;
+        for (int i = 0; i < shelves.length(); i++) {
+            JSONObject shelf = shelves.optJSONObject(i);
+            if (shelf == null) {
+                continue;
+            }
+            JSONArray slots = shelf.optJSONArray("shelfSlots");
+            if (slots == null) {
+                continue;
+            }
+            for (int j = 0; j < slots.length(); j++) {
+                JSONObject slot = slots.optJSONObject(j);
+                if (slot == null) {
+                    continue;
+                }
+                String name = slot.optString("assetName", "");
+                if (name.isEmpty()) {
+                    continue;
+                }
+                int slotIndex = slot.optInt("slotIndex", j + 1);
+                namesBySlot.put(slotIndex, name);
+                long placed = slot.optLong("assetPlacedBeginTime", 0L);
+                if (placed > 0) {
+                    int unclaimed = slot.optInt("unclaimedGoodwill", 0);
+                    long cycle = treasureGoodwillCycleMs(slot.optString("acLevel", ""));
+                    long nextTime = placed + cycle * (unclaimed + 1);
+                    long wait = Math.max(0, nextTime - now);
+                    if (wait < minWait) {
+                        minWait = wait;
+                    }
+                }
+            }
+        }
+        if (namesBySlot.isEmpty()) {
+            Log.record("鲸探祈福🏺藏宝阁暂无已放置藏品");
+            return;
+        }
+        StringBuilder sb = new StringBuilder();
+        for (String name : namesBySlot.values()) {
+            if (sb.length() > 0) {
+                sb.append("、");
+            }
+            sb.append("[").append(name).append("]");
+        }
+        if (minWait == Long.MAX_VALUE) {
+            Log.record("鲸探祈福🏺藏宝阁放置" + sb + " 最近可收善念时间未知");
+        } else if (minWait == 0) {
+            Log.record("鲸探祈福🏺藏宝阁放置" + sb + " 现在可收善念");
+        } else {
+            Log.record("鲸探祈福🏺藏宝阁放置" + sb + " 最近可收善念还需" + formatWaitDuration(minWait));
+        }
+    }
+
+    /** 将毫秒时长格式化为「X天X小时X分」（不足 1 分显示 0分）。 */
+    private static String formatWaitDuration(long ms) {
+        long totalMinutes = Math.max(0, ms) / 60000L;
+        long days = totalMinutes / (24 * 60);
+        long hours = (totalMinutes % (24 * 60)) / 60;
+        long minutes = totalMinutes % 60;
+        StringBuilder sb = new StringBuilder();
+        if (days > 0) {
+            sb.append(days).append("天");
+        }
+        if (hours > 0 || days > 0) {
+            sb.append(hours).append("小时");
+        }
+        sb.append(minutes).append("分");
+        return sb.toString();
+    }
+
+    /**
+     * 中堂烧香（独立开关 jingTanBlessingIncense）：
+     * queryCottageRoom.cottageCenter.hasBurnIncense / burnIncenseStartTime~EndTime 判断后调 blessBurnIncense（善念+3）。
+     */
+    private void doIncenseActivity() {
+        String roomResp = JingTanBlessingRpcCall.queryCottageRoom();
+        if (!isBizSuccess(roomResp)) {
+            Log.record("鲸探祈福🏠中堂信息查询失败: " + clipValue(roomResp));
+            return;
+        }
+        doBurnIncense(parseObj(roomResp));
+    }
+
+    /**
+     * 静心室冥想（2027-01-01 手动抓包，每日每账号完成一次）：
+     * 1) fetchMeditationConfigList 取服务端返回的第一个冥想项（meditationConfigList[0].optionList[0]）；
+     * 2) startMeditation(meditationId) 拿 meditationRecord{initHash,recordId,startTime}；
+     * 3) 等待音频时长（+2 秒余量）后 completedMeditation(recordId, trackTime, finalHash)，
+     *    finalHash = sha256(initHash + recordId + trackTime)，成功响应 goodwillIncr=10；
+     * 4) 成功后写入当天标记（按支付宝账号 uid 区分，避免切号串用），当天后续轮次直接跳过。
+     *
+     * @return 今日冥想已完成（含本轮刚完成或此前已完成）返回 true，失败返回 false
+     */
+    private boolean doMeditationPractice() {
+        String account = ApplicationHook.getUserId();
+        String key = MEDITATION_DONE_PREFIX + (account == null ? "" : account);
+        String today = TimeUtil.getDateStr();
+        if (today.equals(loadMeditationDoneDay(key))) {
+            Log.i("鲸探祈福🎐今日已完成冥想，跳过");
+            return true;
+        }
+        // 善念未满 1000 的账号无法参与冥想（服务端会返回 31814 系统繁忙），提前判断跳过
+        if (mainTotalGoodwill >= 0 && mainTotalGoodwill < MEDITATION_MIN_GOODWILL) {
+            Log.i("鲸探祈福🎐善念不足" + MEDITATION_MIN_GOODWILL + "(当前" + mainTotalGoodwill + ")，无法冥想，跳过");
+            return false;
+        }
+        String cfgResp = JingTanBlessingRpcCall.fetchMeditationConfigList();
+        JSONObject cfg = parseObj(cfgResp);
+        if (!isBizSuccess(cfg)) {
+            Log.i("鲸探祈福🎐冥想配置查询失败: " + clipValue(cfgResp));
+            return false;
+        }
+        // 默认使用服务端返回的第一个冥想（meditationConfigList[0].optionList 的第一个有效项）
+        String meditationId = "";
+        String meditationType = "";
+        int durationSec = 0;
+        JSONArray configs = cfg.optJSONArray("meditationConfigList");
+        if (configs != null) {
+            for (int i = 0; i < configs.length() && meditationId.isEmpty(); i++) {
+                JSONObject c = configs.optJSONObject(i);
+                if (c == null) {
+                    continue;
+                }
+                String type = c.optString("meditationType", "");
+                JSONArray options = c.optJSONArray("optionList");
+                if (options == null) {
+                    continue;
+                }
+                for (int j = 0; j < options.length(); j++) {
+                    JSONObject opt = options.optJSONObject(j);
+                    if (opt == null) {
+                        continue;
+                    }
+                    String id = opt.optString("meditationId", "");
+                    int dur = opt.optInt("durationTime", 0);
+                    if (id.isEmpty() || dur <= 0) {
+                        continue;
+                    }
+                    meditationId = id;
+                    meditationType = type;
+                    durationSec = dur;
+                    break;
+                }
+            }
+        }
+        if (meditationId.isEmpty() || durationSec <= 0) {
+            Log.i("鲸探祈福🎐冥想配置为空，跳过");
+            return false;
+        }
+        String startResp = JingTanBlessingRpcCall.startMeditation(meditationId);
+        JSONObject start = parseObj(startResp);
+        JSONObject record = start != null ? start.optJSONObject("meditationRecord") : null;
+        String initHash = record != null ? record.optString("initHash", "") : "";
+        String recordId = record != null ? record.optString("recordId", "") : "";
+        if (!isBizSuccess(start) || initHash.isEmpty() || recordId.isEmpty()) {
+            Log.i("鲸探祈福🎐开始冥想失败: " + clipValue(startResp));
+            return false;
+        }
+        // 服务端校验冥想时长：2027-01-01 实测 5 秒后提交 completedMeditation 返回 758713「系统繁忙，请稍后重试」，
+        // 需等待完整时长（durationTime 秒 + 2 秒余量）后再提交完成。
+        Log.record("鲸探祈福🎐开始冥想[" + meditationType + "]时长" + durationSec + "秒，等待结束后提交完成");
+        TimeUtil.sleep(durationSec * 1000L + MEDITATION_WAIT_BUFFER_MS);
+        long trackTime = System.currentTimeMillis();
+        String finalHash = JingTanBlessingRpcCall.meditationFinalHash(initHash, recordId, trackTime);
+        if (finalHash.isEmpty()) {
+            Log.i("鲸探祈福🎐冥想finalHash生成失败，放弃提交完成");
+            return false;
+        }
+        String doneResp = JingTanBlessingRpcCall.completedMeditation(recordId, trackTime, finalHash);
+        if (!isBizSuccess(doneResp)) {
+            Log.i("鲸探祈福🎐冥想完成提交失败: " + clipValue(doneResp));
+            return false;
+        }
+        JSONObject done = parseObj(doneResp);
+        int incr = done != null ? done.optInt("goodwillIncr", 0) : 0;
+        saveMeditationDoneDay(key, today);
+        Log.other("鲸探祈福🎐冥想完成[" + meditationType + "]" + (durationSec / 60) + "分钟，善念+" + incr);
+        return true;
+    }
+
+    private static String loadMeditationDoneDay(String key) {
+        try {
+            android.content.Context ctx = ApplicationHook.getContext();
+            if (ctx != null) {
+                return ctx.getSharedPreferences("jingtan_blessing", android.content.Context.MODE_PRIVATE)
+                        .getString(key, "");
+            }
+        } catch (Throwable ignored) {
+        }
+        return "";
+    }
+
+    private static void saveMeditationDoneDay(String key, String day) {
+        try {
+            android.content.Context ctx = ApplicationHook.getContext();
+            if (ctx != null) {
+                ctx.getSharedPreferences("jingtan_blessing", android.content.Context.MODE_PRIVATE)
+                        .edit().putString(key, day).apply();
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     /**

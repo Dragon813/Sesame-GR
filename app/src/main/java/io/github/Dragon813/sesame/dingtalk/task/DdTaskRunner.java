@@ -1322,12 +1322,20 @@ public class DdTaskRunner {
             String name = adapter.senderName(message);
             refreshGivenTotalsIfDateChanged(selfUid, givenTotals);
             int given = givenTotals.containsKey(uid) ? givenTotals.get(uid) : 0;
-            int remaining = cap == Integer.MAX_VALUE ? perMessage : Math.min(perMessage, cap - given);
-            DdEmotionTiers.Tier tier = DdEmotionTiers.best(remaining);
-            if (tier == null) {
-                DdRuntime.log("盲贴", group.name + " " + name + "(" + uid + ") 今日已给="
-                        + given + "g, 无可用档位, 跳过");
+            // 盲贴固定按配置能量档贴, 不降档; 今日已给上限不足一个整档时跳过该接收人
+            int remaining = cap == Integer.MAX_VALUE ? perMessage : cap - given;
+            if (remaining < perMessage) {
+                if (userLimitSkipped.add(uid)) {
+                    DdRuntime.log("盲贴", rtGroup(group) + " 用户=" + name + "(" + uid
+                            + ") 今日已给=" + given + "g 剩余=" + Math.max(0, remaining)
+                            + "g 不足" + perMessage + "g, 跳过不降档");
+                }
                 continue;
+            }
+            DdEmotionTiers.Tier tier = DdEmotionTiers.find(perMessage);
+            if (tier == null) {
+                DdRuntime.log("盲贴", group.name + " 未找到" + perMessage + "g档位, 停止盲贴");
+                return;
             }
             String text = adapter.messageText(message);
             if (userLimitSkipped.contains(uid)) {

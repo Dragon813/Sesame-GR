@@ -98,6 +98,11 @@ public class AntSports extends ModelTask {
     private ChoiceModelField energyStrategy;
 
     /**
+     * 3小时公益
+     */
+    private final ThreeHoursCharity threeHoursCharity = new ThreeHoursCharity();
+
+    /**
      * 体育乐游记(alisports dog 活动)
      */
     private final SportsLeYouJi sportsLeYouJi = new SportsLeYouJi();
@@ -133,6 +138,7 @@ public class AntSports extends ModelTask {
         modelFields.addField(earliestSyncStepTime = new IntegerModelField("earliestSyncStepTime", "同步步数 | 最早同步时间(24小时制)", 7, 0, 23));
         modelFields.addField(latestExchangeTime = new IntegerModelField("latestExchangeTime", "行走捐 | 最晚捐步时间(24小时制)", 22));
         modelFields.addField(minExchangeCount = new IntegerModelField("minExchangeCount", "行走捐 | 最小捐步步数", 10));
+        threeHoursCharity.addFields(modelFields);
         sportsLeYouJi.addFields(modelFields);
         modelFields.addField(neverLand = new BooleanModelField("neverLand", "健康岛 | 开启", false));
         modelFields.addField(QUERY_SIGN = new BooleanModelField("QUERY_SIGN", "健康岛 | 每日签到", false));
@@ -272,6 +278,11 @@ public class AntSports extends ModelTask {
             // 行走路线信息记录(仅开启"行走路线"时查询)
             if (walk.getValue()) {
                 routeInfo();
+            }
+
+            // 3小时公益(放在体育乐游记之前执行)
+            if (threeHoursCharity.getEnabledField().getValue()) {
+                threeHoursCharity.run();
             }
 
             // 体育乐游记(放在运动任务最后执行, 避免长耗时任务拖住前面的运动功能)
