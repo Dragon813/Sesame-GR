@@ -249,7 +249,7 @@ public class GreenPlant extends ModelTask {
         }
     }
 
-    /** 抽奖领水滴：每次+50g，失败（次数用完）即停 */
+    /** 抽奖领水滴：每次+50g，失败（次数用完）即停；所有失败分支都记日志便于排查 */
     private void doLottery() {
         try {
             if (enableLottery != null && Boolean.FALSE.equals(enableLottery.getValue())) {
@@ -261,21 +261,34 @@ public class GreenPlant extends ModelTask {
                 humanDelay(2, 6);
                 String s = GreenPlantRpcCall.plantAward("LOTTERY");
                 if (s == null) {
+                    Log.other(TAG + "🎰抽奖无响应（RPC桥未就绪），停止");
                     break;
                 }
                 JSONObject jo = new JSONObject(s);
                 if (!jo.optBoolean("success")) {
-                    if (drawn > 0) {
-                        Log.other(TAG + "🎰抽奖结束: " + jo.optString("resultDesc", jo.optString("resultCode")));
-                    }
+                    Log.other(TAG + "🎰抽奖停止: " + jo.optString("resultDesc", jo.optString("resultCode"))
+                            + (drawn > 0 ? "（本轮已抽" + drawn + "次）" : ""));
                     break;
                 }
                 int got = 0;
-                try {
-                    got = Integer.parseInt(jo.optString("awardWater", "0"));
-                } catch (NumberFormatException ignored) {
+                String[] waterKeys = {"awardWater", "waterCount", "awardWaterCount", "awardValue", "water"};
+                for (String key : waterKeys) {
+                    String val = jo.optString(key, "");
+                    if (val.isEmpty()) {
+                        continue;
+                    }
+                    try {
+                        got = Integer.parseInt(val);
+                    } catch (NumberFormatException ignored) {
+                    }
+                    if (got > 0) {
+                        break;
+                    }
                 }
                 if (got <= 0) {
+                    String resp = jo.toString();
+                    Log.other(TAG + "🎰抽奖返回但水滴数为0: "
+                            + (resp.length() > 300 ? resp.substring(0, 300) + "..." : resp));
                     break;
                 }
                 drawn++;

@@ -98,6 +98,7 @@ public class DigCash extends ModelTask {
 
             // 聚宝盆：满单次上限不领就不再累积，开挖前先领掉遗留
             JSONObject treasure = main.optJSONObject("treasureInfo");
+            Log.other(TAG + "🏺聚宝盆状态: " + (treasure == null ? "未下发(今日无聚宝盆)" : treasure.toString()));
             treasurePerDig = treasure == null ? 0 : treasure.optInt("beansPerTime", 0);
             treasureSingleLimit = treasure == null || treasure.optInt("singleLimit", 0) <= 0
                     ? 100 : treasure.optInt("singleLimit");
@@ -114,10 +115,8 @@ public class DigCash extends ModelTask {
                 treasurePot = 0;
             }
 
-            digLoop();
-
-            // 挖完重新查主状态，领聚宝盆剩余零头 + 浏览任务
-            main = queryMain();
+            // 挖完返回最新主状态，领聚宝盆剩余零头 + 浏览任务
+            main = digLoop(beforeBeans);
             if (main == null) {
                 return;
             }
@@ -162,12 +161,16 @@ public class DigCash extends ModelTask {
         }
     }
 
-    /** 循环挖掘：success=false 或 beansEarned<=0 视为挖完 */
-    private void digLoop() {
+    /**
+     * 循环挖掘：success=false 或 beansEarned<=0 视为挖完。
+     * 注意：dig 回包中的 beansEarned 常为活动宣传数字（如「3元3件+3000」），
+     * 并非真实到账，真实收益以 queryMain 的 baseInfo.totalBeans 差值为准。
+     */
+    private JSONObject digLoop(long beforeBeans) {
         try {
             int limit = maxDigTimes == null ? 0 : maxDigTimes.getValue();
             int cap = limit > 0 ? Math.min(limit, 100) : SAFE_DIG_LIMIT;
-            int total = 0;
+            int shown = 0;
             int digs = 0;
             while (digs < cap) {
                 humanDelay(3, 8);
@@ -185,9 +188,9 @@ public class DigCash extends ModelTask {
                     break;
                 }
                 digs++;
-                total += earned;
+                shown += earned;
                 String title = jo.optString("eventTitle", jo.optString("eventType", "挖掘"));
-                Log.other(TAG + "⛏️" + title + " +" + earned + "金豆（本次" + total + "）");
+                Log.other(TAG + "⛏️" + title + "(展示+" + earned + ")");
                 // 聚宝盆随挖掘累积，攒满单次上限立刻领取，否则不再增加
                 if (treasurePerDig > 0) {
                     treasurePot += treasurePerDig;
@@ -196,13 +199,21 @@ public class DigCash extends ModelTask {
                     }
                 }
             }
-            if (digs > 0) {
-                Log.other(TAG + "✅挖掘完成: " + digs + "次共" + total + "金豆");
+            JSONObject after = queryMain();
+            JSONObject bi = after == null ? null : after.optJSONObject("baseInfo");
+            if (bi != null) {
+                long afterBeans = bi.optLong("totalBeans", beforeBeans);
+                Log.other(TAG + "✅挖掘完成: " + digs + "次，真实到账 +" + (afterBeans - beforeBeans)
+                        + "金豆(" + beforeBeans + "→" + afterBeans + ")，展示值累计" + shown);
+            } else if (digs > 0) {
+                Log.other(TAG + "✅挖掘完成: " + digs + "次（展示值累计" + shown + "，未能复核真实到账）");
             } else {
                 Log.other(TAG + "✅今天暂无可挖掘次数");
             }
+            return after;
         } catch (Throwable t) {
             Log.printStackTrace(TAG + "#digLoop", t);
+            return queryMain();
         }
     }
 
@@ -214,11 +225,13 @@ public class DigCash extends ModelTask {
             }
             JSONObject m = queryMain();
             JSONObject t = m == null ? null : m.optJSONObject("treasureInfo");
-            if (t != null && !t.optBoolean("canEarnToday", true)) {
+            if (t == null) {
+                Log.other(TAG + "🏺聚宝盆状态未下发，跳过本次领取");
+            } else if (!t.optBoolean("canEarnToday", true)) {
                 Log.other(TAG + "🏺聚宝盆今日额度已领满，停止领取");
                 treasureClaimBlocked = true;
             } else {
-                int cur = t == null ? 0 : t.optInt("currentBeans", 0);
+                int cur = t.optInt("currentBeans", 0);
                 if (cur > 0) {
                     claimTreasure(cur);
                 }
@@ -240,6 +253,8 @@ public class DigCash extends ModelTask {
                 humanDelay(2, 5);
                 String s = DigCashRpcCall.finishEvent(chunk, "EVENT", "TREASURE", "TREASURE");
                 if (s == null) {
+                    Log.other(TAG + "❌聚宝盆领取无响应（RPC桥未就绪），今日不再尝试");
+                    treasureClaimBlocked = true;
                     return;
                 }
                 JSONObject jo = new JSONObject(s);
