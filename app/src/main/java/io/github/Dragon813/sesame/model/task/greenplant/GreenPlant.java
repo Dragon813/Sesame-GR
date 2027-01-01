@@ -5,6 +5,7 @@ import org.json.JSONObject;
 
 import java.text.SimpleDateFormat;
 import java.util.Date;
+import java.util.LinkedHashSet;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 
@@ -13,8 +14,10 @@ import io.github.Dragon813.sesame.data.ModelGroup;
 import io.github.Dragon813.sesame.data.RuntimeInfo;
 import io.github.Dragon813.sesame.data.modelFieldExt.BooleanModelField;
 import io.github.Dragon813.sesame.data.modelFieldExt.IntegerModelField;
-import io.github.Dragon813.sesame.data.modelFieldExt.StringModelField;
+import io.github.Dragon813.sesame.data.modelFieldExt.SelectModelField;
 import io.github.Dragon813.sesame.data.task.ModelTask;
+import io.github.Dragon813.sesame.entity.AlipayGreenPlantTaskList;
+import io.github.Dragon813.sesame.util.ListUtil;
 import io.github.Dragon813.sesame.util.Log;
 import io.github.Dragon813.sesame.util.Status;
 
@@ -28,14 +31,13 @@ import io.github.Dragon813.sesame.util.Status;
  */
 public class GreenPlant extends ModelTask {
     private static final String TAG = "养绿植";
-    /** 默认黑名单：下单/搜索下单/促销/积分兑换类商业任务，绝不自动执行 */
-    private static final String DEFAULT_BLACKLIST = "ORDER,TASKSOUSUO,SQHP,AFTZC,MEMBER_POINT";
 
     private static BooleanModelField enableAutoWater;
     private static BooleanModelField enableGuangTask;
     private static BooleanModelField enableSubscribeTask;
     private static IntegerModelField maxWaterTimes;
-    private static StringModelField taskBlacklist;
+    /** 任务黑名单：界面按任务名字多选，保存任务代码（与神奇物种/庄园同款设计） */
+    private static SelectModelField greenPlantTaskBlacklist;
 
     @Override
     public String getName() {
@@ -55,8 +57,10 @@ public class GreenPlant extends ModelTask {
         modelFields.addField(enableAutoWater = new BooleanModelField("enableAutoWater", "自动浇完现有水滴", true));
         modelFields.addField(maxWaterTimes = new IntegerModelField("maxWaterTimes",
                 "浇水次数上限(0=不限制；1次=浇10g)", 0, 0, 999));
-        modelFields.addField(taskBlacklist = new StringModelField("taskBlacklist",
-                "任务黑名单(逗号分隔任务代码，命中一律不执行)", DEFAULT_BLACKLIST));
+        modelFields.addField(greenPlantTaskBlacklist = new SelectModelField("greenPlantTaskBlacklist",
+                "任务黑名单 | 勾选的任务不自动做",
+                new LinkedHashSet<>(ListUtil.newArrayList("ORDER", "TASKSOUSUO", "SQHP", "AFTZC", "MEMBER_POINT")),
+                AlipayGreenPlantTaskList::getList));
         return modelFields;
     }
 
@@ -289,18 +293,12 @@ public class GreenPlant extends ModelTask {
         }
     }
 
-    /** 黑名单判断：支持中英文逗号/分号/空格分隔 */
+    /** 黑名单判断：勾选的任务代码命中即跳过 */
     private boolean isBlacklisted(String taskCode) {
-        if (taskCode == null || taskCode.isEmpty() || taskBlacklist == null) {
+        if (taskCode == null || taskCode.isEmpty() || greenPlantTaskBlacklist == null) {
             return false;
         }
-        String[] codes = taskBlacklist.getValue().split("[,，;；\\s]+");
-        for (String c : codes) {
-            if (taskCode.equals(c.trim())) {
-                return true;
-            }
-        }
-        return false;
+        return greenPlantTaskBlacklist.getValue().contains(taskCode);
     }
 
     /** 拟人化随机延时（秒） */
