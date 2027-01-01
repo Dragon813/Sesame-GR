@@ -33,10 +33,14 @@ public class DigCash extends ModelTask {
     private static IntegerModelField maxDigTimes;
     /** 不限次数时的安全挖掘上限，防止异常死循环 */
     private static final int SAFE_DIG_LIMIT = 30;
-    /** 聚宝盆累积上限：满 100 必须领取后才会继续累积 */
-    private static final int TREASURE_CAP = 100;
     /** 每次挖掘聚宝盆增加的金豆数（取自 treasureInfo.beansPerTime） */
     private int treasurePerDig = 0;
+    /** 聚宝盆单次领取上限（取自 treasureInfo.singleLimit，服务端默认 100） */
+    private int treasureSingleLimit = 100;
+    /** 聚宝盆每日领取上限（取自 treasureInfo.totalDailyLimit，服务端默认 450） */
+    private int treasureDailyLimit = 450;
+    /** 今日已领取的聚宝盆金豆数 */
+    private int treasureClaimedToday = 0;
     /** 聚宝盆当前累积估算值 */
     private int treasurePot = 0;
     /** 今日聚宝盆领取已达上限（领取失败后置位，本次运行不再尝试） */
@@ -92,11 +96,20 @@ public class DigCash extends ModelTask {
                     ? 0 : main.optJSONObject("baseInfo").optLong("totalBeans", 0);
             Log.other(TAG + "⛏️当前金豆" + beforeBeans + "个，开始挖掘");
 
-            // 聚宝盆：满 100 不领就不再累积，开挖前先领掉遗留
+            // 聚宝盆：满单次上限不领就不再累积，开挖前先领掉遗留
             JSONObject treasure = main.optJSONObject("treasureInfo");
             treasurePerDig = treasure == null ? 0 : treasure.optInt("beansPerTime", 0);
+            treasureSingleLimit = treasure == null || treasure.optInt("singleLimit", 0) <= 0
+                    ? 100 : treasure.optInt("singleLimit");
+            treasureDailyLimit = treasure == null || treasure.optInt("totalDailyLimit", 0) <= 0
+                    ? 450 : treasure.optInt("totalDailyLimit");
             treasurePot = treasure == null ? 0 : treasure.optInt("currentBeans", 0);
-            if (treasurePot > 0) {
+            if (treasure != null && !treasure.optBoolean("canEarnToday", true)) {
+                Log.other(TAG + "🏺聚宝盆今日" + treasureDailyLimit + "金豆额度已用完"
+                        + "（盆里还剩" + treasurePot + "留到明天），今日不再领取");
+                treasureClaimBlocked = true;
+                treasurePot = 0;
+            } else if (treasurePot > 0) {
                 claimTreasure(treasurePot);
                 treasurePot = 0;
             }
@@ -175,10 +188,10 @@ public class DigCash extends ModelTask {
                 total += earned;
                 String title = jo.optString("eventTitle", jo.optString("eventType", "挖掘"));
                 Log.other(TAG + "⛏️" + title + " +" + earned + "金豆（本次" + total + "）");
-                // 聚宝盆随挖掘累积，攒满 100 立刻领取，否则不再增加
+                // 聚宝盆随挖掘累积，攒满单次上限立刻领取，否则不再增加
                 if (treasurePerDig > 0) {
                     treasurePot += treasurePerDig;
-                    if (treasurePot >= TREASURE_CAP) {
+                    if (treasurePot >= treasureSingleLimit) {
                         claimTreasureFull();
                     }
                 }
@@ -201,9 +214,14 @@ public class DigCash extends ModelTask {
             }
             JSONObject m = queryMain();
             JSONObject t = m == null ? null : m.optJSONObject("treasureInfo");
-            int cur = t == null ? 0 : t.optInt("currentBeans", 0);
-            if (cur > 0) {
-                claimTreasure(cur);
+            if (t != null && !t.optBoolean("canEarnToday", true)) {
+                Log.other(TAG + "🏺聚宝盆今日额度已领满，停止领取");
+                treasureClaimBlocked = true;
+            } else {
+                int cur = t == null ? 0 : t.optInt("currentBeans", 0);
+                if (cur > 0) {
+                    claimTreasure(cur);
+                }
             }
             treasurePot = 0;
         } catch (Throwable t) {
@@ -211,27 +229,36 @@ public class DigCash extends ModelTask {
         }
     }
 
-    /** 领聚宝盆指定数额的金豆 */
+    /** 领聚宝盆指定数额的金豆：按单次上限分块领取，达到每日上限自动停 */
     private void claimTreasure(int beans) {
         try {
             if (enableTreasureClaim != null && Boolean.FALSE.equals(enableTreasureClaim.getValue())) {
                 return;
             }
-            if (treasureClaimBlocked) {
-                return;
-            }
-            humanDelay(2, 5);
-            String s = DigCashRpcCall.finishEvent(beans, "EVENT", "TREASURE", "TREASURE");
-            if (s == null) {
-                return;
-            }
-            JSONObject jo = new JSONObject(s);
-            if (jo.optBoolean("success")) {
-                Log.other(TAG + "🏺领取聚宝盆 +" + jo.optInt("beansEarned", beans) + "金豆");
-            } else {
-                Log.other(TAG + "❌聚宝盆领取失败: " + jo.optString("resultDesc", jo.optString("resultCode"))
-                        + "（今日不再尝试）");
-                treasureClaimBlocked = true;
+            while (beans > 0 && !treasureClaimBlocked) {
+                int chunk = Math.min(beans, treasureSingleLimit);
+                humanDelay(2, 5);
+                String s = DigCashRpcCall.finishEvent(chunk, "EVENT", "TREASURE", "TREASURE");
+                if (s == null) {
+                    return;
+                }
+                JSONObject jo = new JSONObject(s);
+                if (jo.optBoolean("success")) {
+                    int earned = jo.optInt("beansEarned", chunk);
+                    treasureClaimedToday += earned;
+                    Log.other(TAG + "🏺领取聚宝盆 +" + earned + "金豆（今日已领" + treasureClaimedToday
+                            + "/" + treasureDailyLimit + "）");
+                    if (treasureDailyLimit > 0 && treasureClaimedToday >= treasureDailyLimit) {
+                        Log.other(TAG + "🏺聚宝盆今日" + treasureDailyLimit + "金豆额度已领满");
+                        treasureClaimBlocked = true;
+                    }
+                } else {
+                    Log.other(TAG + "❌聚宝盆领取失败: " + jo.optString("resultDesc", jo.optString("resultCode"))
+                            + "（今日不再尝试）");
+                    treasureClaimBlocked = true;
+                    return;
+                }
+                beans -= chunk;
             }
         } catch (Throwable t) {
             Log.printStackTrace(TAG + "#claimTreasure", t);
