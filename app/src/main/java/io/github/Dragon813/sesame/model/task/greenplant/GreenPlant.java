@@ -35,6 +35,7 @@ public class GreenPlant extends ModelTask {
     private static BooleanModelField enableAutoWater;
     private static BooleanModelField enableGuangTask;
     private static BooleanModelField enableSubscribeTask;
+    private static BooleanModelField enableSwitchTask;
     private static BooleanModelField enableLottery;
     private static IntegerModelField maxWaterTimes;
     /** 任务黑名单：界面按任务名字多选，保存任务代码（与神奇物种/庄园同款设计） */
@@ -55,6 +56,7 @@ public class GreenPlant extends ModelTask {
         ModelFields modelFields = new ModelFields();
         modelFields.addField(enableGuangTask = new BooleanModelField("enableGuangTask", "做逛任务领水滴(浏览商品200g)", true));
         modelFields.addField(enableSubscribeTask = new BooleanModelField("enableSubscribeTask", "做订阅任务领水滴(1500g)", true));
+        modelFields.addField(enableSwitchTask = new BooleanModelField("enableSwitchTask", "做弹窗水滴任务(逛一逛挖鸭挖+10g)", true));
         modelFields.addField(enableLottery = new BooleanModelField("enableLottery", "自动抽奖领水滴(每次+50g)", true));
         modelFields.addField(enableAutoWater = new BooleanModelField("enableAutoWater", "自动浇完现有水滴", true));
         modelFields.addField(maxWaterTimes = new IntegerModelField("maxWaterTimes",
@@ -197,6 +199,12 @@ public class GreenPlant extends ModelTask {
                         continue;
                     }
                     claimAward(code, title, water);
+                } else if ("SWITCH".equals(type) || "WATER_SWITCH_POP#SWITCH_DISH".equals(code)) {
+                    if (enableSwitchTask == null || Boolean.FALSE.equals(enableSwitchTask.getValue())) {
+                        Log.other(TAG + "⏭️未开启弹窗水滴任务，跳过[" + title + "]");
+                        continue;
+                    }
+                    claimAward("WATER_SWITCH_POP#SWITCH_DISH", title, water);
                 } else {
                     Log.other(TAG + "⏭️暂不支持自动完成任务[" + title + "](" + type + ")");
                 }
@@ -206,15 +214,36 @@ public class GreenPlant extends ModelTask {
         }
     }
 
-    /** 逛任务：像真人一样翻 2~3 页商品流（页间随机停留），再领奖励 */
+    /** 逛任务：像真人一样翻 2~3 页商品流（页间随机停留、带已浏览商品去重），再领奖励 */
     private void doGuangTask(String title, int water) {
         try {
             Log.other(TAG + "🛒开始逛任务[" + title + "]");
             int pages = ThreadLocalRandom.current().nextInt(2, 4);
-            for (int page = 1; page <= pages; page++) {
-                String s = GreenPlantRpcCall.queryFeedsItemList(page);
+            LinkedHashSet<String> seenItems = new LinkedHashSet<>();
+            int page = 1;
+            for (int i = 0; i < pages; i++) {
+                String s = GreenPlantRpcCall.queryFeedsItemList(page, seenItems);
                 if (s != null) {
-                    Log.other(TAG + "👀浏览商品流第" + page + "/" + pages + "页");
+                    JSONObject jo = new JSONObject(s);
+                    JSONArray items = jo.optJSONArray("itemDTOList");
+                    int count = items == null ? 0 : items.length();
+                    for (int k = 0; k < count; k++) {
+                        JSONObject item = items.optJSONObject(k);
+                        if (item != null) {
+                            String id = item.optString("itemId", "");
+                            if (!id.isEmpty()) {
+                                seenItems.add(id);
+                            }
+                        }
+                    }
+                    // 控制请求体大小，只保留最近 60 个已浏览商品
+                    while (seenItems.size() > 60) {
+                        seenItems.remove(seenItems.iterator().next());
+                    }
+                    int next = jo.optInt("nextPageNum", 0);
+                    page = next > page ? next : page + 1;
+                    Log.other(TAG + "👀浏览商品流第" + (i + 1) + "/" + pages + "页(本页" + count
+                            + "件，累计去重" + seenItems.size() + "件)");
                 }
                 humanDelay(3, 8);
             }

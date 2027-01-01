@@ -29,13 +29,39 @@ public class GreenPlantRpcCall {
 
     /** 拉取商品流（模拟浏览任务入口），pageNum 从 1 开始 */
     public static String queryFeedsItemList(int pageNum) {
-        String data = "[{\"bizType\":\"forestMemberCorp\",\"blackItemIds\":[],\"chInfo\":\"" + CH_INFO
+        return queryFeedsItemList(pageNum, null);
+    }
+
+    /**
+     * 拉取商品流（模拟浏览任务入口），pageNum 从 1 开始。
+     * blackItemIds 传本轮已浏览过的 itemId，服务端会跳过这些商品（抓包确认）。
+     */
+    public static String queryFeedsItemList(int pageNum, java.util.Collection<String> blackItemIds) {
+        StringBuilder ids = new StringBuilder("[");
+        if (blackItemIds != null) {
+            boolean first = true;
+            for (String id : blackItemIds) {
+                if (id == null || id.isEmpty()) {
+                    continue;
+                }
+                if (!first) {
+                    ids.append(',');
+                }
+                ids.append('"').append(id).append('"');
+                first = false;
+            }
+        }
+        ids.append(']');
+        String data = "[{\"bizType\":\"forestMemberCorp\",\"blackItemIds\":" + ids + ",\"chInfo\":\"" + CH_INFO
                 + "\",\"extInfo\":{\"productVersion\":\"12.12.68\",\"systemType\":\"android\",\"systemVersion\":\"14\"}"
                 + ",\"pageNum\":" + pageNum + ",\"pageSize\":20,\"sessionId\":\"" + CH_INFO + "\",\"version\":\"forest_oasis_v4\"}]";
         return ApplicationHook.requestString(PLANT + "queryPlantFeedsItemList", data);
     }
 
-    /** 领任务奖励水滴：awardType 如 GUANG_TASK（逛任务 200g）、LOTTERY（抽奖，每次+50g） */
+    /**
+     * 领任务奖励水滴：awardType 如 GUANG_TASK（逛任务 200g）、LOTTERY（抽奖，每次+50g）、
+     * WATER_SWITCH_POP#SWITCH_DISH（弹窗水滴 +10g）
+     */
     public static String plantAward(String awardType) {
         String data = "[{\"awardType\":\"" + awardType + "\",\"source\":\"" + CH_INFO + "\"}]";
         return ApplicationHook.requestString(PLANT + "plantAward", data);
