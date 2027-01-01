@@ -71,6 +71,8 @@ public class GreenPlant extends ModelTask {
     private static final String RAN_FLAG = "GreenPlant::ran";
     /** 跨进程的一天一次保护：支付宝主进程/推送进程各自持有内存 Status，需文件级标记兜底 */
     private static final String RUN_DATE_KEY = "greenPlantLastRunDate";
+    /** 本轮命中限流警告后立刻收手，不再继续抽奖/浇水 */
+    private boolean rateLimited;
 
     @Override
     public Boolean check() {
@@ -88,23 +90,30 @@ public class GreenPlant extends ModelTask {
             RuntimeInfo.getInstance().put(RUN_DATE_KEY,
                     new SimpleDateFormat("yyyyMMdd").format(new Date()));
             RuntimeInfo.getInstance().save();
-            humanDelay(2, 6);
+            rateLimited = false;
+            humanDelay(4, 10);
 
             Log.other(TAG + "⌛进入活动（签到）");
-            if (!signin()) {
+            if (!signin() || rateLimited) {
                 return;
             }
 
             // 做任务赚水滴
             doTasks();
+            if (rateLimited) {
+                return;
+            }
 
             // 抽奖领水滴（先抽再浇，抽到的水滴直接进浇水额度）
             doLottery();
+            if (rateLimited) {
+                return;
+            }
 
             // 浇水
             if (enableAutoWater == null || !Boolean.FALSE.equals(enableAutoWater.getValue())) {
                 waterAll();
-            } else {
+            } else if (!rateLimited) {
                 Log.other(TAG + "✅完成（未开启自动浇水）");
             }
         } catch (Throwable t) {
@@ -119,6 +128,9 @@ public class GreenPlant extends ModelTask {
             String s = GreenPlantRpcCall.signin();
             if (s == null) {
                 Log.other(TAG + "❌接口无返回(可能RPC桥未就绪)，明天再试");
+                return false;
+            }
+            if (checkRateLimit(s)) {
                 return false;
             }
             JSONObject jo = new JSONObject(s);
@@ -144,13 +156,19 @@ public class GreenPlant extends ModelTask {
         }
     }
 
-    /** 查询任务列表并做可自动完成的任务（黑名单外的 GUANG_TASK / SUBSCRIBE） */
+    /** 查询任务列表并做可自动完成的任务（黑名单外的 GUANG_TASK / SUBSCRIBE / SWITCH） */
     private void doTasks() {
         try {
-            humanDelay(2, 5);
+            if (rateLimited) {
+                return;
+            }
+            humanDelay(5, 12);
             String s = GreenPlantRpcCall.queryPlantTaskList();
             if (s == null) {
                 Log.other(TAG + "❌任务列表无返回，跳过做任务");
+                return;
+            }
+            if (checkRateLimit(s)) {
                 return;
             }
             JSONObject jo = new JSONObject(s);
@@ -169,6 +187,9 @@ public class GreenPlant extends ModelTask {
                 return;
             }
             for (int i = 0; i < taskList.length(); i++) {
+                if (rateLimited) {
+                    return;
+                }
                 JSONObject task = taskList.optJSONObject(i);
                 if (task == null) {
                     continue;
@@ -217,13 +238,22 @@ public class GreenPlant extends ModelTask {
     /** 逛任务：像真人一样翻 2~3 页商品流（页间随机停留、带已浏览商品去重），再领奖励 */
     private void doGuangTask(String title, int water) {
         try {
+            if (rateLimited) {
+                return;
+            }
             Log.other(TAG + "🛒开始逛任务[" + title + "]");
             int pages = ThreadLocalRandom.current().nextInt(2, 4);
             LinkedHashSet<String> seenItems = new LinkedHashSet<>();
             int page = 1;
             for (int i = 0; i < pages; i++) {
+                if (rateLimited) {
+                    return;
+                }
                 String s = GreenPlantRpcCall.queryFeedsItemList(page, seenItems);
                 if (s != null) {
+                    if (checkRateLimit(s)) {
+                        return;
+                    }
                     JSONObject jo = new JSONObject(s);
                     JSONArray items = jo.optJSONArray("itemDTOList");
                     int count = items == null ? 0 : items.length();
@@ -245,9 +275,11 @@ public class GreenPlant extends ModelTask {
                     Log.other(TAG + "👀浏览商品流第" + (i + 1) + "/" + pages + "页(本页" + count
                             + "件，累计去重" + seenItems.size() + "件)");
                 }
-                humanDelay(3, 8);
+                humanDelay(8, 18);
             }
-            claimAward("GUANG_TASK", title, water);
+            if (!rateLimited) {
+                claimAward("GUANG_TASK", title, water);
+            }
         } catch (Throwable t) {
             Log.printStackTrace(TAG + "#doGuangTask", t);
         }
@@ -256,10 +288,16 @@ public class GreenPlant extends ModelTask {
     /** 领任务奖励 */
     private void claimAward(String awardType, String title, int water) {
         try {
-            humanDelay(2, 6);
+            if (rateLimited) {
+                return;
+            }
+            humanDelay(5, 12);
             String s = GreenPlantRpcCall.plantAward(awardType);
             if (s == null) {
                 Log.other(TAG + "❌领奖接口无返回[" + title + "]");
+                return;
+            }
+            if (checkRateLimit(s)) {
                 return;
             }
             JSONObject jo = new JSONObject(s);
@@ -278,20 +316,26 @@ public class GreenPlant extends ModelTask {
         }
     }
 
-    /** 抽奖领水滴：每次+50g，失败（次数用完）即停；所有失败分支都记日志便于排查 */
+    /** 抽奖领水滴：每次+40~50g，单轮最多3次且间隔8~20秒，失败（次数用完/限流）即停 */
     private void doLottery() {
         try {
-            if (enableLottery != null && Boolean.FALSE.equals(enableLottery.getValue())) {
+            if (rateLimited || (enableLottery != null && Boolean.FALSE.equals(enableLottery.getValue()))) {
                 return;
             }
             int drawn = 0;
             int total = 0;
-            for (int i = 0; i < 10; i++) {
-                humanDelay(2, 6);
+            for (int i = 0; i < 3; i++) {
+                if (rateLimited) {
+                    return;
+                }
+                humanDelay(8, 20);
                 String s = GreenPlantRpcCall.plantAward("LOTTERY");
                 if (s == null) {
                     Log.other(TAG + "🎰抽奖无响应（RPC桥未就绪），停止");
                     break;
+                }
+                if (checkRateLimit(s)) {
+                    return;
                 }
                 JSONObject jo = new JSONObject(s);
                 if (!jo.optBoolean("success")) {
@@ -336,11 +380,14 @@ public class GreenPlant extends ModelTask {
      */
     private void waterAll() {
         try {
+            if (rateLimited) {
+                return;
+            }
             int limit = maxWaterTimes == null ? 0 : maxWaterTimes.getValue();
             int total = 0;
             int calls = 0;
             if (limit <= 0) {
-                // 不限制：从大到小把水滴浇完
+                // 不限制：从大到小把水滴浇完，单次间隔 8~18 秒，档位之间多停一会
                 String[][] speeds = {
                         {"fifty", "500g"},
                         {"ten", "100g"},
@@ -348,15 +395,23 @@ public class GreenPlant extends ModelTask {
                         {"one", "10g"}
                 };
                 for (String[] sp : speeds) {
-                    while (calls < 100) {
+                    while (calls < 30 && !rateLimited) {
+                        humanDelay(8, 18);
                         String s = GreenPlantRpcCall.plantWater(sp[0]);
-                        if (s == null || !new JSONObject(s).optBoolean("success")) {
+                        if (s == null) {
+                            break;
+                        }
+                        if (checkRateLimit(s)) {
+                            return;
+                        }
+                        JSONObject jo = new JSONObject(s);
+                        if (!jo.optBoolean("success")) {
                             break;
                         }
                         calls++;
                         int got = 0;
                         try {
-                            got = Integer.parseInt(new JSONObject(s).optString("awardWater", "0"));
+                            got = Integer.parseInt(jo.optString("awardWater", "0"));
                         } catch (NumberFormatException ignored) {
                         }
                         if (got <= 0) {
@@ -364,21 +419,36 @@ public class GreenPlant extends ModelTask {
                         }
                         total += got;
                         Log.other(TAG + "🚿浇水" + sp[1] + "（累计" + total + "g）");
-                        humanDelay(2, 6);
                     }
+                    if (rateLimited) {
+                        return;
+                    }
+                    humanDelay(10, 20);
                 }
             } else {
-                // 限制 N 次：每次浇 10g
+                // 限制 N 次：每次浇 10g，间隔 8~18 秒
                 for (int i = 0; i < limit; i++) {
+                    if (rateLimited) {
+                        return;
+                    }
+                    humanDelay(8, 18);
                     String s = GreenPlantRpcCall.plantWater("one");
-                    if (s == null || !new JSONObject(s).optBoolean("success")) {
+                    if (s == null) {
+                        break;
+                    }
+                    if (checkRateLimit(s)) {
+                        return;
+                    }
+                    if (!new JSONObject(s).optBoolean("success")) {
                         break;
                     }
                     calls++;
                     total += 10;
                     Log.other(TAG + "🚿第" + calls + "/" + limit + "次浇水10g");
-                    humanDelay(2, 6);
                 }
+            }
+            if (rateLimited) {
+                return;
             }
             if (total > 0) {
                 Log.other(TAG + "✅浇水完成: " + calls + "次共" + total + "g（上限" + (limit <= 0 ? "不限" : limit + "次") + "）");
@@ -388,6 +458,30 @@ public class GreenPlant extends ModelTask {
         } catch (Throwable t) {
             Log.printStackTrace(TAG + "#waterAll", t);
         }
+    }
+
+    /**
+     * 限流退避：抓包确认支付宝返回 {"error":1009,"errorMessage":"人气太旺啦，请稍后再试"}
+     * 命中后立刻置位 rateLimited，本轮不再抽奖/浇水，避免撞在风控窗口里继续加码。
+     */
+    private boolean checkRateLimit(String s) {
+        if (s == null) {
+            return false;
+        }
+        try {
+            JSONObject jo = new JSONObject(s);
+            int err = jo.optInt("error", -1);
+            String tip = jo.optString("errorTip", "");
+            String msg = jo.optString("errorMessage", jo.optString("resultDesc", ""));
+            if (err == 1009 || "1009".equals(tip)
+                    || msg.contains("人气太旺") || msg.contains("稍后再试") || msg.contains("操作频繁")) {
+                rateLimited = true;
+                Log.other(TAG + "⛔触发限流警告[" + err + " " + msg + "]，立即停止本轮操作，明天再试");
+                return true;
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
     }
 
     /** 黑名单判断：勾选的任务代码命中即跳过 */
